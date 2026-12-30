@@ -681,7 +681,7 @@ func costsFixture(t *testing.T) (testCrew, []string) {
 		}
 		writeFile(t, f.Crew, "---\nstatus: merged\ncreated: "+at("2026-11-10 08:00").Format(time.RFC3339)+"\n---\n## Log\n",
 			"projects", project, "tasks", task+".md")
-		recordStatus(t, Task{Doc{f.path("projects", project, "tasks", task+".md")}}, Merged, at("2026-11-18 12:00"))
+		recordStatus(t, Task{Doc{Path: f.path("projects", project, "tasks", task+".md")}}, Merged, at("2026-11-18 12:00"))
 	}
 	workers := map[string]float64{"p": 10, "q": 30}
 	for project, task := range map[string]string{"p": "001-a", "q": "001-b"} {

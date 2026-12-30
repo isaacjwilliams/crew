@@ -459,7 +459,7 @@ func TestAStoppedRoundIsWrittenAsItsPRMerges(t *testing.T) {
 // home has upgraded since, and crew migrate hasn't run.
 func (h *roundsHistory) writtenBeforeRecords(t *testing.T) {
 	t.Helper()
-	h.unmigrated(t, h.task)
+	writeFile(t, h.Crew, "7\n", "projects", "p", "ledger-format")
 	text := "### Round 1 — 2026-11-20 10:00 (PR #12)\n\n" +
 		"**Conversation comments**\n- [ ] comment 100 — [link](u100)\n  > Before the upgrade.\n\n" +
 		"### Round 2 — 2026-11-20 11:00 (PR #12)\n\n- [ ] CI failed on aaaa111: test\n"

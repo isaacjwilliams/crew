@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,6 +23,11 @@ import (
 // replyMarker tags the replies workers post, so crew feedback doesn't read them
 // back as new feedback (they're posted under the user's own account).
 const replyMarker = "<!-- crew -->"
+
+// commentsLag is how long after its time a comment may still be missing from
+// GitHub's list. A read reaches that far back before feedback_since, for what the
+// read that moved it left out.
+const commentsLag = 5 * time.Minute
 
 // ghLogin is the GitHub login crew acts for.
 func (c *Crew) ghLogin() (string, error) {
@@ -199,18 +205,38 @@ func blockquote(body string) string {
 
 // collaboratorQuestion is a collaborator's comment as a question for the user:
 // who did what, then the comment quoted.
-func collaboratorQuestion(cm ghComment, what string) Question {
+func collaboratorQuestion(kind commentKind, cm ghComment, what string) Question {
 	text := strings.TrimSuffix("@"+cm.User.Login+" "+what+"\n"+blockquote(cm.Body), "\n")
-	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text}
+	return Question{Kind: QuestionCollaborator, Asker: "@" + cm.User.Login, For: "user", Text: text, Comment: commentKey(kind, cm.ID.String())}
+}
+
+// recordedComments holds, by commentKey, the PR comments the task has on record:
+// the user's in its review rounds, and collaborators' in its questions. A
+// question without its item under Open questions doesn't count, so that askOnce
+// gets the comment again and writes it.
+func (t Task) recordedComments() (map[string]bool, error) {
+	records, err := t.Records()
+	if err != nil {
+		return nil, fmt.Errorf("can't read the review rounds of %s: %w", t.ID(), err)
+	}
+	held := heldComments(records)
+	listed := t.listedQuestions()
+	for _, q := range items(records, kindQuestion) {
+		if listed[q.ID] {
+			held[q.Question().Comment] = true
+		}
+	}
+	return held, nil
 }
 
 // askOnce asks the questions in qs that the task doesn't have yet, and returns
 // the records whose items it wrote under Open questions. A run of crew feedback
 // that can't write its round stops after it has asked its collaborators'
-// questions, and the next run reads the same comments again. A question is on
-// the task when its record has its item under Open questions, ticked or not. A
-// run that stopped between ask's two writes left a record without its item:
-// askOnce writes that item, so the question keeps its one record.
+// questions, and the next run reads the same comments again. Two questions about
+// one comment are the same question. A question is on the task when its record
+// has its item under Open questions, ticked or not. A run that stopped between
+// ask's two writes left a record without its item: askOnce writes that item, so
+// the question keeps its one record.
 func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	if len(qs) == 0 {
 		return nil, nil
@@ -219,18 +245,15 @@ func (t Task) askOnce(by string, qs []Question) ([]Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("can't open a question on %s: %w", t.ID(), err)
 	}
-	shown := map[string]bool{}
-	for _, l := range sectionLines(t.lines(), questionsHeading) {
-		shown[itemQuestion(l)] = true
-	}
+	listed := t.listedQuestions()
 	var fresh []Question
 	var unfinished []Record
 	for _, q := range qs {
-		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return *i.Question() != q })
+		recorded := slices.DeleteFunc(slices.Clone(questions), func(i Item) bool { return i.Question().Comment != q.Comment })
 		switch {
 		case len(recorded) == 0:
 			fresh = append(fresh, q)
-		case !slices.ContainsFunc(recorded, func(i Item) bool { return shown[i.ID] }):
+		case !slices.ContainsFunc(recorded, func(i Item) bool { return listed[i.ID] }):
 			unfinished = append(unfinished, recorded[0].Record)
 		}
 	}
@@ -349,6 +372,27 @@ func cmdFeedback(c *Crew, args []string) error {
 	return nil
 }
 
+// commentsReadFile holds when crew last read t's PR comments. It's kept on this
+// machine only, so that a read which finds nothing commits nothing.
+func (c *Crew) commentsReadFile(t Task) string { return filepath.Join(c.runsDir(t), "comments-read") }
+
+// commentsLastRead is when crew last read t's PR comments on this machine, or
+// the zero time when it can't tell.
+func (c *Crew) commentsLastRead(t Task) (at time.Time) {
+	if readKept(c.commentsReadFile(t), &at) != nil {
+		return time.Time{}
+	}
+	return at
+}
+
+// noteCommentsRead keeps at as when crew last read t's PR comments. When it
+// can't, the next tick reads them again.
+func (c *Crew) noteCommentsRead(t Task, at time.Time) {
+	if err := keep(c.commentsReadFile(t), at); err != nil {
+		c.warn("couldn't note that %s's comments were read: %v", t.ID(), err)
+	}
+}
+
 // feedback pulls the PR comments newer than since, or feedback_since when it's
 // "": the user's become a review round, with note, their words a lead passed
 // on, if any, and collaborators' questions for the user. by is the command
@@ -367,23 +411,41 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		}
 	}
 	_, num := splitLast(pr)
+	// A --since given by the caller may skip comments, so that run doesn't count
+	// as a read for crew tick.
+	countsAsRead := since == ""
 	if since == "" {
 		since = t.Get("feedback_since")
 	}
 	if since == "" {
 		since = "1970-01-01T00:00:00Z"
 	}
+	// from is how far back this read looks. A --since of the caller's is exact.
+	from := since
+	if at, err := time.Parse(time.RFC3339, since); err == nil && countsAsRead {
+		from = at.Add(-commentsLag).UTC().Format("2006-01-02T15:04:05Z")
+	}
+	recorded, err := t.recordedComments()
+	if err != nil {
+		return nil, fail("%v", err)
+	}
+	// What's after since is new. What's between from and since was read before,
+	// unless the list left it out then, so only what isn't on record counts.
+	isNew := func(at string, kind commentKind, cm ghComment) bool {
+		return at > since || at > from && !recorded[commentKey(kind, cm.ID.String())]
+	}
 	me, err := c.ghLogin()
 	if err != nil {
 		return nil, err
 	}
-	stamp := time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	began := time.Now()
+	stamp := began.UTC().Format("2006-01-02T15:04:05Z")
 
 	allReviews, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/reviews")
 	if err != nil {
 		return nil, err
 	}
-	reviews := relevant(allReviews, me, func(r ghComment) bool { return r.SubmittedAt > since && r.Body != "" })
+	reviews := relevant(allReviews, me, func(r ghComment) bool { return r.Body != "" && isNew(r.SubmittedAt, reviewSummary, r) })
 	reviewOf := map[string]ghComment{}
 	for _, r := range allReviews {
 		reviewOf[r.ID.String()] = r
@@ -405,13 +467,13 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		if r != nil && r.SubmittedAt != "" {
 			at = r.SubmittedAt
 		}
-		return (r == nil || r.State != "PENDING") && at > since
+		return (r == nil || r.State != "PENDING") && isNew(at, inlineComment, cm)
 	})
 	allConvo, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
 		return nil, err
 	}
-	convo := relevant(allConvo, me, func(cm ghComment) bool { return cm.CreatedAt > since })
+	convo := relevant(allConvo, me, func(cm ghComment) bool { return isNew(cm.CreatedAt, convoComment, cm) })
 
 	round := Round{PR: num}
 	for _, rv := range byWho(reviews, "me") {
@@ -432,13 +494,13 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 
 	var questions []Question
 	for _, rv := range theirReviews {
-		questions = append(questions, collaboratorQuestion(rv, fmt.Sprintf("reviewed PR #%s (%s), review %s — [link](%s)", num, strings.ToLower(rv.State), rv.ID, rv.HTMLURL)))
+		questions = append(questions, collaboratorQuestion(reviewSummary, rv, fmt.Sprintf("reviewed PR #%s (%s), review %s — [link](%s)", num, strings.ToLower(rv.State), rv.ID, rv.HTMLURL)))
 	}
 	for _, cm := range theirInline {
-		questions = append(questions, collaboratorQuestion(cm, fmt.Sprintf("commented on %s in PR #%s, comment %s — [link](%s)", cm.where(), num, cm.ID, cm.HTMLURL)))
+		questions = append(questions, collaboratorQuestion(inlineComment, cm, fmt.Sprintf("commented on %s in PR #%s, comment %s — [link](%s)", cm.where(), num, cm.ID, cm.HTMLURL)))
 	}
 	for _, cm := range theirConvo {
-		questions = append(questions, collaboratorQuestion(cm, fmt.Sprintf("commented on PR #%s, comment %s — [link](%s)", num, cm.ID, cm.HTMLURL)))
+		questions = append(questions, collaboratorQuestion(convoComment, cm, fmt.Sprintf("commented on PR #%s, comment %s — [link](%s)", num, cm.ID, cm.HTMLURL)))
 	}
 
 	if err := c.lock(); err != nil {
@@ -458,6 +520,9 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		round.Comments = append(round.Comments, UserComment{Kind: passedOn, ID: strconv.Itoa(passedOnCount(records) + 1), Text: note})
 	}
 	if !round.Feedback() && no == 0 && len(written) == 0 {
+		if countsAsRead {
+			c.noteCommentsRead(t, began)
+		}
 		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
 		return nil, exitQuietly(3)
 	}
@@ -485,6 +550,11 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	t.Set("feedback_since", stamp)
 	t.Touch()
 	c.commit("feedback " + p.Name + "/" + t.ID())
+	// Only now that what it read is recorded: a run that failed before here is
+	// tried again by the next tick.
+	if countsAsRead {
+		c.noteCommentsRead(t, began)
+	}
 	if len(asked) > 0 {
 		fmt.Print("For the user (under Open questions):\n" + strings.Join(asked, "\n") + "\n")
 	}

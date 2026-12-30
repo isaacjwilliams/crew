@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
@@ -28,7 +29,11 @@ type Check struct {
 // its full name.
 func (c Check) Implementation(run Runner, dir string) agent.Implementation {
 	profiles := filepath.Join(dir, ".claude", "agents")
-	roles := map[agent.Role]Options{"": c.Options} // every agent's, so each sees what Instruct adds
+	// Every agent shares these, so each sees what Instruct adds.
+	roles := map[agent.Role]Options{
+		"":   c.Options,
+		bare: bareOptions(), // LoadsOnlyWhatsKept's first call, which shows what Claude Code ships
+	}
 	return agent.Implementation{
 		New: func() agent.Agent {
 			return New(Config{Run: run, Roles: roles, Profiles: profiles, Light: cmp.Or(c.Light, "haiku")})
@@ -47,14 +52,15 @@ func (c Check) Implementation(run Runner, dir string) agent.Implementation {
 	}
 }
 
-// Checks is every Check: the agent interface's contract, then what crew relies
-// on Claude Code alone for.
+// Checks is every Check but LoadsOnlyWhatsKept, which needs a project's
+// settings: the agent interface's contract, then what crew relies on Claude
+// Code alone for.
 func Checks() []Check {
 	var checks []Check
 	for _, c := range agent.Contract {
 		checks = append(checks, contractCheck(c))
 	}
-	return append(checks, ownChecks()...)
+	return slices.Concat(checks, ownChecks(), sessionChecks())
 }
 
 // contractCheck is c, its calls run with only what their scratch directory
@@ -86,6 +92,17 @@ func scratchOnly(commands ...string) Options {
 	for _, command := range commands {
 		o.AllowedTools = append(o.AllowedTools, "Bash("+command+" *)")
 	}
+	return o
+}
+
+// bare is the role of a call that loads nothing of the user's (bareOptions), so
+// what it loads is what Claude Code ships.
+const bare agent.Role = "bare"
+
+// bareOptions are scratchOnly's, for a call that leaves no transcript.
+func bareOptions() Options {
+	o := scratchOnly()
+	o.Unsaved = true
 	return o
 }
 

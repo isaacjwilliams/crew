@@ -38,11 +38,12 @@ func init() {
 		order:   340,
 		usage:   `crew tick [--project P]`,
 		text: `Do what needs no decision, across all projects
-(or one): sync, record new PR comments, red CI and
-conflicts, send evidence its repo doesn't have yet,
-start the drivers of tasks with a step to take,
-clean up merged tasks and done spikes, send goal
-leads what's new, close finished goals, dispatch
+(or one): sync, record new PR comments (each PR's
+are read at least hourly), red CI and conflicts,
+send evidence its repo doesn't have yet, start the
+drivers of tasks with a step to take, clean up
+merged tasks and done spikes, send goal leads
+what's new, close finished goals, dispatch
 running goals' ready tasks and those whose
 go-ahead is met. crew host up runs it every 3
 minutes; its log is journalctl --user -u crew-tick,
@@ -303,7 +304,7 @@ func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
 	}
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
-	if t.PR() != "" && (prMayHaveNewComments(t) || t.hasUnwrittenRounds()) {
+	if t.PR() != "" && (c.commentsReadDue(t) || t.hasUnwrittenRounds()) {
 		// crew feedback reports what it recorded only in the task file, so compare
 		// before and after.
 		rounds, asked := t.Get("review_rounds"), openCount(t)
@@ -470,22 +471,30 @@ func (c *Crew) tickDispatches(t Task) (bool, error) {
 	return met, nil
 }
 
-// prMayHaveNewComments: GitHub moves a PR's updatedAt (recorded as pr_updated by
-// crew sync) whenever a comment is posted or a review submitted. A PR that hasn't
-// changed since crew feedback last read it has no new comments, and reading them
-// costs three API calls. Without either time, assume it may have some.
-func prMayHaveNewComments(t Task) bool {
-	updated, since := t.Get("pr_updated"), t.Get("feedback_since")
-	return updated == "" || since == "" || updated > since
-}
+// commentsReadEvery is how old a PR's last read is when crew tick reads its
+// comments again. With a tick every three minutes that is the 19th tick, 57
+// minutes on, so a comment is read within an hour of being posted, as long as
+// ticks run on time. It's a minute under 57 because a read takes its time a
+// moment after the tick found it due, which would otherwise leave it to the
+// 20th tick. systemd/crew-tick.timer and launchd/crew-tick.plist set how often
+// ticks run.
+const commentsReadEvery = 56 * time.Minute
 
-// movedHere: a task in progress that moved here from another machine. crew records
-// a worktree for it that isn't here, and this machine's claude agents doesn't know
-// its worker, whose session stayed behind. The fresh worker crew tick then starts
-// is recorded, and listed by the next tick, so this holds once.
-func movedHere(t Task, as Agents) bool {
-	st, wt := t.Status(), t.Worktree()
-	return st.WorkersTurn() && wt != "" && !isDir(wt) && !as.jobListed(t.WorkerJob())
+// commentsReadDue says whether to read t's PR comments. Two times say when they
+// were last read:
+//   - feedback_since is where the next read starts, less commentsLag. It moves
+//     only when something is recorded, so a comment one read left out is found
+//     by a later one.
+//   - commentsLastRead is when this machine last read. It only paces the reads of
+//     an unchanged PR.
+//
+// GitHub moves a PR's updatedAt (recorded as pr_updated by crew sync) when a
+// comment is posted, but doesn't promise to. So a PR that hasn't changed since
+// feedback_since is still read every commentsReadEvery: a read costs a few API
+// calls. A read is also due when any of these times is missing.
+func (c *Crew) commentsReadDue(t Task) bool {
+	updated, since := t.Get("pr_updated"), t.Get("feedback_since")
+	return updated == "" || since == "" || updated > since || time.Since(c.commentsLastRead(t)) >= commentsReadEvery
 }
 
 // tickGoal is one running goal's share of a tick: pass the goal lead its input

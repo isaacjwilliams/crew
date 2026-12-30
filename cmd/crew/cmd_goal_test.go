@@ -35,7 +35,7 @@ func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJ
 	if lead.ID != "" {
 		f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, lead)
 	}
-	return Goal{Doc{f.path("projects", "p", "goals", id+".md")}}
+	return Goal{Doc{Path: f.path("projects", "p", "goals", id+".md")}}
 }
 
 // goalTask makes testCrew's task one of goal 001-g, which is running, and
@@ -84,8 +84,8 @@ func (f testCrew) leadsCheckout(t *testing.T, g Goal) string {
 	return checkout
 }
 
-// opened opens a question on the task, as crew ask, crew feedback, crew ci-fix
-// or crew nudge would, and returns its ID.
+// opened opens a question on the task, as crew ask, crew feedback or crew ci-fix
+// would, and returns its ID.
 func opened(t *testing.T, task Task, q Question) string {
 	t.Helper()
 	rs, err := task.ask("test", q)

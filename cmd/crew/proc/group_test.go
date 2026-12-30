@@ -15,21 +15,6 @@ import (
 	"time"
 )
 
-// The tests on real processes start this test binary as a helper, to do what
-// sh can't do the same way on both systems: start a session of its own (a Mac
-// has no setsid command), start a group and exit, and end a group from inside
-// it.
-func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == helperArg {
-		if err := helper(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 const helperArg = "proc-test-helper"
 
 // helper runs one of:
@@ -66,6 +51,10 @@ func helper(args []string) error {
 	return fmt.Errorf("%s: unknown %q", helperArg, args)
 }
 
+// clearEnv runs a command with its environment cleared, as some programs do,
+// but for what testrun needs to end it if the test run is cut short.
+const clearEnv = `env -i $(env | grep '^CREW_TEST_RUN_')`
+
 // Each case is a line of sh, run in the group's directory, that leaves one
 // process running and writes its pid to $pidfile. $helper is this test binary.
 var groupCases = []struct{ name, sh string }{
@@ -73,9 +62,46 @@ var groupCases = []struct{ name, sh string }{
 	{"a grandchild", `sh -c 'sleep 300 & echo $! > "$1"; wait' sh "$pidfile" &`},
 	{"in a session of its own, in the directory", `"$helper" ` + helperArg + ` session "$PWD" "$pidfile" &`},
 	{"in a session of its own, in /", `"$helper" ` + helperArg + ` session / "$pidfile" &`},
-	{"with an empty environment, in a session of its own, in the directory", `env -i "$helper" ` + helperArg + ` session "$PWD" "$pidfile" &`},
-	{"with an empty environment, in /", `env -i sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
+	{"with a cleared environment, in a session of its own, in the directory", clearEnv + ` "$helper" ` + helperArg + ` session "$PWD" "$pidfile" &`},
+	{"with a cleared environment, in /", clearEnv + ` sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
 	{"ignoring TERM", `sh -c 'trap "" TERM; echo $$ > "$1"; exec sleep 300' sh "$pidfile" &`},
+}
+
+// Only a whole entry of a process's environment counts, not a mention of it.
+func TestWithEnvFindsOnlyTheProcessesWithTheEntry(t *testing.T) {
+	entry := "CREW_PROC_TEST=" + strconv.Itoa(os.Getpid())
+	start := func(cmd *exec.Cmd) int {
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+		})
+		return cmd.Process.Pid
+	}
+	has := exec.Command("sleep", "60")
+	has.Env = append(os.Environ(), entry)
+	mentions := exec.Command("sh", "-c", "read line", entry)
+	if _, err := mentions.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	mentions.Env = append(os.Environ(), "NOTE=see "+entry+" here")
+	want := start(has)
+	start(mentions)
+
+	// Start can return while has is still partway through its exec, when it
+	// reads as having no environment.
+	var pids []int
+	for deadline := time.Now().Add(10 * time.Second); len(pids) == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var err error
+		if pids, err = WithEnv(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(pids, []int{want}) {
+		t.Errorf("WithEnv(%q) = %v, want [%d]", entry, pids, want)
+	}
 }
 
 func TestGroupEndsEveryProcessItsCommandStarted(t *testing.T) {
@@ -190,7 +216,7 @@ func TestGroupEndKillsWhatOutlivesItsMarkedProcesses(t *testing.T) {
 	pidDir := t.TempDir()
 	survivorPid, childPid := filepath.Join(pidDir, "survivor"), filepath.Join(pidDir, "child")
 	const survivor = `cd /; trap 'sleep 300 & echo $! > "$2"' TERM; echo $$ > "$1"; while :; do sleep 0.1; done`
-	cmd := g.Command("sh", "-c", `env -i sh -c "$1" sh "$2" "$3" & wait`, "sh", survivor, survivorPid, childPid)
+	cmd := g.Command("sh", "-c", clearEnv+` sh -c "$1" sh "$2" "$3" & wait`, "sh", survivor, survivorPid, childPid)
 	if out, err := startLogged(cmd); err != nil {
 		t.Fatalf("starting the group: %v: %s", err, out)
 	}
@@ -288,7 +314,7 @@ func TestGroupLeavesAloneWhatIsntItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ender := g.Command("sh", "-c", `sleep 300 & echo $! > "$1"
-env -i sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$2" &
+`+clearEnv+` sh -c 'cd /; echo $$ > "$1"; exec sleep 300' sh "$2" &
 until [ -s "$2" ]; do sleep 0.1; done
 "$3" `+helperArg+` end "$4" "$5"`,
 		"sh", pidfile("sibling"), pidfile("cleared"), helperPath, g.Name, g.Dir)

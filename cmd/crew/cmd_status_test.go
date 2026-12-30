@@ -308,12 +308,12 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	}}
 	reviewed := func(name string, review testReview) {
 		t.Helper()
-		recordReviews(t, Task{Doc{c.path("projects", "p", "tasks", name+".md")}}, review)
+		recordReviews(t, Task{Doc{Path: c.path("projects", "p", "tasks", name+".md")}}, review)
 	}
 	// asks opens a question on the task, for the user.
 	asks := func(name string) {
 		t.Helper()
-		task := Task{Doc{c.path("projects", "p", "tasks", name+".md")}}
+		task := Task{Doc{Path: c.path("projects", "p", "tasks", name+".md")}}
 		opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 	}
 	prs := map[string]prRead{}
@@ -357,7 +357,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	prOpen("101-merge-now", "", nil)
 	prOpenWith("102-findings-left", "", &leftForUser, nil, "risk: medium")
 	prOpen("103-worker-busy", "", nil) // its step keeps it pr-open while its call runs
-	runsACall(t, c, Task{Doc{c.path("projects", "p", "tasks", "103-worker-busy.md")}}, worker.WithUser{})
+	runsACall(t, c, Task{Doc{Path: c.path("projects", "p", "tasks", "103-worker-busy.md")}}, worker.WithUser{})
 	prOpen("104-round-not-sent", "", nil, "review_rounds: 2", "last_round_sent: 1")
 	prOpen("105-checking-conflicts", "", func(p *gitHubPR) { p.Mergeable = mergeableUnknown })
 	prOpen("106-ci-running", "", func(p *gitHubPR) { p.CI = ciRunning })
@@ -390,7 +390,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	prOpen("130-secured", "", nil, "risk: high")
 	secured := newRecord("crew record-security-review", nil)
 	secured.Payload = &SecurityReview{Findings: "Nothing found."}
-	if err := (Task{Doc{c.path("projects", "p", "tasks", "130-secured.md")}}).AddRecords(secured); err != nil {
+	if err := (Task{Doc{Path: c.path("projects", "p", "tasks", "130-secured.md")}}).AddRecords(secured); err != nil {
 		t.Fatal(err)
 	}
 
@@ -415,7 +415,7 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	// 222 from before crew kept the item a spike answers, 223 and 224 tied to
 	// theirs, and 225 to a draft whose records can't be read.
 	task("220-learning", "", "status: draft")
-	learning := Task{Doc{c.path("projects", "p", "tasks", "220-learning.md")}}
+	learning := Task{Doc{Path: c.path("projects", "p", "tasks", "220-learning.md")}}
 	pages := add(t, learning, Record{Payload: &ToLearn{"Does it page?"}})
 	fast := add(t, learning, Record{Payload: &ToLearn{"How fast is a full scan of the largest table, cold?"}})
 	task("221-spike", "", "status: working", "kind: spike", "informs: 220-learning")
@@ -575,7 +575,7 @@ func waitingReport(t *testing.T, commands ...string) statusReport {
 func waitingOn(t *testing.T, pieces ...backgroundPiece) statusReport {
 	r := readReport(fullStatusLedger(t), "p")
 	g := &r.Projects[slices.IndexFunc(r.Projects, func(p projectReport) bool { return p.Name == "p" })].Goals[0]
-	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork{running: pieces}}
+	waits := Agent{State: "working", PID: true, TurnEnded: true, Background: backgroundWork(pieces)}
 	g.Lead, g.Groups[0].Rows[0].Call = waits, taskCall{state: callIdle, background: waits.Background}
 	return r
 }

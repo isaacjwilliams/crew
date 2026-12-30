@@ -28,7 +28,7 @@ func reportTask(t *testing.T, c *Crew, project, name string, asks bool, fields .
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	task := Task{Doc{p}}
+	task := Task{Doc{Path: p}}
 	if asks {
 		opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "user", Text: "Which way?"})
 	}
@@ -434,7 +434,7 @@ func goalLedger(t *testing.T, tasks ...string) *Crew {
 // finished task. Its draft lists it as done all along.
 func TestBuildReportKeepsADoneSpikeUntilItsDismissed(t *testing.T) {
 	c := goalLedger(t, "040-draft draft", "041-spike done kind: spike; informs: 040-draft")
-	spike := Task{Doc{c.path("projects", "p", "tasks", "041-spike.md")}}
+	spike := Task{Doc{Path: c.path("projects", "p", "tasks", "041-spike.md")}}
 	check := func(when string, waits bool) {
 		t.Helper()
 		p := buildReport(c, []string{"p"}, othersWaiting, false, statusReads{}).Projects[0]
@@ -780,7 +780,7 @@ func TestStatusSaysWhichGoAheadItCantRead(t *testing.T) {
 
 func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
 	c, waitedOn := crossProjectLedger(t)
-	goAhead := Task{Doc{c.path("projects", "p", "tasks", "011-go-ahead.md")}}
+	goAhead := Task{Doc{Path: c.path("projects", "p", "tasks", "011-go-ahead.md")}}
 	goAhead.Set("go_ahead", "q/001-checkout pr-open")
 	if err := waitedOn.SetStatus(PROpen, "crew hand-over"); err != nil {
 		t.Fatal(err)
@@ -792,7 +792,7 @@ func TestStatusNamesOnlyTheWaitsFromAnotherProjectNotYetOver(t *testing.T) {
 	if got, want := notesOn(t, c, "q", "001-checkout"), []string{"p/010 waits on it"}; !slices.Equal(got, want) {
 		t.Errorf("with p/011's go-ahead met, q's task notes %q, want %q", got, want)
 	}
-	if err := (Task{Doc{c.path("projects", "p", "tasks", "010-after.md")}}).SetStatus(Working, "crew dispatch"); err != nil {
+	if err := (Task{Doc{Path: c.path("projects", "p", "tasks", "010-after.md")}}).SetStatus(Working, "crew dispatch"); err != nil {
 		t.Fatal(err)
 	}
 	if got := notesOn(t, c, "q", "001-checkout"); len(got) != 0 {

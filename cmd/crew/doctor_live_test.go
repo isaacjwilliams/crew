@@ -119,3 +119,99 @@ func TestLiveChecksFailWhenOneFails(t *testing.T) {
 		})
 	}
 }
+
+// loadsCheckOf is doctor's check of what p's workers load, run in dir, with f's
+// home, on calls that load what loads names: the first, which shows what Claude
+// Code ships, nothing.
+func loadsCheckOf(t *testing.T, f testCrew, dir, loads string) error {
+	t.Helper()
+	calls := 0
+	f.fakes.claude.StreamAnswers = func(string) string { // the check's calls run one after the other
+		if calls++; calls == 1 {
+			return `{"type":"system","subtype":"init","skills":["new-in-claude-code"],"plugins":[],"mcp_servers":[]}` + "\n"
+		}
+		return `{"type":"system","subtype":"init",` + loads + "}\n"
+	}
+	checks := f.liveChecks()
+	check := checks[len(checks)-1]
+	if want := "p: a worker's call loads nothing of yours that crew turns off"; check.name != want {
+		t.Fatalf("doctor's last check is %q, want %q", check.name, want)
+	}
+	return check.run(t.Context(), dir)
+}
+
+// Doctor judges what a project's workers load by the project's own settings:
+// KEEP_LOADED keeps docx and worker-settings.json stripe, and nothing keeps the
+// rest. Workers use simplify, and Claude Code ships new-in-claude-code.
+// TestWhatAWorkerKeepsOfYours has every way to keep a thing.
+func TestDoctorsCheckOfWhatWorkersLoadGoesByTheProjectsSettings(t *testing.T) {
+	f := newTestCrew(t, "git")
+	fakeYourSetup(t)
+	f.setting(t, "KEEP_LOADED=docx")
+	writeFile(t, f.Crew, `{"enabledPlugins":{"stripe@claude-plugins-official":true}}`, "projects", "p", "worker-settings.json")
+	err := loadsCheckOf(t, f, t.TempDir(), `"skills":["new-in-claude-code","anthropic-skills:docx","codex-review","simplify"],`+
+		`"plugins":[{"name":"stripe","source":"stripe@claude-plugins-official"}],`+
+		`"mcp_servers":[{"name":"chrome-devtools"},{"name":"claude.ai Gmail"}]`)
+	if want := "the call loaded what should be off: the skill codex-review, the MCP server chrome-devtools, the claude.ai connectors"; err == nil || err.Error() != want {
+		t.Errorf("the check gave %v, want %q", err, want)
+	}
+}
+
+// The call has the settings of the project's workers, but runs no hook, isn't
+// given the project's servers, and leaves nothing: no memory folder, no
+// transcript, no file of crew's or the project's.
+func TestDoctorsCheckOfWhatWorkersLoadChangesNothing(t *testing.T) {
+	f := newTestCrew(t, "git")
+	fakeYourSetup(t)
+	writeFile(t, f.Crew, `{"mcpServers":{"billing":{"command":"billing-server","env":{"KEY":"a-secret"}}}}`, "projects", "p", "mcp.json")
+	status := func() string {
+		return gitOut(t, f.Home, "status", "--porcelain", "--ignored") + gitOut(t, f.repo, "status", "--porcelain", "--ignored")
+	}
+	before, dir := status(), t.TempDir()
+	if err := loadsCheckOf(t, f, dir, `"skills":[],"plugins":[],"mcp_servers":[]`); err != nil {
+		t.Fatal(err)
+	}
+	if after := status(); after != before {
+		t.Errorf("the check changed the home or the repo:\n%s\nwant:\n%s", after, before)
+	}
+
+	claude := f.fakes.claude
+	if len(claude.Prints) != 2 || claude.PrintDirs[0] != dir || claude.PrintDirs[1] != dir {
+		t.Fatalf("the check made calls in %q, want two in its scratch directory %s", claude.PrintDirs, dir)
+	}
+	for _, args := range claude.Prints {
+		if !slices.Contains(args, "--no-session-persistence") || strings.Contains(strings.Join(args, " "), "billing") {
+			t.Errorf("a call ran as %q, want it to save no session and hear nothing of the project's server", args)
+		}
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers, err := f.workerSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := parseJSON([]byte(workers.loaded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.(*object).set("disableAllHooks", true)
+	want.(*object).set("autoMemoryEnabled", false)
+	args := claude.Prints[1]
+	if got := args[slices.Index(args, "--settings")+1]; got != encodeJSON(want, false) {
+		t.Errorf("the call's settings are:\n%s\nwant its workers', with no hooks and no memory:\n%s", got, encodeJSON(want, false))
+	}
+}
+
+// A project whose workers can't start for its settings fails the check with
+// why. One that isn't cloned here has no check.
+func TestDoctorChecksWhatWorkersLoadOnlyWhereTheyCanStart(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "", "projects", "q", "project.env")
+	f.setting(t, "WORKER_AUTOCOMPACT_WINDOW=lots")
+	err := loadsCheckOf(t, f, t.TempDir(), "")
+	if want := "WORKER_AUTOCOMPACT_WINDOW must be auto or a token count like 400k, not 'lots'"; err == nil || err.Error() != want {
+		t.Errorf("the check gave %v, want %q", err, want)
+	}
+}

@@ -508,7 +508,7 @@ func (s *statusView) project(name string) projectReport {
 		r.Rows = append(r.Rows, row)
 	}
 	for _, f := range s.files("proposals", name) {
-		if (Doc{f}).Get("status") == "open" {
+		if s.doc(f).Get("status") == "open" {
 			r.OpenProposals++
 		}
 	}
@@ -917,7 +917,7 @@ func (s *statusView) waitedFromElsewhere() map[string][]wording {
 				continue
 			}
 			f, _, _ := s.waitedOn(w, dep)
-			if on := (Task{Doc{f}}); f != "" && !on.Status().Delivered() {
+			if on := (Task{s.doc(f)}); f != "" && !on.Status().Delivered() {
 				add(on, namedFrom(on, w, taskNumber(w))+" waits on it")
 			}
 		}

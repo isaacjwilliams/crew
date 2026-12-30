@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // With Worktrunk, crew removes a task's worktree through wt, and reports
@@ -142,5 +144,54 @@ func TestWorktreeCreateSaysAHookTimedOut(t *testing.T) {
 	err = p.worktreeCreate(wt, "agent/new", "main", filepath.Join(t.TempDir(), "wt.log"), nil)
 	if want := "git couldn't create the worktree: timed out after 300ms"; err == nil || err.Error() != want {
 		t.Errorf("worktreeCreate = %v, want %q", err, want)
+	}
+}
+
+// holdWorktreeHooks holds Worktrunk's wt switch, which runs the repo's hooks,
+// until the test lets it go.
+func holdWorktreeHooks(t *testing.T, f testCrew) (started, release func()) {
+	return holdRun(t, f, "crew never made the worktree", "wt", "-C", f.repo, "switch")
+}
+
+// While crew makes a worktree for a task that moved here, another crew command
+// takes the ledger lock at once, and what it writes stays.
+func TestNoCrewCommandWaitsWhileAWorktreeIsMade(t *testing.T) {
+	for _, m := range []struct {
+		name string
+		make func(f testCrew, p *Project, task Task) error
+	}{
+		{"the driver", func(f testCrew, _ *Project, task Task) error { return driver{Crew: f.Crew, task: task}.needWorktree() }},
+		{"ensureWorktree", func(f testCrew, p *Project, task Task) error { _, err := f.ensureWorktree(p, task); return err }},
+	} {
+		for _, h := range []struct {
+			name, tool string
+			hold       func(t *testing.T, f testCrew) (started, release func())
+		}{
+			{"fetches", "git", holdFetch},
+			{"runs the worktree's hooks", "worktrunk", holdWorktreeHooks},
+		} {
+			t.Run(m.name+" "+h.name, func(t *testing.T) {
+				f := newTestCrew(t, h.tool)
+				// Any step would do: the task only has to be dispatched, in a
+				// committed ledger.
+				task := f.taskAt(t, worker.AddressingObserver{})
+				f.movesHere(t, task)
+				p, err := f.loadProject("p")
+				if err != nil {
+					t.Fatal(err)
+				}
+				started, release := h.hold(t, f)
+				made := make(chan error, 1)
+				go func() { made <- m.make(f, p, task) }()
+				started()
+				landed := f.logMeanwhile(t, task)
+				release()
+				if err := <-made; err != nil {
+					t.Fatalf("the worktree wasn't made: %v", err)
+				}
+				landed()
+				f.wantWorktree(t, task, f.originsBranch(t))
+			})
+		}
 	}
 }

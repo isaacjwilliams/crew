@@ -3,12 +3,11 @@ package main
 // Questions that wait on someone are question records, which only crew
 // commands write. crew ask opens a worker's question or split proposal, or a
 // lead's on a draft it parks; crew feedback opens a collaborator's PR comment
-// for the user, crew ci-fix red CI past MAX_CI_FIXES, crew nudge a stalled
-// worker for the lead, and the driver whether to split a branch past the size
-// limit, a step that has had its tries, or, for the lead, checks that keep
-// failing, a split's pieces to open or a task's base once its parent is
-// abandoned. crew hand-on leaves a question for the user, and crew answer
-// settles one with its answer.
+// for the user, crew ci-fix red CI past MAX_CI_FIXES, and the driver whether to
+// split a branch past the size limit, a step that has had its tries, or, for the
+// lead, checks that keep failing, a split's pieces to open or a task's base once
+// its parent is abandoned. crew hand-on leaves a question for the user, and crew
+// answer settles one with its answer.
 //
 // crew decides from these records alone. Each question is also an item under
 // Open questions, for people reading the task file: crew writes it with the
@@ -83,6 +82,16 @@ func (t Task) listQuestions(questions ...Record) error {
 		lines = append(lines, q.questionItem()...)
 	}
 	return t.AppendToSection(questionsHeading, strings.Join(lines, "\n")+"\n")
+}
+
+// listedQuestions holds the IDs of the questions with an item under Open
+// questions, ticked or not.
+func (t Task) listedQuestions() map[string]bool {
+	listed := map[string]bool{}
+	for _, l := range sectionLines(t.lines(), questionsHeading) {
+		listed[itemQuestion(l)] = true
+	}
+	return listed
 }
 
 // questionItem is a question as an unchecked item under Open questions: its

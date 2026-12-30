@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -50,12 +51,14 @@ func TestReviewSummaryPostsThenEditsItsComment(t *testing.T) {
 // next run reads the same comments.
 func TestAskOnceLeavesOutQuestionsAskedAlready(t *testing.T) {
 	task := learnTask(t, "## Open questions\n\n## Log\n")
-	asked := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
-	fresh := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 161\n> And the index?"}
+	asked := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?", Comment: "comment 160"}
+	fresh := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 161\n> And the index?", Comment: "comment 161"}
 	if _, err := task.ask("crew feedback", asked); err != nil {
 		t.Fatal(err)
 	}
-	rs, err := task.askOnce("crew feedback", []Question{asked, fresh})
+	edited := asked
+	edited.Text += " Or an index?"
+	rs, err := task.askOnce("crew feedback", []Question{edited, fresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +73,7 @@ func TestAskOnceLeavesOutQuestionsAskedAlready(t *testing.T) {
 func TestAskOnceFinishesAQuestionWhoseItemWasntWritten(t *testing.T) {
 	t.Cleanup(func() { rename = os.Rename })
 	task := learnTask(t, "## Open questions\n\n## Log\n")
-	q := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?"}
+	q := Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 160\n> Why not a scan?", Comment: "comment 160"}
 	writes := 0
 	rename = func(old, new string) error {
 		if writes++; writes == 2 {
@@ -208,7 +211,7 @@ func TestGhQuietSaysHowGhFailed(t *testing.T) {
 func TestReplyTakesProjectOutOfTheReply(t *testing.T) {
 	f := sharedNumbers(t)
 	// Only q's task has a PR, so crew reply would refuse p's.
-	if err := (Doc{f.path("projects", "q", "tasks", "001-there.md")}).Set("pr", "https://github.com/o/r/pull/7"); err != nil {
+	if err := (Doc{Path: f.path("projects", "q", "tasks", "001-there.md")}).Set("pr", "https://github.com/o/r/pull/7"); err != nil {
 		t.Fatal(err)
 	}
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Body: "Why?", Issue: 7}}
@@ -249,5 +252,126 @@ func TestGhLimitOfAPagedRead(t *testing.T) {
 	}
 	if got := ghLimitOf([]string{"api", "repos/o/r/issues/9/comments"}); got != ghLimit {
 		t.Errorf("one request gets %s, want %s", got, ghLimit)
+	}
+}
+
+// GitHub's list may lag: a read returns one comment and leaves out another posted
+// before it, which the next read still finds. Neither is recorded twice.
+func TestFeedbackRecordsACommentTheReadBeforeLeftOut(t *testing.T) {
+	h := newRoundsHistory(t)
+	posted := time.Now().Add(-time.Minute)
+	comment := func(id int, login string) fakeComment {
+		return fakeComment{ID: id, Login: login, Collaborator: login != "me", Body: "Why?", At: posted}
+	}
+	// Its words link to comment 3, which doesn't put that one on record.
+	quoting := comment(4, "them")
+	quoting.Body = "As in [link](u3)?"
+	review := func(id int, login string) fakeComment {
+		cm := comment(id, login)
+		cm.State = "COMMENTED"
+		return cm
+	}
+	inline := func(id int, login string) fakeComment {
+		cm := comment(id, login)
+		cm.Path, cm.Line = "a.go", 1
+		return cm
+	}
+	h.fakes.gh.Comments = []fakeComment{comment(2, "me"), quoting}
+	h.run(t, "feedback", testTask)
+
+	h.fakes.gh.Comments = []fakeComment{comment(1, "me"), comment(2, "me"), comment(3, "them"), quoting}
+	h.fakes.gh.Reviews = []fakeComment{review(5, "me"), review(6, "them")}
+	h.fakes.gh.Inline = []fakeComment{inline(7, "me"), inline(8, "them")}
+	if said, err := h.run(t, "feedback", testTask); err != nil {
+		t.Fatalf("crew feedback: %v\n%s", err, said)
+	}
+
+	for _, id := range []string{"1", "2", "5", "7"} {
+		n := holding(t, h.task, func(r *Round) bool {
+			return slices.ContainsFunc(r.Comments, func(cm UserComment) bool { return cm.ID == id })
+		})
+		if n != 1 {
+			t.Errorf("comment %s is in %d rounds, want 1", id, n)
+		}
+	}
+	if n := openCount(h.task); n != 4 {
+		t.Errorf("the task has %d open questions, want 4", n)
+	}
+	if _, err := h.run(t, "feedback", testTask); exitCode(err) != 3 {
+		t.Errorf("a third read, with nothing new, gave %v, want exit 3", err)
+	}
+}
+
+// crew tick paces its reads of an unchanged PR by when the last one was, so only
+// a read that was made, from where crew feedback itself starts, is noted.
+func TestFeedbackNotesWhenItReadAPRsComments(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRoundsHistory(t)
+		read := func(wantExit int, args ...string) {
+			t.Helper()
+			time.Sleep(time.Minute)
+			said, err := h.run(t, append([]string{"feedback", testTask}, args...)...)
+			if exitCode(err) != wantExit {
+				t.Fatalf("crew feedback %v gave %v, want exit %d\n%s", args, err, wantExit, said)
+			}
+		}
+		noted := func(what string, want time.Time) {
+			t.Helper()
+			if got := h.commentsLastRead(h.task); !got.Equal(want) {
+				t.Errorf("after %s the last read is at %s, want %s", what, got, want)
+			}
+		}
+
+		read(3)
+		noted("a read that found nothing", time.Now())
+		h.fakes.gh.Comments = []fakeComment{userComment(1, "First.")}
+		read(0)
+		last := time.Now()
+		noted("a read that recorded a comment", last)
+
+		future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+		read(3, "--since", future)
+		noted("a --since that found nothing", last)
+		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
+		read(0, "--since", "2000-01-01T00:00:00Z")
+		noted("a --since that found a comment", last)
+
+		h.fakes.gh.Down = true
+		read(1)
+		noted("a read that failed", last)
+	})
+}
+
+// A collaborator's comment found by reaching back, whose question's item wasn't
+// written: the next read writes it, though the record is there.
+func TestFeedbackFinishesALaggedCommentsQuestion(t *testing.T) {
+	t.Cleanup(func() { rename = os.Rename })
+	h := newRoundsHistory(t)
+	posted := time.Now().Add(-time.Minute)
+	mine := fakeComment{ID: 1, Login: "me", Body: "First.", At: posted}
+	h.fakes.gh.Comments = []fakeComment{mine}
+	h.run(t, "feedback", testTask)
+
+	h.fakes.gh.Comments = []fakeComment{mine, {ID: 2, Login: "them", Collaborator: true, Body: "Why?", At: posted}}
+	rename = func(old, new string) error {
+		if new == h.task.Doc.Path {
+			return errors.New("the write didn't land")
+		}
+		return os.Rename(old, new)
+	}
+	if _, err := h.run(t, "feedback", testTask); err == nil {
+		t.Fatal("crew feedback wrote the task file, want that write to fail")
+	}
+	rename = os.Rename
+
+	if said, err := h.run(t, "feedback", testTask); err != nil {
+		t.Fatalf("crew feedback: %v\n%s", err, said)
+	}
+
+	if !strings.Contains(contents(t, h.task.Doc), "[link](u2)") {
+		t.Error("Open questions lacks the collaborator's question")
+	}
+	if n := openCount(h.task); n != 1 {
+		t.Errorf("the task has %d open questions, want 1", n)
 	}
 }

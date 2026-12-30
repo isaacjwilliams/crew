@@ -1115,22 +1115,66 @@ func wantFailure(err error) error {
 // what its turn returned, or an error unless that's the answer want, in the
 // call's session.
 func Ask(ctx context.Context, a Agent, dir, session, want string, steps ...string) (Return, error) {
-	r, err := begin(a, dir, session, answerSchema, steps...)
+	r, ret, err := oneTurn(ctx, a, dir, session, steps...)
 	if err != nil {
-		return Return{}, err
-	}
-	defer r.end()
-	ret, err := r.turn(ctx)
-	if err != nil {
-		return Return{}, err
-	}
-	if err := r.finish(ctx); err != nil {
 		return Return{}, err
 	}
 	if ret.Session != r.spec.Session {
 		return Return{}, fmt.Errorf("the call returned session %q, not %q, the one it was given", ret.Session, r.spec.Session)
 	}
 	return ret, wantAnswer(ret, want)
+}
+
+// Events starts a call of a in dir that takes steps, in a fresh session, and
+// returns all its events once it has exited. It fails when the call's turn
+// returned no result.
+func Events(ctx context.Context, a Agent, dir string, steps ...string) ([]Event, error) {
+	r, ret, err := oneTurn(ctx, a, dir, "", steps...)
+	if err != nil {
+		return nil, err
+	}
+	return r.events, ret.Err
+}
+
+// Answer starts a call of a in dir that takes steps, in a fresh session, and
+// returns its answer once it has exited.
+func Answer(ctx context.Context, a Agent, dir string, steps ...string) (string, error) {
+	_, ret, err := oneTurn(ctx, a, dir, "", steps...)
+	if err != nil {
+		return "", err
+	}
+	return answerIn(ret)
+}
+
+// Began starts a call of a in dir for role, ends it as soon as its first turn
+// has begun, and returns the file with its output so far. It's for a check of
+// what an agent says it loaded, which needs nothing from the model.
+func Began(ctx context.Context, a Agent, dir string, role Role) (output string, err error) {
+	spec := specIn(dir, answerSchema, answers("ok"))
+	spec.Role = role
+	r, err := start(a, spec)
+	if err != nil {
+		return "", err
+	}
+	defer r.end()
+	_, err = next[TurnBegan](ctx, r, "the turn to begin")
+	return spec.Output, err
+}
+
+// oneTurn runs a call of a in dir that takes steps in one turn, in a fresh
+// session, or resuming session when it isn't "". It returns the call once it
+// has exited, all its output read, and what its turn returned.
+func oneTurn(ctx context.Context, a Agent, dir, session string, steps ...string) (*run, Return, error) {
+	r, err := begin(a, dir, session, answerSchema, steps...)
+	if err != nil {
+		return nil, Return{}, err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return nil, Return{}, err
+	}
+	return r, ret, r.finish(ctx)
 }
 
 // A run is a call a check started, and what's been read of its output.
@@ -1326,14 +1370,23 @@ const poll = 5 * time.Millisecond
 
 // wantAnswer says what's wrong when ret isn't a result whose answer is want.
 func wantAnswer(ret Return, want string) error {
-	var result struct{ Answer string }
 	if ret.Err != nil {
 		return fmt.Errorf("the turn returned an error where it should have answered %q: %w", want, ret.Err)
 	}
-	if err := json.Unmarshal(ret.Result, &result); err != nil || result.Answer != want {
+	if answer, err := answerIn(ret); err != nil || answer != want {
 		return fmt.Errorf("the turn returned %s, not the answer %q", ret.Result, want)
 	}
 	return nil
+}
+
+// answerIn is the answer in ret's result, which answerSchema holds.
+func answerIn(ret Return) (string, error) {
+	var result struct{ Answer string }
+	if ret.Err != nil {
+		return "", ret.Err
+	}
+	err := json.Unmarshal(ret.Result, &result)
+	return result.Answer, err
 }
 
 // describe lists events, one a line, for a check's error.

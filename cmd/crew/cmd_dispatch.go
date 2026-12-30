@@ -406,7 +406,7 @@ func (c *Crew) needs(idx Branches, t Task) ([]Task, error) {
 			return nil, ambiguousFail(dep, matches, "%s depends on '%s', which doesn't match exactly one task in %s", t.ID(), dep, project)
 		}
 		if !among(needs, f) {
-			needs = append(needs, Task{Doc{f}})
+			needs = append(needs, Task{c.doc(f)})
 		}
 	}
 	return needs, nil

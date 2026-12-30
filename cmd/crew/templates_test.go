@@ -28,7 +28,7 @@ func TestNewFilesHoldNoComments(t *testing.T) {
 	if err != nil || len(files) != 1 {
 		t.Fatalf("tasks holds %q, %v; want the new one", files, err)
 	}
-	if text := contents(t, Doc{files[0]}); strings.Contains(text, "<!--") {
+	if text := contents(t, Doc{Path: files[0]}); strings.Contains(text, "<!--") {
 		t.Errorf("the new task holds a comment:\n%s", text)
 	}
 }
