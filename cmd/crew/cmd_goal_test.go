@@ -361,6 +361,32 @@ func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
 	}
 }
 
+// goal done and goal abandon end what the goal lead left running in its checkout, which
+// outlives its process.
+func TestAFinishedGoalLeavesNothingRunningInItsCheckout(t *testing.T) {
+	for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", GoalRunning, idleLead("g1"))
+			f.task(t, "goal: 001-g", "status: merged")
+			checkout := t.TempDir()
+			if err := g.Set("checkout", checkout); err != nil {
+				t.Fatal(err)
+			}
+			exited := startIn(t, checkout, "exec "+sleepPath+" 60")
+
+			if err := retire(f.Crew, g); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-exited:
+			case <-time.After(10 * time.Second):
+				t.Error("the process it left in its checkout still runs")
+			}
+		})
+	}
+}
+
 // When no goal lead starts, the goal stays a draft that goal start can take again.
 // It also stays a draft when claude started one that crew can't record.
 func TestGoalStaysADraftWhenItsLeadDoesntStart(t *testing.T) {
@@ -407,6 +433,37 @@ func TestGoalFollowupKeepsItsInputWhenNoSessionStarts(t *testing.T) {
 		if got := g.Get(key); got != want {
 			t.Errorf("goal followup left %s as %q, want %q", key, got, want)
 		}
+	}
+}
+
+// A pause that comes while crew makes the goal lead's checkout holds: no session starts,
+// and what waits for the goal lead stays.
+func TestNoGoalLeadStartsWhenPausedWhileItsCheckoutIsMade(t *testing.T) {
+	for name, c := range map[string]struct {
+		status GoalStatus
+		lead   fakeJob
+		run    func(*Crew, Goal) error
+	}{
+		"start":    {GoalDraft, fakeJob{}, (*Crew).goalStart},
+		"followup": {GoalRunning, closedLead("g1"), (*Crew).goalFollowup},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			g := f.goalLed(t, "001-g", c.status, c.lead)
+			if err := g.Set("unsent_notes", "1"); err != nil {
+				t.Fatal(err)
+			}
+			gitHook(t, f.repo, "post-checkout", "echo 'by: crew pause' >'"+f.path("projects", "p", "paused")+"'")
+			before := contents(t, g.Doc)
+
+			if err, want := c.run(f.Crew, g), "p is paused; 'crew resume --project p' lets its work go on"; err == nil || err.Error() != want {
+				t.Errorf("goal %s said %v, want %q", name, err, want)
+			}
+			f.sessionsLeftAlone(t)
+			if after := contents(t, g.Doc); after != before {
+				t.Errorf("goal %s changed the goal file to\n%s\nfrom\n%s", name, after, before)
+			}
+		})
 	}
 }
 
