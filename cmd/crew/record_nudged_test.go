@@ -18,7 +18,7 @@ func recordAt(t *testing.T, task Task, minute int, payload Payload) {
 	add(t, task, Record{At: time.Date(2026, 11, 24, 16, minute, 0, 0, time.UTC), Payload: payload})
 }
 
-// A merge of two clones' records may put a later one first in the file, so the
+// A merge of two clones' records may put a later one first in the file, so
 // NudgedWithoutProgress goes by when each record was made.
 func TestNudgedWithoutProgressGoesByTime(t *testing.T) {
 	resumed := learnTask(t, "## Log\n")

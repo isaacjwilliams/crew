@@ -1133,9 +1133,9 @@ func questionsInBrief(t *testing.T, task Task) []string {
 
 // answers are what crew decides from a task's questions: how many are open,
 // which holds its status and its merge check; how many are nudge questions,
-// which hold back another nudge; whether red CI
-// on ccc3333 was put to the user; whether the goal lead has questions to be
-// sent; and how long questions waited on the user.
+// which hold back another nudge; whether red CI on ccc3333 was put to the user;
+// whether the goal lead has questions to be sent; and how long questions waited
+// on the user.
 func answers(t *testing.T, task Task) string {
 	t.Helper()
 	open, err := task.OpenQuestions()
