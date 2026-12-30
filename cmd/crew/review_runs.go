@@ -93,7 +93,8 @@ func (t Task) ReviewRuns() ([]ReviewRun, error) {
 const rerunLabel = `(?: \d+| \([^)]*\))?`
 
 // reviewRecord is a review step's record, a Log message that starts
-// "<step>: <raised> raised, <taken> taken", as LEDGER.md's Log section gives it.
+// "<step>: <raised> raised, <taken> taken", as lead.md and
+// implementing.md ask for it.
 // It takes any step name, so a repo's own review agent needs no listing here.
 var reviewRecord = regexp.MustCompile(`^([^:(]+?)` + rerunLabel + `: (\d+) raised, (\d+) taken\b`)
 

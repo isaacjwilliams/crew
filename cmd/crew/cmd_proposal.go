@@ -80,7 +80,7 @@ func cmdPropose(c *Crew, args []string) error {
 
 // ledgerSource checks the --source of what an agent suggests to the ledger: user,
 // lead, gardener, misses, or worker:<task>, which it returns with the task's
-// full ID. LEDGER.md and the agents that suggest (lead, implementer, gardener,
+// full ID. The agents that suggest (lead, implementer, gardener,
 // misses) give these words too: change them together.
 func (c *Crew) ledgerSource(s, proj string) (string, error) {
 	switch s {

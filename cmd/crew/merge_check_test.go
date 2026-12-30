@@ -58,8 +58,8 @@ func TestMergeCheck(t *testing.T) {
 		}
 		return []testReview{reviewed, r}
 	}
-	// Every outcome LEDGER.md lists that leaves a finding for the user, and each
-	// of them as the user decided it.
+	// Each way an outcome leaves a finding for the user, and each of them as the
+	// user decided it.
 	var leftForUser, decided []testFinding
 	for _, o := range []string{
 		"left for the user",

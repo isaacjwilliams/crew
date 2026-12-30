@@ -2,8 +2,6 @@ package main
 
 import (
 	"os"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -29,27 +27,6 @@ func TestRiskLook(t *testing.T) {
 		if got := r.Label(); got != want {
 			t.Errorf("Risk(%q).Label() = %q, want %q", r, got, want)
 		}
-	}
-}
-
-// LEDGER.md lists exactly crew's risk tiers, cheapest look first, each with the
-// look Risk.Look gives it.
-func TestRisksMatchLedgerDoc(t *testing.T) {
-	b, err := os.ReadFile("../../LEDGER.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, rest, _ := strings.Cut(string(b), "## Risk tiers\n")
-	rest, _, _ = strings.Cut(rest, "\n## ")
-	var documented, known []string
-	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z]+)` \\| ([^|]+) \\|").FindAllStringSubmatch(rest, -1) {
-		documented = append(documented, m[1]+": "+m[2])
-	}
-	for _, r := range risks {
-		known = append(known, string(r)+": "+r.Look())
-	}
-	if !slices.Equal(documented, known) {
-		t.Errorf("risk tiers in LEDGER.md %q, in crew %q", documented, known)
 	}
 }
 
