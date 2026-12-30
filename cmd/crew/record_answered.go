@@ -9,8 +9,9 @@ import (
 )
 
 // Answered, an answered record, settles a question, with what settled it: its
-// answer, from crew answer, or the worker moving on, for a nudge question crew
-// settle settles.
+// answer, from crew answer, or what crew migrate found had settled it in an older
+// task file. An older ledger may also hold one from crew settle, a command crew no
+// longer has, saying the worker moved on from a nudge question.
 type Answered struct {
 	Question string `json:"question"` // the Question record's ID
 	Text     string `json:"text"`
