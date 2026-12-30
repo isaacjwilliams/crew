@@ -474,7 +474,8 @@ func TestTaskWithRecordsQuestions(t *testing.T) {
 		"- [ ] CI is still red on ccc3333: test. (question cccccccc)\n"+
 		"- [ ] Which tier? (question 11111111)\n"+
 		"- [ ] Split it in two? (question 22222222)\n"+
-		"- [x] Add a table? (question 33333333)\n\n## Log\n- x\n")
+		"- [x] Add a table? (question 33333333)\n"+
+		"- [x] No worktree. (question 77777777)\n\n## Log\n- x\n")
 	for _, r := range []Record{
 		{ID: "aaaaaaaa", At: at, By: "crew feedback", Payload: &Question{Kind: QuestionCollaborator, Asker: "@bob", For: "user", Text: "@bob commented on PR #7, comment 5 — [link](u5)\n> Why not a scan?"}},
 		{ID: "bbbbbbbb", At: at, By: "crew nudge", Payload: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "Stalled again."}},
@@ -487,6 +488,8 @@ func TestTaskWithRecordsQuestions(t *testing.T) {
 		{ID: "44444444", At: at.Add(time.Hour), By: "crew hand-on", Payload: &HandedOn{Question: "11111111", Why: "A pricing call."}},
 		{ID: "55555555", At: at.Add(time.Hour), By: "crew answer", Payload: &Answered{Question: "33333333", Text: "Yes."}},
 		{ID: "66666666", At: at.Add(time.Hour), By: "crew goal followup", Payload: &Routed{Question: "22222222"}},
+		{ID: "77777777", At: at, By: "crew nudge", Payload: &Question{Kind: QuestionNudge, Asker: "crew", For: "lead", Text: "No worktree."}},
+		{ID: "88888888", At: at.Add(time.Hour), By: "crew answer", Payload: &Answered{Question: "77777777", Text: "Start it again."}},
 	} {
 		if err := task.AddRecords(r); err != nil {
 			t.Fatal(err)
@@ -514,6 +517,9 @@ func TestTaskWithRecordsQuestions(t *testing.T) {
 		"- [x] Add a table? (question 33333333)\n" +
 		"  - parked draft from the goal lead, opened 2026-11-25 10:00 by crew ask\n" +
 		"  - settled 2026-11-25 11:00 by crew answer: Yes.\n" +
+		"- [x] No worktree. (question 77777777)\n" +
+		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge\n" +
+		"  - settled 2026-11-25 11:00 by crew answer: Start it again.\n" +
 		"- [ ] Its worktree is gone. (question eeeeeeee)\n" +
 		"  - stalled worker from crew, opened 2026-11-25 10:00 by crew nudge; waits on the lead\n" +
 		"\n## Log\n- x\n"
