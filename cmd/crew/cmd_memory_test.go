@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 func TestSuggestedEntry(t *testing.T) {
@@ -70,19 +72,19 @@ func TestSessionMemoryIsSilentWithoutOneProjectsMemory(t *testing.T) {
 	}
 }
 
-// Claude Code passes on at most hookOutputCap characters of a hook's output, so
+// Claude Code passes on at most HookOutputCap characters of a hook's output, so
 // a longer memory is replaced by an instruction to read it. Characters, not
 // bytes: é is two bytes.
 func TestSessionMemoryTooLongToLoad(t *testing.T) {
 	c := &Crew{Home: t.TempDir()}
 	os.MkdirAll(c.path("projects", "p"), 0o755)
 	f := c.path("projects", "p", "memory.md")
-	room := hookOutputCap - utf8.RuneCountInString(memoryHeader("p", f))
+	room := claudecode.HookOutputCap - utf8.RuneCountInString(memoryHeader("p", f))
 
 	atCap := strings.Repeat("é", room-1) + "\n"
 	os.WriteFile(f, []byte(atCap), 0o644)
 	if got := c.sessionMemory("p"); got != memoryHeader("p", f)+atCap {
-		t.Errorf("a memory of exactly %d characters, header included, wasn't printed whole", hookOutputCap)
+		t.Errorf("a memory of exactly %d characters, header included, wasn't printed whole", claudecode.HookOutputCap)
 	}
 
 	os.WriteFile(f, []byte("é"+atCap), 0o644)

@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // memoryRule is how an agent weighs project memory. It's printed with the
@@ -27,12 +29,6 @@ import (
 const memoryRule = "Where it disagrees with the code or the ledger, they win: suggest a correction with `crew remember`. " +
 	"Claude's auto memory ranks below this memory, and below the code and the ledger. " +
 	"To add a fact, suggest it with `crew remember`; only the lead edits this file, when the user approves."
-
-// hookOutputCap is the most of a hook's output that Claude Code adds to a
-// session's context, in characters. Past it, the session gets a file path and a
-// short preview, and isn't told to read the file. lead.md keeps
-// memory.md under 9,000 characters so it fits: change them with this.
-const hookOutputCap = 10000
 
 func init() {
 	addCommand("remember", cmdRemember)
@@ -353,7 +349,7 @@ func (c *Crew) sessionMemory(crewProject string) string {
 		return ""
 	}
 	m := c.memory(crewProject)
-	if utf8.RuneCountInString(m) <= hookOutputCap {
+	if utf8.RuneCountInString(m) <= claudecode.HookOutputCap {
 		return m
 	}
 	f := c.path("projects", crewProject, "memory.md")

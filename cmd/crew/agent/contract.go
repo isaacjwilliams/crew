@@ -1115,22 +1115,30 @@ func wantFailure(err error) error {
 // what its turn returned, or an error unless that's the answer want, in the
 // call's session.
 func Ask(ctx context.Context, a Agent, dir, session, want string, steps ...string) (Return, error) {
-	r, err := begin(a, dir, session, answerSchema, steps...)
+	r, ret, err := oneTurn(ctx, a, dir, session, steps...)
 	if err != nil {
-		return Return{}, err
-	}
-	defer r.end()
-	ret, err := r.turn(ctx)
-	if err != nil {
-		return Return{}, err
-	}
-	if err := r.finish(ctx); err != nil {
 		return Return{}, err
 	}
 	if ret.Session != r.spec.Session {
 		return Return{}, fmt.Errorf("the call returned session %q, not %q, the one it was given", ret.Session, r.spec.Session)
 	}
 	return ret, wantAnswer(ret, want)
+}
+
+// oneTurn runs a call of a in dir that takes steps in one turn, in a fresh
+// session, or resuming session when it isn't "". It returns the call once it
+// has exited, all its output read, and what its turn returned.
+func oneTurn(ctx context.Context, a Agent, dir, session string, steps ...string) (*run, Return, error) {
+	r, err := begin(a, dir, session, answerSchema, steps...)
+	if err != nil {
+		return nil, Return{}, err
+	}
+	defer r.end()
+	ret, err := r.turn(ctx)
+	if err != nil {
+		return nil, Return{}, err
+	}
+	return r, ret, r.finish(ctx)
 }
 
 // A run is a call a check started, and what's been read of its output.
