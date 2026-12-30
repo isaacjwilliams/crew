@@ -10,7 +10,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -301,8 +300,10 @@ func TestLeadHasAnswered(t *testing.T) {
 				ended.Call = add(t, task, Record{Payload: &Called{Step: entries[len(entries)-1].ID, Session: "a", Host: "here"}}).ID
 				add(t, task, Record{Payload: &ended})
 			}
-			q := workersQuestion(task)
-			q.Kind, q.Text = c.question, "What next?"
+			q := Question{Kind: c.question, Asker: "crew", For: "lead", Text: "What next?"}
+			if c.question == QuestionWorker {
+				q.Asker = "worker"
+			}
 			asked := add(t, task, Record{Payload: &q})
 			f.moves(t, task, "Asked", worker.Blocked{Question: asked.ID, Then: step})
 			answerOpen(t, task, "Try again.")
