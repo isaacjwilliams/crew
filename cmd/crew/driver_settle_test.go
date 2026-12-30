@@ -140,8 +140,8 @@ func TestStepsThatMoveTheBranchSettleARestackOpenedSinceTheDriverLooked(t *testi
 	}
 }
 
-// While only origin can say whether a stopped crew restack was pushed, and it's
-// out of reach, no call starts and nothing changes. The driver says what it waits
+// While only origin can say whether a stopped crew restack was pushed, and it's out
+// of reach, no call starts and nothing changes. The driver says what it waits
 // for, and the next one goes on once origin answers.
 func TestDriverWaitsForOriginToSettleACrewRestack(t *testing.T) {
 	f, task := baseCheckedTask(t, true)

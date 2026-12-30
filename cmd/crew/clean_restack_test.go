@@ -1645,7 +1645,8 @@ func (f testCrew) mergeMainIn(t *testing.T) {
 	wt.git("push", "-q", "origin", testBranch)
 }
 
-// restackTick is restack with the --tick that crew tick ran it with.
+// restackTick runs crew restack --tick on the task, and gives back the ledger
+// lock it may have kept.
 func (f testCrew) restackTick() error {
 	err := restackByWorker(f.Crew, []string{testTask, "--tick"})
 	f.unlock()

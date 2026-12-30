@@ -841,9 +841,10 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 		return func(t *testing.T, f testCrew, _ string) { gitHook(t, f.repo, name, script) }
 	}
 	for name, c := range map[string]struct {
-		fault       func(t *testing.T, f testCrew, onto string)
-		says        string
-		moved, open bool // the branch here, and the restack
+		fault func(t *testing.T, f testCrew, onto string)
+		says  string
+		// What it leaves: the branch here moved, its new base recorded, the restack open.
+		moved, recorded, open bool
 	}{
 		"git won't leave the branch": {fault: hook("post-checkout", "git symbolic-ref HEAD refs/heads/"+testBranch),
 			says: "can't restack " + testTask + ": git switch --detach failed in "},
@@ -851,9 +852,16 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 			says: "crew's rebase of " + testBranch + " stopped, and crew couldn't check the branch out again: read git status in ", open: true},
 		"git won't move the branch to the rebase": {fault: hook("post-rewrite", lockIndexHook),
 			says: "rebased " + testTask + ", but couldn't move " + testBranch + " here to ", open: true},
-		"the task file can't be written": {fault: func(t *testing.T, f testCrew, onto string) {
+		"the task file can't be written": {fault: func(t *testing.T, _ testCrew, onto string) {
 			failWrites(t, "base_sha: "+onto)
 		}, says: "rebased " + testTask + " onto " + parentBranch + ", but couldn't record its base: ", moved: true, open: true},
+		"the restack's end can't be written": {fault: func(t *testing.T, _ testCrew, _ string) { failWrites(t, `"restack_ended"`) },
+			says: "couldn't record how " + testTask + "'s rebase ended: ", moved: true, recorded: true, open: true},
+		"git won't move the branch back when the base changes": {fault: func(t *testing.T, f testCrew, _ string) {
+			task := filepath.Join(f.Home, "projects", "p", "tasks", testTask+".md")
+			// Both happen once the branch here has moved to the rebase.
+			gitHook(t, f.repo, "post-checkout", "! git symbolic-ref -q HEAD || { PATH=/usr/bin:/bin sed -i.was 's/^base: .*/base: main/' '"+task+"'; "+lockIndexHook+"; }")
+		}, says: "where " + testTask + "'s branch belongs changed while crew rebased it, and crew couldn't move " + testBranch + " here back to ", moved: true, open: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -874,8 +882,8 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 			if now := repo.git("rev-parse", testBranch); (now != here) != c.moved {
 				t.Errorf("the branch here is at %s, from %s; want it moved: %v", now, here, c.moved)
 			}
-			if sha := task.Get("base_sha"); sha != baseSHA {
-				t.Errorf("base_sha is %s, want it left at %s", sha, baseSHA)
+			if sha := task.Get("base_sha"); (sha == onto) != c.recorded || !c.recorded && sha != baseSHA {
+				t.Errorf("base_sha is %s, from %s; want it recorded as %s: %v", sha, baseSHA, onto, c.recorded)
 			}
 		})
 	}

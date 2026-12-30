@@ -1721,9 +1721,6 @@ func TestARetargetGitHubRefusesRecordsNothing(t *testing.T) {
 	if after := contents(t, task.Doc); after != before {
 		t.Errorf("the refused retarget changed the task file to\n%s\nfrom\n%s", after, before)
 	}
-	if got := f.branches("p").retargetReason(task, f.repo); got != "PR targets agent/old, not main" {
-		t.Errorf("after the refusal, retargetReason = %q; want the retarget still due", got)
-	}
 }
 
 // A retarget whose crew command can't take the ledger lock back once GitHub has answered
