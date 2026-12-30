@@ -114,12 +114,22 @@ func readShortened(step worker.ShorteningEvidence) reading {
 	}
 }
 
-// leadHasAnswered says whether a question about shortening the evidence, a call's own or
-// crew's after too many refusals, has been answered since the task came to the step.
+// leadHasAnswered says whether a question about shortening the evidence has been answered
+// since the task came to the step: a call's own, or crew's after it refused a return.
+// crew also asks when calls only failed or died, as in an outage. An answer to that says
+// nothing of the evidence.
 func leadHasAnswered(records []Record) bool {
-	return slices.ContainsFunc(askedSinceItCame(records), func(q Item) bool {
-		kind := q.Question().Kind
-		return !q.Open() && (kind == QuestionWorker || kind == QuestionRetryLimit)
+	return slices.ContainsFunc(sinceItCame(records), func(entry Record) bool {
+		question, _ := questionOf(records, entry) // with no ID when it waits on none
+		q, answer := answerTo(records, question.ID)
+		if answer == nil {
+			return false
+		}
+		if q.Kind == QuestionRetryLimit {
+			askedFrom, _ := stepBefore(records, entry)
+			return triesAt(records, askedFrom, reviewRange{}).refused != ""
+		}
+		return q.Kind == QuestionWorker
 	})
 }
 

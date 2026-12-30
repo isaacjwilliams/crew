@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -273,6 +276,42 @@ func TestTheLeadIsAskedWhenNoCallMakesTheEvidenceFit(t *testing.T) {
 	q := openQuestion(t, task)
 	if q == nil || q.For != "lead" || q.Kind != QuestionRetryLimit || !strings.HasPrefix(q.Text, "crew can't put all the task's evidence on its PR: the PR's Evidence list is ") {
 		t.Errorf("the task's question is %+v, want crew's to the lead with the list's length", q)
+	}
+}
+
+// crew's own question lifts the checks on the shorter text only when crew had refused one.
+// When the calls only failed, its answer says nothing of the evidence, so the next call
+// still has to keep the links, and may ask.
+func TestOnlyAnAnswerAfterARefusalLetsTheShorterTextDropLinks(t *testing.T) {
+	fails := agenttest.EndsWith(agent.Failed{Why: overloaded})
+	for name, c := range map[string]struct {
+		dropsFirst bool
+		whys       []string // why crew refuses the calls after the answer
+	}{
+		"the calls only failed": {false, []string{"criterion 1's shorter text (shows) drops the link to https://example.com/shots/1.png"}},
+		"crew refused one":      {true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task := openingTask(t)
+			f.recordLong(t, task, 60000, 5000, 5000)
+			drops := agenttest.Returns(returning(worker.EvidenceShortened{Evidence: []worker.ShorterEvidence{shorterFor(t, task, 1, "41 passed.")}}))
+			first := fails
+			if c.dropsFirst {
+				first = drops
+			}
+			if err := f.drive(task, watched(t, first, fails, fails), stepPrompt); err != nil {
+				t.Fatal(err)
+			}
+			answerOpen(t, task, "Try again.")
+			f.unlock()
+			before := len((returnsBody{task: task}).refusals(t))
+			if err := f.drive(task, watched(t, drops, agenttest.Returns(asksToDrop), agenttest.EndsWith(limitOver)), stepPrompt); err != nil {
+				t.Fatal(err)
+			}
+			if whys := (returnsBody{task: task}).refusals(t)[before:]; !slices.Equal(whys, c.whys) {
+				t.Errorf("after the answer, crew refuses the returns for %q, want %q", whys, c.whys)
+			}
+		})
 	}
 }
 
