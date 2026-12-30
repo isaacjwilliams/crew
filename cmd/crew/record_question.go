@@ -16,6 +16,9 @@ type Question struct {
 	For   string       `json:"for"`   // who answers it: user, lead or goal-lead
 	Text  string       `json:"text"`
 	Head  string       `json:"head,omitempty"` // red CI's only: the commit CI was red on
+	// Comment is a collaborator's only: the PR comment it asks about, as
+	// commentKey names it.
+	Comment string `json:"comment,omitempty"`
 }
 
 // QuestionKind says what opened a question.

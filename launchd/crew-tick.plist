@@ -29,7 +29,8 @@
 	<!-- Every 3 minutes. Runs missed while the Mac slept become one when it
 	     wakes. One due while the last still runs is skipped. launchd sets
 	     a job no time limit (crew-tick.service's TimeoutStartSec): crew stops
-	     a tick itself after 30 minutes, with its steps. -->
+	     a tick itself after 30 minutes, with its steps.
+	     commentsReadEvery (cmd/crew/cmd_tick.go) counts on this interval. -->
 	<key>StartInterval</key>
 	<integer>180</integer>
 	<!-- A tick can start the daemon that runs claude's background sessions.

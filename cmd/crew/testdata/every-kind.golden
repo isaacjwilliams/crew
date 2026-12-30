@@ -5,12 +5,12 @@ a0000004 2026-11-25T05:03:00-05:00 crew keep main.Kept{Suggestion:"a0000003"}
 a0000005 2026-11-25T10:04:00Z crew remember main.Suggested{Fact:"Specs run in parallel", Why:"It's faster.", Source:"worker:007-shots"}
 a0000006 2026-11-25T10:05:00Z crew decline main.Declined{Suggestion:"a0000005", Reason:"Not on CI."}
 a0000007 2026-11-25T10:06:00Z crew conclude main.Concluded{Conclusion:"yes, by cursor"}
-a0000008 2026-11-25T10:07:00Z crew ask main.Question{Kind:"worker", Asker:"worker", For:"goal-lead", Text:"Which tier?", Head:""}
-a0000009 2026-11-25T10:08:00Z crew ask main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?\n- one\n- two", Head:""}
-a000000a 2026-11-25T10:09:00Z crew ask main.Question{Kind:"parked", Asker:"goal-lead", For:"user", Text:"Add a table?", Head:""}
-a000000b 2026-11-25T10:10:00Z crew feedback main.Question{Kind:"collaborator", Asker:"@bob", For:"user", Text:"@bob commented on PR #7\n> Why not a scan?", Head:""}
-a000000c 2026-11-25T10:11:00Z crew nudge main.Question{Kind:"nudge", Asker:"crew", For:"lead", Text:"Stalled again.", Head:""}
-a000000d 2026-11-25T10:12:00Z crew ci-fix main.Question{Kind:"red-ci", Asker:"crew", For:"user", Text:"CI is still red on abc1234.", Head:"abc1234"}
+a0000008 2026-11-25T10:07:00Z crew ask main.Question{Kind:"worker", Asker:"worker", For:"goal-lead", Text:"Which tier?", Head:"", Comment:""}
+a0000009 2026-11-25T10:08:00Z crew ask main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?\n- one\n- two", Head:"", Comment:""}
+a000000a 2026-11-25T10:09:00Z crew ask main.Question{Kind:"parked", Asker:"goal-lead", For:"user", Text:"Add a table?", Head:"", Comment:""}
+a000000b 2026-11-25T10:10:00Z crew feedback main.Question{Kind:"collaborator", Asker:"@bob", For:"user", Text:"@bob commented on PR #7\n> Why not a scan?", Head:"", Comment:""}
+a000000c 2026-11-25T10:11:00Z crew nudge main.Question{Kind:"nudge", Asker:"crew", For:"lead", Text:"Stalled again.", Head:"", Comment:""}
+a000000d 2026-11-25T10:12:00Z crew ci-fix main.Question{Kind:"red-ci", Asker:"crew", For:"user", Text:"CI is still red on abc1234.", Head:"abc1234", Comment:""}
 a000000e 2026-11-25T10:13:00Z crew hand-on main.HandedOn{Question:"a0000008", Why:"A pricing call."}
 a000000f 2026-11-25T10:14:00Z crew goal followup main.Routed{Question:"a0000009"}
 a0000010 2026-11-25T10:15:00Z crew answer main.Answered{Question:"a000000a", Text:"Yes.", Choice:""}
@@ -63,7 +63,7 @@ a0000041 2026-11-25T11:03:00Z crew drive main.Called{Step:"a000002c", Role:"", S
 a0000042 2026-11-25T14:04:00Z crew drive main.CallEnded{Call:"a0000041", Outcome:"died", Why:"it hadn't returned when the next driver picked it up", Until:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), Turns:0, Usage:agent.Usage{Models:map[string]agent.Spend(nil), Context:0}, Exited:false, LastActive:time.Date(2026, time.November, 25, 11, 9, 0, 0, time.UTC), Result:"", Head:""}
 a0000043 2026-11-25T14:05:00Z crew resume main.LimitLifted{Limit:"a0000037"}
 a0000044 2026-11-25T14:06:00Z crew drive after ["a0000033" "a0000037"] main.Stepped{Step:"observing", Move:"Under", Round:0, Head:"", OriginHead:"", Why:"", Data:""}
-a0000045 2026-11-25T14:07:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:""}
+a0000045 2026-11-25T14:07:00Z crew drive main.Question{Kind:"split", Asker:"worker", For:"user", Text:"Split it in two?", Head:"", Comment:""}
 a0000046 2026-11-25T14:08:00Z crew answer main.Answered{Question:"a0000045", Text:"With one change: piece 1 takes the docs too.", Choice:"split"}
 a0000047 2026-11-25T14:09:00Z crew drive main.Called{Step:"a000002c", Role:"reviewer", Session:"c5f6", Fresh:true, Worker:false, Model:"", Effort:"", Fingerprint:"", Host:"tower", Head:"8888888888888888888888888888888888888888", Range:main.reviewRange{Fork:"6666666666666666666666666666666666666666", From:"7777777777777777777777777777777777777777", Head:"8888888888888888888888888888888888888888", SinceReview:2}, Notes:[]string(nil)}
 a0000048 2026-11-25T14:10:00Z crew set main.BaseGiven{From:"agent/a", To:"main", Start:"1111111", Head:"2222222"}
@@ -88,3 +88,4 @@ a0000060 2026-11-25T14:28:00Z crew drive main.FollowedUp{Note:"And the step.", D
 a0000061 2026-11-25T14:29:00Z crew drive main.Round{Number:4, PR:"", RedCI:main.RedCI{Head:"", Checks:[]string(nil)}, Conflict:main.BaseConflict{Base:"", At:""}, Comments:[]main.UserComment(nil), ReviewRequests:[]string(nil), Notes:[]string{"a000005d", "a0000060"}}
 a0000062 2026-11-25T14:30:00Z crew drive main.FindingOutcome{Finding:"a0000038", Kind:"fixed", Handling:worker.Handling{StillOpenFrom:0, Commits:[]worker.Commit{"abc1234000000000000000000000000000000000"}, InTests:true, InDescription:false, Instances:0, LeftUndone:worker.LeftUndone{Proposal:"", Why:""}, Proposal:"", Why:"", Approach:worker.Approach{Decided:"", Why:""}}, Text:"", Verdict:"agree", Severity:"must fix", Flipped:false, PreExisting:false, Repeat:false, SameAs:""}
 a0000063 2026-11-25T14:31:00Z crew sync main.StatusChanged{To:"merged", Commit:"7777777777777777777777777777777777777777"}
+a0000064 2026-11-25T14:32:00Z crew feedback main.Question{Kind:"collaborator", Asker:"@bob", For:"user", Text:"@bob commented on PR #7\n> And the index?", Head:"", Comment:"inline comment 111"}
