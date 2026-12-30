@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -9,15 +10,22 @@ import (
 	"time"
 )
 
+// goalLed makes goal id of the project p, whose goal lead runs as lead.
+func (f testCrew) goalLed(t *testing.T, id string, status GoalStatus, lead fakeJob) Goal {
+	t.Helper()
+	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.json")
+	writeFile(t, f.Crew, fmt.Sprintf("---\nid: %s\nproject: p\nstatus: %s\nlead_job: %s\nlead_session: %s\n---\n# g\n\n## Goal\n> Do it.\n\n## Log\n", id, status, lead.ID, lead.SessionID),
+		"projects", "p", "goals", id+".md")
+	f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, lead)
+	return Goal{Doc{f.path("projects", "p", "goals", id+".md")}}
+}
+
 // goalTask makes testCrew's task one of goal 001-g, which is running, and
 // whose goal lead g1 is idle: crew goal followup can send it what's waiting.
 func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
 	t.Helper()
-	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.json")
-	writeFile(t, f.Crew, "---\nid: 001-g\nproject: p\nstatus: running\nlead_job: g1\nlead_session: g1-session\n---\n# g\n\n## Goal\n> Do it.\n\n## Log\n",
-		"projects", "p", "goals", "001-g.md")
-	f.fakes.claude.Jobs = []fakeJob{{ID: "g1", State: "idle", SessionID: "g1-session"}}
-	return Goal{Doc{f.path("projects", "p", "goals", "001-g.md")}}, f.task(t, "goal: 001-g")
+	g := f.goalLed(t, "001-g", GoalRunning, fakeJob{ID: "g1", State: "idle", SessionID: "g1-session"})
+	return g, f.task(t, "goal: 001-g")
 }
 
 // opened opens a question on the task, as crew ask, crew feedback, crew ci-fix
