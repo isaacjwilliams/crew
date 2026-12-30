@@ -28,7 +28,8 @@ type Check struct {
 // its full name.
 func (c Check) Implementation(run Runner, dir string) agent.Implementation {
 	profiles := filepath.Join(dir, ".claude", "agents")
-	roles := map[agent.Role]Options{"": c.Options} // every agent's, so each sees what Instruct adds
+	// Every agent's, so each sees what Instruct adds.
+	roles := map[agent.Role]Options{"": c.Options, bare: bareOptions()}
 	return agent.Implementation{
 		New: func() agent.Agent {
 			return New(Config{Run: run, Roles: roles, Profiles: profiles, Light: cmp.Or(c.Light, "haiku")})
@@ -47,8 +48,9 @@ func (c Check) Implementation(run Runner, dir string) agent.Implementation {
 	}
 }
 
-// Checks is every Check: the agent interface's contract, then what crew relies
-// on Claude Code alone for.
+// Checks is every Check but LoadsOnlyWhatsKept, which needs a project's
+// settings: the agent interface's contract, then what crew relies on Claude
+// Code alone for.
 func Checks() []Check {
 	var checks []Check
 	for _, c := range agent.Contract {

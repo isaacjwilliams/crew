@@ -20,6 +20,19 @@ type Line struct {
 	UUID      string `json:"uuid"`
 	Model     string `json:"model"` // on the init line, the model the call runs on
 
+	// The init line also names what the call loaded. Claude Code's own plugins
+	// are among the plugins. A skill synced from claude.ai has syncedPrefix
+	// before its folder's name, and is in no plugin listed. A claude.ai
+	// connector is a server whose name starts with connectorPrefix.
+	Skills  []string `json:"skills"`
+	Plugins []struct {
+		Name   string `json:"name"`
+		Source string `json:"source"` // its id: name@marketplace
+	} `json:"plugins"`
+	Servers []struct {
+		Name string `json:"name"`
+	} `json:"mcp_servers"`
+
 	// An assistant line is a message from an agent, and a user line one to
 	// it: a tool's result, or a message from stdin, echoed.
 	Message *message `json:"message"`

@@ -1,0 +1,120 @@
+package claude_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+)
+
+// The check of what a project's workers load (claude.LoadsOnlyWhatsKept), on
+// recordings made with a made-up user's setup, and no login.
+
+// loadsRecordings starts the name of each directory of the check's recordings.
+const loadsRecordings = "testdata/check-loads"
+
+// madeUpSetup gives Claude Code a made-up user's setup until t ends, with one
+// of each thing crew turns off that needs no claude.ai account: a skill, a
+// plugin and an MCP server.
+func madeUpSetup(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	const market = "plugins/crew-market"
+	inDir := func(path string) string { return filepath.Join(dir, path) }
+	for path, content := range map[string]string{
+		".claude.json":                                     `{"mcpServers":{"crew-server":{"command":"sleep","args":["60"]}}}`,
+		"skills/crew-own/SKILL.md":                         "---\nname: crew-own\ndescription: A skill of the user's\n---\nSay ok.\n",
+		"settings.json":                                    `{"enabledPlugins":{"crew-plugin@crew-market":true}}`,
+		"plugins/known_marketplaces.json":                  `{"crew-market":{"source":{"source":"directory","path":"` + inDir(market) + `"},"installLocation":"` + inDir(market) + `","lastUpdated":"2026-12-30T00:00:00.000Z"}}`,
+		"plugins/installed_plugins.json":                   `{"version":2,"plugins":{"crew-plugin@crew-market":[{"scope":"user","installPath":"` + inDir(market+"/crew-plugin") + `","version":"1.0.0"}]}}`,
+		market + "/.claude-plugin/marketplace.json":        `{"name":"crew-market","owner":{"name":"crew"},"plugins":[{"name":"crew-plugin","source":"./crew-plugin"}]}`,
+		market + "/crew-plugin/.claude-plugin/plugin.json": `{"name":"crew-plugin","version":"1.0.0"}`,
+		market + "/crew-plugin/skills/hello/SKILL.md":      "---\nname: hello\ndescription: The plugin's skill\n---\nSay ok.\n",
+	} {
+		path = filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+}
+
+// turnedOff turns off all of madeUpSetup, and what needs an account, as crew's
+// settings do (leanSettings).
+const turnedOff = `{"disableAllHooks":true,"autoMemoryEnabled":false,"enabledPlugins":{"crew-plugin@crew-market":false},"skillOverrides":{"crew-own":"off","crew-synced":"off"},"deniedMcpServers":[{"serverName":"crew-server"}],"disableClaudeAiConnectors":true}`
+
+// loadsCase is the check for a user with the skills yours whose worker keeps
+// keep, on the recording of a call with madeUpSetup turned off.
+func loadsCase(yours []string, keep ...string) checkCase {
+	check := claude.LoadsOnlyWhatsKept("a worker loads only what's kept", claude.Options{Unsaved: true, Settings: turnedOff},
+		yours, func(name string) bool { return slices.Contains(keep, name) })
+	return checkCase{dir: loadsRecordings, check: check, limit: checkReplayLimit}
+}
+
+// The recorded call loads skills Claude Code ships that turnedOff doesn't
+// name, and passes.
+func TestAWorkersCallLoadsNothingCrewTurnedOff(t *testing.T) {
+	madeUpSetup(t)
+	cc := loadsCase([]string{"crew-own", "crew-synced"})
+	if err := cc.keeps(t, *record); err != nil {
+		t.Error(err)
+	}
+	const all = "the call loaded what should be off: the plugin crew-plugin, the skill crew-own, the MCP server crew-server"
+	brokenCheck(t, cc, "left-on", all, func(cmd *exec.Cmd) {
+		if i := slices.Index(cmd.Args, turnedOff); i >= 0 { // not the call that loads nothing of the user's
+			cmd.Args[i] = `{"disableAllHooks":true,"autoMemoryEnabled":false}`
+		}
+	})
+}
+
+// Each thing left on fails the check by itself, unless the worker keeps it.
+// Each is added to the recorded call as Claude Code lists it. The first three
+// are as TestAWorkersCallLoadsNothingCrewTurnedOff recorded them. A synced
+// skill and the connectors need a claude.ai account, so no recording has them:
+// they're as a call of 2.1.354 on a real one listed them.
+func TestEachThingLeftOnFailsTheLoadsCheckUnlessItsKept(t *testing.T) {
+	const skills, plugins, servers = `"skills":\[`, `"plugins":\[`, `"mcp_servers":\[`
+	for _, tc := range []struct {
+		name, list, loads string
+		keep, want        string
+	}{
+		{"a personal skill", skills, `"crew-own",`, "crew-own", "the skill crew-own"},
+		{"a synced skill", skills, `"anthropic-skills:crew-synced",`, "crew-synced", "the skill crew-synced"},
+		{"a skill crew didn't find", skills, `"crew-unknown",`, "crew-unknown", "the skill crew-unknown"},
+		{"a plugin", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin@crew-market", "the plugin crew-plugin"},
+		{"a plugin, kept by its name", plugins, `{"name":"crew-plugin","path":"/p","source":"crew-plugin@crew-market"},`, "crew-plugin", "the plugin crew-plugin"},
+		{"an MCP server", servers, `{"name":"crew-server","status":"pending"}`, "crew-server", "the MCP server crew-server"},
+		{"a plugin's server", servers, `{"name":"plugin:crew-plugin:plugin-server","status":"connected"}`, "plugin:crew-plugin:plugin-server", "the MCP server plugin:crew-plugin:plugin-server"},
+		{"the connectors", servers, `{"name":"claude.ai Gmail","status":"connected"},{"name":"claude.ai Drive","status":"connected"}`, "claude.ai", "the claude.ai connectors"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			yours := []string{"crew-own", "crew-synced"}
+			cc := loadsCase(yours).copied(t)
+			alter(t, filepath.Join(cc.dir, "2.output"), every("system", "init"), replace(tc.list, tc.list[:len(tc.list)-2]+"["+tc.loads))
+			err := cc.keeps(t, false)
+			if want := "the call loaded what should be off: " + tc.want; err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("got %v, want an error ending %q", err, want)
+			}
+			kept := loadsCase(yours, tc.keep)
+			kept.dir = cc.dir
+			if err := kept.keeps(t, false); err != nil {
+				t.Errorf("kept, it failed the check: %v", err)
+			}
+		})
+	}
+}
+
+// Claude Code ships a skill called verify, which the recorded call loads.
+func TestAUsersSkillNeverPassesAsAShippedOne(t *testing.T) {
+	err := loadsCase([]string{"verify"}).keeps(t, false)
+	if err == nil || !strings.HasSuffix(err.Error(), "should be off: the skill verify") {
+		t.Errorf("got %v, want an error naming only the skill verify", err)
+	}
+}

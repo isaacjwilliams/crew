@@ -1146,6 +1146,21 @@ func Answer(ctx context.Context, a Agent, dir string, steps ...string) (string, 
 	return answerIn(ret)
 }
 
+// Began starts a call of a in dir for role, ends it as soon as its first turn
+// has begun, and returns the file with its output so far. It's for a check of
+// what an agent says it loaded, which needs nothing from the model.
+func Began(ctx context.Context, a Agent, dir string, role Role) (output string, err error) {
+	spec := specIn(dir, answerSchema, "- Return, as the answer, just the word ok.")
+	spec.Role = role
+	r, err := start(a, spec)
+	if err != nil {
+		return "", err
+	}
+	defer r.end()
+	_, err = next[TurnBegan](ctx, r, "the turn to begin")
+	return spec.Output, err
+}
+
 // oneTurn runs a call of a in dir that takes steps in one turn, in a fresh
 // session, or resuming session when it isn't "". It returns the call once it
 // has exited, all its output read, and what its turn returned.

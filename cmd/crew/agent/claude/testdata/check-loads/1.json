@@ -1,0 +1,28 @@
+{
+  "session": "816eeb46-40b2-4467-b5f0-345aa9a8d127",
+  "scratch": "/tmp/crew-record-486137434",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}",
+    "--session-id",
+    "816eeb46-40b2-4467-b5f0-345aa9a8d127",
+    "--model",
+    "haiku",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}",
+    "--no-session-persistence"
+  ],
+  "exit": 143
+}
