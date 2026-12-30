@@ -174,6 +174,23 @@ func TestAUsersSkillNeverPassesAsAShippedOne(t *testing.T) {
 	}
 }
 
+// A command file at commands/cc-plugin-verbs/private.md is a skill whose name reads
+// as one of a plugin Claude Code ships, which the recorded call loads.
+func TestAUsersCommandNeverPassesAsAPluginsSkill(t *testing.T) {
+	const command = "cc-plugin-verbs:private"
+	cc := loadsCase([]string{command}).copied(t)
+	alter(t, filepath.Join(cc.dir, "2.output"), every("system", "init"), replace(`"skills":\[`, `"skills":["`+command+`",`))
+	err := cc.keeps(t, false)
+	if err == nil || !strings.HasSuffix(err.Error(), "should be off: the skill "+command) {
+		t.Errorf("got %v, want an error naming only the skill %s", err, command)
+	}
+	kept := loadsCase([]string{command}, command)
+	kept.dir = cc.dir
+	if err := kept.keeps(t, false); err != nil {
+		t.Errorf("kept, it failed the check: %v", err)
+	}
+}
+
 // A call that names no list of a kind, in either call, shows nothing of what it
 // loaded: only an empty list says it loaded none.
 func TestACallThatLeavesOutWhatItLoadedFailsTheLoadsCheck(t *testing.T) {

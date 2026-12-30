@@ -114,16 +114,15 @@ func (l Line) pluginsNotKept(shipped Line, kept Kept) []string {
 }
 
 // skillsNotKept are the user's skills that aren't kept. A plugin's skill,
-// plugin:skill, is judged with its plugin.
+// plugin:skill, is judged with its plugin, but one of the user's command files
+// can have such a name too: commands/a/b.md is a:b.
 func (l Line) skillsNotKept(shipped Line, yours []string, kept Kept) []string {
 	var extra []string
 	for _, loaded := range l.Skills {
 		skill, synced := strings.CutPrefix(loaded, syncedPrefix)
 		plugin, _, namesPlugin := strings.Cut(skill, ":")
-		if !synced && namesPlugin && l.hasPlugin(plugin) {
-			continue
-		}
-		isUsers := synced || slices.Contains(yours, skill) || !slices.Contains(shipped.Skills, skill)
+		isPlugins := namesPlugin && l.hasPlugin(plugin)
+		isUsers := synced || slices.Contains(yours, skill) || !isPlugins && !slices.Contains(shipped.Skills, skill)
 		if isUsers && !kept.KeepsSkill(skill) {
 			extra = append(extra, "the skill "+skill)
 		}
