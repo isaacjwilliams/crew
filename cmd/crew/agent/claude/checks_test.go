@@ -136,13 +136,14 @@ func ownCheck(t *testing.T, name, dir, word string, unkept func(cmd *exec.Cmd)) 
 }
 
 // brokenCheck replays cc's check on another recording of its own, named how,
-// of Claude Code with what unkept takes away. It fails, and says want.
+// of Claude Code with what unkept takes away. It fails, and says want, on a
+// recording that holds what crew sends.
 func brokenCheck(t *testing.T, cc checkCase, how, want string, unkept func(cmd *exec.Cmd)) {
 	t.Helper()
 	cc.dir += "-" + how
 	cc.unkept = unkept
-	if err := cc.keeps(t, *record); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("on Claude Code that can't keep its promise (%s), the check gave %v, want an error saying %q", how, err, want)
+	if err := cc.keeps(t, *record); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "-record") {
+		t.Errorf("on Claude Code that can't keep its promise (%s), the check gave %v, want an error saying %q, and not how to record", how, err, want)
 	}
 }
 

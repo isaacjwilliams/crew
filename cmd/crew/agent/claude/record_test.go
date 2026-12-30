@@ -452,7 +452,7 @@ func (c *capture) recording(session, scratch string) recording {
 }
 
 func (c *capture) start(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
-	c.args, c.output = proc.Unwrap(cmd.Args), outputOf(cmd)
+	c.args, c.output = slices.Clone(proc.Unwrap(cmd.Args)), outputOf(cmd) // run may change cmd's (checkCase.unkept)
 	stdin, wait, err := c.run(cmd, g)
 	if err != nil {
 		return nil, nil, err
