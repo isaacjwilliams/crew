@@ -73,7 +73,7 @@ The code is the reference for what each part does: this section says how the par
 
 ### Where things are
 
-Each command is a `cmd…` function in its own `cmd/crew/cmd_<name>.go`, and `crew help` lists them. Each setting is in `config/defaults.env`, with its default and what it does. Each kind of record is a `cmd/crew/record_<kind>.go`, and each ledger format a step in `cmd/crew/cmd_migrate.go`. `LEDGER.md` gives the ledger's files, keys, statuses and sections. Each agent's file in `agents/` says in its `description` what the role does. The leads' instructions are split: the core is `agents/lead.md` or `agents/goal-lead.md`, and `procedures/` has a file for each piece of work (see [Sessions](#sessions)). What the write guard promises is its Contract, `contract/guard/README.md`, and what every agent crew runs promises is `contract/agent/README.md`. `tests/README.md` says what each suite covers and how to add a test. The comments at the top of a Go file say what it's for.
+Each command is a `cmd…` function in its own `cmd/crew/cmd_<name>.go`, and `crew help` lists them. Each setting is in `config/defaults.env`, with its default and what it does. Each kind of record is a `cmd/crew/record_<kind>.go`, and each ledger format a step in `cmd/crew/cmd_migrate.go`. Each agent's file in `agents/` says in its `description` what the role does. The leads' instructions are split: the core is `agents/lead.md` or `agents/goal-lead.md`, and `procedures/` has a file for each piece of work (see [Sessions](#sessions)). What the write guard promises is its Contract, `contract/guard/README.md`, and what every agent crew runs promises is `contract/agent/README.md`. `tests/README.md` says what each suite covers and how to add a test. The comments at the top of a Go file say what it's for.
 
 ### The home
 
@@ -125,7 +125,7 @@ Bash is governed instead by the permission mode, which is auto by default for th
 
 Some files depend on each other where no compiler sees it: wording one writes and another matches, a field one writes and another reads, the shape of what an outside tool prints. When you change one side, find and change every other side. Each is kept in one of these ways:
 
-- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check the ledger's statuses, kinds and tiers against `LEDGER.md`, and the gardener's cleanup proposals against `crew promote`, and the proposals it closes or pairs against `crew proposals` and `crew status`, and the severities in the driver's review prompt against its rubric's;
+- a test that fails when the sides disagree: `tests/guard.sh` checks the agent prompts against crew and the settings, and the Go tests check that `crew help` says what each status, kind and tier means, and the gardener's cleanup proposals against `crew promote`, and the proposals it closes or pairs against `crew proposals` and `crew status`, and the severities in the driver's review prompt against its rubric's;
 - for an outside tool, a fake in `cmd/crew/fakes_test.go` or a stub in `tests/stubs/` that prints what the tool prints, and the assumption about it in [Assumptions](#assumptions-about-outside-tools);
 - a comment at a side that names the other sides.
 

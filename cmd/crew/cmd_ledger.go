@@ -394,9 +394,7 @@ go_ahead "OTHER... STATUS": crew tick dispatches
 the ready TASK once each OTHER is pr-open, merged
 or done.
 In go_ahead and depends_on, a task in another
-project is PROJECT/TASK. effort (low, medium,
-high, xhigh or max) is what the task's worker
-runs at; empty means your own setting`,
+project is PROJECT/TASK`,
 	})
 }
 
