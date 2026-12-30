@@ -392,6 +392,8 @@ func TestARestackWhosePushIsRefusedFollowsAParentThatMovesAgain(t *testing.T) {
 
 			accept()
 			f.driveOn(t, task)
+			// The first rebase was kept though its push was refused, so there
+			// are two restacks, and first is an earlier base.
 			f.wantOn(t, task, onto, base, first+" "+old, 2)
 			f.wantOnOrigin(t, base)
 		})

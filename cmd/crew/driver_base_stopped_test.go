@@ -96,6 +96,30 @@ func (k *kill) clear() {
 	}
 }
 
+// stopDuringRebase runs run, which makes crew rebase the task's branch onto onto,
+// and stops it there, once git has checked onto out.
+func (f testCrew) stopDuringRebase(t *testing.T, onto string, run func()) {
+	t.Helper()
+	gitHook(t, f.repo, "post-checkout", "") // turns on hooks, which TestMain turns off
+	f.stopInHook(t, filepath.Join(f.repo, ".git", "hooks", "post-checkout"), `if [ "$2" = `+onto+` ]; then : >LOCK; fi`, run)
+}
+
+// stopInHook runs run, and stops the crew in it at the git hook at path. The hook
+// runs script, where LOCK is git's lock on the task's worktree: with it there,
+// crew can neither go on with the restack nor undo it, so it leaves the worktree
+// and the records as a crew killed at the hook does.
+func (f testCrew) stopInHook(t *testing.T, path, script string, run func()) {
+	t.Helper()
+	lock := indexLock(gitRepo{t, f.worktree()})
+	writeScript(t, path, strings.ReplaceAll(script, "LOCK", "'"+lock+"'"))
+	run()
+	for _, left := range []string{lock, path} {
+		if err := os.Remove(left); err != nil {
+			t.Fatalf("crew wasn't stopped at the hook: %v", err)
+		}
+	}
+}
+
 // A baseCheckStop is a point crew can be killed at in a base check that rebases
 // the branch onto onto, for base.
 type baseCheckStop struct {
@@ -109,8 +133,8 @@ type baseCheckStop struct {
 }
 
 // otherMoves says whether a stop is tested with the ways a parent moves that not
-// every stop gets (see movesAround). One stop has them whose rebase is still to
-// be made, and one whose rebase has to be kept.
+// every stop gets (see movesAround). Those extra moves run at two stops: one
+// where the rebase is still to be made, and one where it has to be kept.
 type otherMoves int
 
 const (
