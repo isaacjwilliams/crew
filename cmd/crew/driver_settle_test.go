@@ -52,19 +52,18 @@ func wantOneStart(t *testing.T, task Task, starts []string, want string) {
 // made or where it was, with the base on record to match.
 func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
 	for name, c := range map[string]struct {
-		by   string
 		stop int // of restackStops
 		made bool
 	}{
-		"a base check's, stopped during the rebase": {byCrewDrive, 0, false},
-		"crew restack's, stopped after its push":    {"crew restack", 2, true},
+		"stopped during the rebase": {0, false},
+		"stopped after the push":    {2, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
 			onto, base := parentMoves[1].move(t, f)
 			want := f.whereItIs(t, task)
 			f.enter(t, task, worker.AddressingObserver{})
-			f.stoppedRestackBy(t, task, c.by, onto, base, restackStops[c.stop].stop)
+			f.stoppedRestack(t, task, onto, base, restackStops[c.stop].stop)
 			if c.made {
 				want = workAt(testBranch, f.originsBranch(t), base, onto)
 			}
@@ -136,20 +135,20 @@ func TestStepsThatMoveTheBranchSettleARestackOpenedSinceTheDriverLooked(t *testi
 			if err := c.work(d, place); err != nil {
 				t.Fatal(err)
 			}
-			f.wantOn(t, task, onto, base, old, 1) // crew restack's, and no second one
+			f.wantOn(t, task, onto, base, old, 1) // the stopped one, and no second
 		})
 	}
 }
 
-// While only origin can say whether a stopped restack was pushed, and it's out
+// While only origin can say whether a stopped crew restack was pushed, and it's out
 // of reach, no call starts and nothing changes. The driver says what it waits
 // for, and the next one goes on once origin answers.
-func TestDriverWaitsForOriginToSettleARestack(t *testing.T) {
+func TestDriverWaitsForOriginToSettleACrewRestack(t *testing.T) {
 	f, task := baseCheckedTask(t, true)
 	was := f.originsBranch(t)
 	onto, base := parentMoves[1].move(t, f)
 	f.enter(t, task, worker.AddressingObserver{})
-	f.stoppedRestack(t, task, onto, base, restackStops[2].stop)
+	f.stoppedRestackBy(t, task, "crew restack", onto, base, restackStops[2].stop)
 	comeBack := f.goAway(t)
 	gitRepo{t, f.repo}.git("update-ref", "refs/remotes/origin/"+testBranch, was) // as before the push
 	before := f.whereItIs(t, task)

@@ -368,8 +368,7 @@ func lastBesidesNeedsInput(history []Record) (Status, time.Time) {
 // One crew restack of a task runs at a time, holding the task's restack lock,
 // since a clean restack lets go of the ledger lock while it pushes. Each first
 // finishes a restack crew was stopped in (finishCutShort). With --tick, that's
-// all it does, besides counting a tick while a refused push holds the restack
-// up (countRefusedTick).
+// all it does.
 func restackByWorker(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
@@ -421,7 +420,7 @@ func restackByWorker(c *Crew, args []string) error {
 		c.unlock()
 	}
 	if tick {
-		return c.countRefusedTick(p, idx, t)
+		return nil
 	}
 	parent, stacked := idx.parentOf(t)
 	if !stacked && !idx.prOffBase(t) {
@@ -673,20 +672,10 @@ func (c *Crew) sendRebase(p *Project, idx Branches, t Task, parent Task, retarge
 		}
 	}
 	then, retargetTo := r.afterPush(t, retarget)
-	wt := t.Worktree()
 	// Nothing for a session to face means crew made the restack itself.
 	faces, err := c.cleanRestack(p, t, r, retargetTo)
 	if err != nil || faces == "" {
 		return err
-	}
-	// cleanRestack may have let go of the lock to push: check again before a
-	// session gets the restack, and that the task's worktree is still the one
-	// cleanRestack looked at, since the session starts there.
-	if err := stillPlanned(); err != nil {
-		return err
-	}
-	if t.Worktree() != wt {
-		return changed
 	}
 	return c.startRestack(p, t, start, faces+" Restack ("+r.reason+"): "+r.steps("follow your restack workflow")+then, r.onto, retargetTo)
 }
@@ -857,20 +846,19 @@ func stalled(t Task, a *Agent) bool {
 	return ok && quiet >= stallAfter
 }
 
-// The Log lines crew nudge and crew settle write for people. crew decides
-// from the records instead; only crew migrate parses the first four, once, to
-// record the nudges a Log held from before (migrateNudges).
+// The Log lines crew nudge writes for people. crew decides from the records
+// instead; only crew migrate parses these, once, to record the nudges a Log held
+// from before (migrateNudges).
 const (
 	nudgedAt             = "nudged: turn ended mid-task at " // then the branch's head
 	nudgeStalledAgain    = "nudge: stalled again at "        // then the branch's head, then nudgeForLead
 	nudgeWorktreeMissing = "nudge: worktree missing"
 	nudgeForLead         = "; for the lead"
-	nudgeSettled         = "nudge question settled: " // then what settled it
 )
 
-// cmdNudge was crew nudge TASK. No command runs it any more, nor cmdSettle: both go
-// with the rest of what runs a background worker. A driver calls a step again when its
-// call returns too little, so a task it runs needs no nudge.
+// cmdNudge was crew nudge TASK. No command runs it any more: a driver calls a step
+// again when its call returns too little, so a task it runs needs no nudge. Only tests
+// reach it, until it's deleted along with its stall check.
 //
 // It resumes the worker of a stalled task (see stalled) with stalledNote, and
 // records the nudge with its branch's head commit (Nudged). When the task stalls
@@ -964,8 +952,6 @@ func (c *Crew) nudgeDue(p *Project, t Task) (head string, err error) {
 	if !stalled(t, worker) {
 		return "", nothingToDo("%s hasn't stalled", t.ID())
 	}
-	// The nudge is recorded before its question, so crew settle never finds a
-	// question without the nudge that asked it.
 	ask := func(nudge Nudged, question, log string) error {
 		if err := t.recordNudge(nudge); err != nil {
 			return fail("%v", err)
@@ -999,68 +985,4 @@ func (c *Crew) nudgeDue(p *Project, t Task) (head string, err error) {
 			nudgeStalledAgain+head+nudgeForLead)
 	}
 	return head, nil
-}
-
-// cmdSettle was crew settle TASK (see cmdNudge): when the worker of a task with an
-// open nudge question has moved on since crew nudge asked it (see
-// Task.WorkerMovedOn), settles the question, saying what settled it. A task that
-// waits on no other question goes back to the status it had before needs-input.
-// Exits 3 when there's nothing to settle.
-func cmdSettle(c *Crew, args []string) error {
-	if err := c.tools.need("git"); err != nil {
-		return err
-	}
-	if len(args) != 1 {
-		return usage("crew settle TASK")
-	}
-	t, err := c.resolveTask(args[0])
-	if err != nil {
-		return err
-	}
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return err
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	switch open, err := t.OpenQuestions(); {
-	case err != nil:
-		return fail("can't settle a nudge question on %s: %v", t.ID(), err)
-	case len(ofKind(open, QuestionNudge)) == 0:
-		return nothingToDo("%s has no open nudge question", t.ID())
-	}
-	// A branch that isn't in the repo has no new commit; the worker may still
-	// have moved on by its status.
-	head := ""
-	if sha, err := git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch()+"^{commit}"); err == nil {
-		head = shortSHA(sha)
-	}
-	by, err := t.WorkerMovedOn(head)
-	if err != nil {
-		return fail("can't tell whether %s's worker moved on: %v", t.ID(), err)
-	}
-	if by == "" {
-		return nothingToDo("%s's worker hasn't moved on since its nudge question", t.ID())
-	}
-	if err := t.SettleNudgeQuestions(by); err != nil {
-		return err
-	}
-	// The question was all the task waited on, so it goes back to the status it
-	// had before: its worker's turn, or pr-open when tick marked a handed-over
-	// task needs-input.
-	if t.Status() == NeedsInput && !t.MayHaveOpenQuestions() {
-		before, err := statusBeforeNeedsInput(t)
-		if err == nil {
-			err = t.SetStatus(before, "crew settle")
-		}
-		if err != nil {
-			return err
-		}
-	}
-	t.Log(nudgeSettled + by)
-	t.Touch()
-	c.commit("settle " + p.Name + "/" + t.ID())
-	fmt.Printf("%s: nudge question settled: %s\n", t.ID(), by)
-	return nil
 }

@@ -575,7 +575,8 @@ func migrateDoneSpike(t Task) (bool, error) {
 }
 
 // migrateNudges records the task's nudges and followups from its Log
-// (nudgeInLog), and says whether it recorded any.
+// (nudgeInLog), and says whether it recorded any. A later step reads the
+// followups, to tell which review rounds had been sent (sentBeforeHandOver).
 //
 // Each record goes where its line is among the changes of status. The Log's
 // n-th change of status (statusHistoryInLog) is the n-th status record:

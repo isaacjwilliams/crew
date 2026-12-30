@@ -61,10 +61,12 @@ func TestATaskWithTheUserFollowsItsParent(t *testing.T) {
 }
 
 // A task whose PR targets another branch than its base has the PR moved, with
-// its body as it was, and no push.
+// its body as it was, and no push. Uncommitted changes in the worktree stay as
+// they are.
 func TestATaskWithTheUserRetargetsItsPR(t *testing.T) {
 	f, task, body := handedOverOnAParent(t)
 	f.prTargets(t, task, "main")
+	gitRepo{t, f.worktree()}.write("half-done.go", "package a // half done\n")
 	before, pushes := f.branchState(t), countPushes(t, f)
 	f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
 	f.wantPR(t, parentBranch)
