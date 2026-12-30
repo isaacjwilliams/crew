@@ -269,7 +269,7 @@ func addressAfter(mark, text string) string {
 	case `="`:
 		return upTo(`"`)
 	}
-	address, _, _ := strings.Cut(upTo(space + `<>"|`), "](")
+	address, _, _ := strings.Cut(upTo(space+`<>"|`), "](")
 	for {
 		trimmed := strings.TrimRight(address, ".,;:!?*_~'")
 		for _, pair := range []string{"()", "[]"} {
