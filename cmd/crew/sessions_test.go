@@ -711,8 +711,17 @@ func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
 	}
 }
 
-// relaunchLead resumes the goal lead of g, or starts it fresh, as crew goal
-// followup does, and returns what crew warned of too.
+// The tests of relaunch and launchSession below start from a goal lead. Some of
+// their rules are checked on a worker too, in cmd_followup_test.go: those checks go
+// with the old worker path.
+
+// resumedJob is the job a resume of g1-session runs as: claude names a job by the
+// first 8 characters of its session's ID.
+const resumedJob = "g1-sessi"
+
+// relaunchLead resumes the goal lead of g, or starts it fresh, and returns what
+// crew warned of too. It works in the repo, not a checkout of the goal's own, and
+// is told "carry on", after "start over" when it starts fresh.
 func (f testCrew) relaunchLead(g Goal, start launcher, fresh bool) (launch, []string, error) {
 	return runInProcess(f.Crew, func(op *Crew) (launch, error) {
 		return op.relaunch(start, g.Doc, f.repo, "carry on", "start over", fresh)
@@ -784,7 +793,7 @@ func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
 		t.Run(strings.Join(call, " "), func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			g, start := f.resumableGoalLead(t)
-			f.fakes.claude.job("g1").Open = true
+			*f.fakes.claude.job("g1") = idleLead("g1") // open, so crew runs claude stop on it
 			shorten(t, &daemonLimit, 50*time.Millisecond)
 			shorten(t, &launchLimit, 50*time.Millisecond)
 			f.fakes.hang(call...)
@@ -797,46 +806,39 @@ func TestTheDaemonsCallsAreStoppedAlone(t *testing.T) {
 
 // A launch waits for the session to take its prompt, up to 30 seconds. A session
 // that shows but is slow to take it counts as started. When none shows, crew says
-// so, and a resume keeps the session it resumed.
+// so, and a resume goes on with the session the goal records.
 func TestALaunchWaitsUpToThirtySecondsForTheSession(t *testing.T) {
 	for name, c := range map[string]struct {
 		fresh   bool
-		claude  func(t *testing.T, f testCrew)
+		claude  func(c *fakeClaude)
 		waits   time.Duration
 		session string
 		unseen  string // the job crew warns that it can't confirm
 	}{
 		"a resume that takes its prompt at once": {session: "g1-session"},
 		"a resume slow to take its prompt": {
-			claude: func(t *testing.T, f testCrew) { f.fakes.claude.NeverPrompted = true },
+			claude: func(c *fakeClaude) { c.NeverPrompted = true },
 			waits:  30 * time.Second, session: "g1-session"},
 		"a resume that never shows": {
-			claude: func(t *testing.T, f testCrew) { f.fakes.claude.NeverListed = true },
-			waits:  30 * time.Second, session: "g1-session", unseen: "g1-sessi"},
+			claude: func(c *fakeClaude) { c.NeverListed = true },
+			waits:  30 * time.Second, session: "g1-session", unseen: resumedJob},
 		// A process shows a session ID of its own until it loads the one it resumes.
+		// This one always does: the fake keeps the ID of a job that's already listed.
 		"a resume that never loads its session": {
-			claude: func(t *testing.T, f testCrew) {
-				f.fakes.claude.Jobs = append(f.fakes.claude.Jobs, fakeJob{ID: "g1-sessi", SessionID: "placeholder"})
+			claude: func(c *fakeClaude) {
+				c.Jobs = append(c.Jobs, fakeJob{ID: resumedJob, SessionID: "placeholder"})
 			},
-			waits: 30 * time.Second, session: "g1-session", unseen: "g1-sessi"},
+			waits: 30 * time.Second, session: "g1-session", unseen: resumedJob},
 		"a fresh session that never shows": {
 			fresh:  true,
-			claude: func(t *testing.T, f testCrew) { f.fakes.claude.NeverListed = true },
+			claude: func(c *fakeClaude) { c.NeverListed = true },
 			waits:  30 * time.Second, unseen: "00000001"},
-		"a fresh session in place of one with a long transcript": {
-			fresh: true,
-			claude: func(t *testing.T, f testCrew) {
-				if err := appendTranscript("g1-session", f.repo, map[string]any{"type": "summary", "summary": strings.Repeat("long ", 1000)}); err != nil {
-					t.Fatal(err)
-				}
-			},
-			session: "00000001-fake"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			g, start := f.resumableGoalLead(t)
 			if c.claude != nil {
-				c.claude(t, f)
+				c.claude(&f.fakes.claude)
 			}
 
 			l, warnings, err := f.relaunchLead(g, start, c.fresh)
@@ -860,6 +862,25 @@ func TestALaunchWaitsUpToThirtySecondsForTheSession(t *testing.T) {
 	}
 }
 
+// A resume has taken its prompt once its transcript grows past its size before the
+// launch. A fresh session's transcript is its own, so crew sees its prompt at once
+// even when the transcript of the session it replaces is longer.
+func TestAFreshSessionStartsAtOnceHoweverLongTheOldTranscriptIs(t *testing.T) {
+	f := newTestCrew(t, "git")
+	g, start := f.resumableGoalLead(t)
+	if err := appendTranscript("g1-session", f.repo, map[string]any{"type": "summary", "summary": strings.Repeat("long ", 1000)}); err != nil {
+		t.Fatal(err)
+	}
+
+	l, warnings, err := f.relaunchLead(g, start, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.session != "00000001-fake" || f.fakes.slept != 0 || len(warnings) > 0 {
+		t.Errorf("relaunch gave session %q after %v, warning %q; want 00000001-fake at once, with no warning", l.session, f.fakes.slept, warnings)
+	}
+}
+
 // When claude can't resume the session, crew starts a fresh one instead, and
 // says why. The fresh one is told what it's taking over before what's new.
 func TestAResumeThatFailsBecomesAFreshSession(t *testing.T) {
@@ -874,13 +895,13 @@ func TestAResumeThatFailsBecomesAFreshSession(t *testing.T) {
 			func(f testCrew) {
 				f.fakes.onRun = func([]string) {
 					f.fakes.change(func() {
-						if j := f.fakes.claude.job("g1-sessi"); j != nil {
+						if j := f.fakes.claude.job(resumedJob); j != nil {
 							j.State = "failed"
 						}
 					})
 				}
 			},
-			"claude started job g1-sessi, but it failed straight away (see 'claude agents')"},
+			"claude started job " + resumedJob + ", but it failed straight away (see 'claude agents')"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
