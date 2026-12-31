@@ -135,6 +135,29 @@ func TestATickWithoutGhStartsTheLiveChecks(t *testing.T) {
 	waitUntil(t, "the run started", func() bool { return slices.Equal(steps(), []string{liveRunStep}) })
 }
 
+// A project added later brings a check of its own, so a tick starts one more run.
+func TestATickStartsARunForAProjectAddedLater(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.installed(t, "2.1.333", "0.41.0")
+	runs := f.countsLiveRuns(t)
+	pass := func() {
+		if err := f.another().runLiveChecksFromTick(f.standIns(func(string) error { return nil })); err != nil {
+			t.Fatal(err)
+		}
+		f.lastRunWas(t, retryLiveChecks)
+	}
+	runs(1)
+	pass()
+	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=git\n", "projects", "q", "project.env")
+	if got := runs(2); got != 1 {
+		t.Errorf("two ticks started %d run(s) once q was added, want 1", got)
+	}
+	pass()
+	if got := runs(2); got != 0 {
+		t.Errorf("%d more run(s) started once q's check had passed", got)
+	}
+}
+
 // A check that failed has its verdict: crew doesn't run it again by itself.
 func TestATickStartsNoRunForACheckThatFailed(t *testing.T) {
 	f := newTestCrew(t, "git")
