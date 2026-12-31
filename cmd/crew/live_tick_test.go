@@ -412,3 +412,58 @@ func TestARunOfTheLiveChecksEndsOnceCrewMayNotRunThem(t *testing.T) {
 		})
 	}
 }
+
+// A run stopped before its calls start makes none.
+func TestARunOfTheLiveChecksStoppedBeforeItsCallsStartsNone(t *testing.T) {
+	stopped := errors.New("every project is paused")
+	for name, stopAt := range map[string]func(f testCrew, checks []liveCheck, stop func()){
+		"while it asks for Claude Code's version": func(f testCrew, _ []liveCheck, stop func()) {
+			f.fakes.onRun = func(args []string) {
+				if slices.Equal(args, []string{"claude", "--version"}) {
+					stop()
+				}
+			}
+		},
+		"while it makes the scratch repos": func(_ testCrew, checks []liveCheck, stop func()) {
+			for i, check := range checks {
+				checks[i].run = func(ctx context.Context, dir string) (bool, error) {
+					stop()
+					return check.run(ctx, dir)
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			watchTerminal(t)
+			f.installed(t, "2.1.333", "0.41.0")
+			ctx, stop := context.WithCancelCause(t.Context())
+			checks := f.liveChecks()
+			stopAt(f, checks, func() { stop(stopped) })
+
+			err := f.checkAgents(ctx, checks)
+			if want := "stopped Claude Code's checks: " + stopped.Error(); err == nil || err.Error() != want {
+				t.Errorf("the run = %v, want %q", err, want)
+			}
+			if calls := f.fakes.claude.Prints; len(calls) != 0 {
+				t.Errorf("the run started %d calls, the first %q", len(calls), calls[0])
+			}
+			if got := readLiveRecord(); len(got.Checks) != 0 {
+				t.Errorf("the run recorded %+v", got)
+			}
+		})
+	}
+}
+
+// Nor does A17's check, once it's stopped, start the process that would start its call.
+func TestA17StoppedBeforeItsCallStartsNoProcessForIt(t *testing.T) {
+	f := newTestCrew(t, "git")
+	a17 := f.liveChecks()[slices.IndexFunc(agent.Contract, func(c agent.Check) bool { return c.Obligation == "A17" })]
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	// A process it had started would be in the error, for not saying that its call started.
+	_, err := a17.run(ctx, t.TempDir())
+	if want := "once the process that started the call exited of its own accord: context canceled"; err == nil || err.Error() != want {
+		t.Errorf("the check = %v, want %q", err, want)
+	}
+}

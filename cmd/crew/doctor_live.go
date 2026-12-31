@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"os"
 	"os/exec"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
 // liveChecksLimit is how long the live checks have, all running at once: about
@@ -51,8 +53,19 @@ func (c *Crew) liveChecks() []liveCheck {
 	// They end with crew too, so a Ctrl-C leaves none running.
 	runner := c.claudeRunner(context.Background(), limit{endsWithCrew: true})
 	run := func(ctx context.Context, check claudecode.Check, dir string) (bool, error) {
-		impl := check.Implementation(runner, dir)
-		impl.StarterCommand = func() (*exec.Cmd, error) { return starterCommand(check.Obligation, dir) }
+		// Once ctx is done, a call that hasn't started yet doesn't.
+		impl := check.Implementation(func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return runner(cmd, g)
+		}, dir)
+		impl.StarterCommand = func() (*exec.Cmd, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return starterCommand(check.Obligation, dir)
+		}
 		var service serviceWatch
 		newAgent := impl.New
 		impl.New = func() agent.Agent { return serviceWatched{newAgent(), &service} }
