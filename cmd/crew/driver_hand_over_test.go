@@ -139,6 +139,40 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 	}
 }
 
+// crew hand-over tells whoever ran it what crew drive will do about a refusal.
+// The driver acts on open security findings without running the review again, and
+// runs a failed check before anything is fixed.
+func TestAHandOverRefusalSaysWhatCrewDriveWillDo(t *testing.T) {
+	for name, c := range map[string]struct {
+		record Payload
+		says   string
+	}{
+		"a security finding still open": {&SecurityFindings{Findings: []string{"A token in a log line."}},
+			"has the findings on record acted on"},
+		"a failed check": {&CriterionEvidence{Criterion: 2, Ran: true, Failed: true, Shows: "1 test failed"},
+			"has each check run again, and what still fails fixed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, sha := prTask(t)
+			f.recordAll(t, task, sha)
+			if e, ok := c.record.(*CriterionEvidence); ok {
+				e.Commit = sha
+			}
+			add(t, task, Record{Payload: c.record})
+			p, err := f.loadProject("p")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, _, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
+			want := ": run crew drive " + testTask + ", which " + c.says + ", then hands over"
+			if err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("the hand-over says %v, want it to end %q", err, want)
+			}
+		})
+	}
+}
+
 // A refused hand-over moves the task to the step its refusal leads to, told why,
 // and leaves the PR as it was, though a body is recorded for it.
 func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {

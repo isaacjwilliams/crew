@@ -570,7 +570,7 @@ commit_in "$WT" src/search.ts src/oauth.ts
 record_evidence 1; E1=$(evidence_commit 1); pr_body 1
 commit_in "$WT" src/filters.ts
 check "hand-over refuses evidence recorded before a later commit of the branch's own, naming each item" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin: run crew drive 001-saved-search-filters, which has the evidence gathered again"* && $(crew get 1 status) == needs-input ]]'
+  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin: run crew drive 001-saved-search-filters, which has each check run again, or its evidence judged to still hold, then hands over"* && $(crew get 1 status) == needs-input ]]'
 record_evidence 1; E1=$(evidence_commit 1)
 # Only the user's checks may be left to them: those recorded with crew user-check,
 # at brief time or later, when the user decides it. Criterion 1 is recorded; 3

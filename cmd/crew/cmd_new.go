@@ -672,7 +672,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if _, open := openSecurityFindings(records); open {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
 			"nothing on record says what was done about what its security review found",
-			": "+runDrive(t, "has the review run again and its findings acted on"))
+			": "+runDrive(t, "has the findings on record acted on"))
 	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
@@ -963,7 +963,7 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if criteria := flawed[flawFailed]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
-			": "+runDrive(t, "has what each found fixed and its check run again"))
+			": "+runDrive(t, "has each check run again, and what still fails fixed"))
 	}
 	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
@@ -1001,7 +1001,7 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if items != "" {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items),
-			": "+runDrive(t, "has the evidence gathered again on the branch as it is"))
+			": "+runDrive(t, "has each check run again, or its evidence judged to still hold"))
 	}
 	return nil
 }
