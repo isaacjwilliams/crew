@@ -1,10 +1,10 @@
 package main
 
 // The runs of the live checks that crew starts by itself. crew tick starts one
-// once Claude Code or crew has changed version, as a process of its own, since it
-// takes minutes. The run ends itself as soon as crew may not run one here: a
-// pause, an upgrade or a move to another machine neither waits for it nor has to
-// stop it.
+// once Claude Code or crew has changed version, or a project was added, which
+// brings a check of its own. The run is a process of its own, since it takes
+// minutes. It ends itself as soon as crew may not run one here: a pause, an
+// upgrade or a move to another machine neither waits for it nor has to stop it.
 
 import (
 	"context"

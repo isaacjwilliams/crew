@@ -47,7 +47,7 @@ func init() {
 		section: helpSetup,
 		order:   120,
 		usage:   `crew doctor [--with-agents]`,
-		text:    `Check dependencies, versions, trust and settings, and that each project's origin, evidence repo and gh answer; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for. crew tick runs those by itself after either of them changes version, and crew status says which failed`,
+		text:    `Check dependencies, versions, trust and settings, and that each project's origin, evidence repo and gh answer; --with-agents also checks, in calls on Haiku, what crew relies on Claude Code for. crew tick runs those by itself after either of them changes version, or a project is added, and crew status says which failed`,
 	})
 }
 

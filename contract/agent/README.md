@@ -4,7 +4,7 @@ The agent connection is the one way crew starts an agent call, steers it, follow
 
 Each obligation has a check that runs against any implementation, in a scratch directory, with prompts any agent can follow, and that fails against an agent that breaks the obligation. A promise belongs in this contract only when a check can make it happen against any agent, with at most the implementation's help in setting up what the check needs, such as letting its commands run, giving a role the instructions a check chooses, or naming a model it has. What crew relies on beyond that belongs in that agent's own checks.
 
-`crew doctor --with-agents` runs every check, and the agent's own, against the agent installed on the machine, with real calls on its light model, and prints a line for each. `crew tick` runs them too, after the agent or crew changes version.
+`crew doctor --with-agents` runs every check, and the agent's own, against the agent installed on the machine, with real calls on its light model, and prints a line for each. `crew tick` runs them too, after the agent or crew changes version, or a project is added.
 
 ## Obligations
 

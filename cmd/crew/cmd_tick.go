@@ -3,7 +3,7 @@ package main
 // crew tick is one pass over every project, or over one with --project, doing
 // what needs no decision: sync with GitHub, record new PR comments, red CI and
 // conflicts on PRs handed to the user, send evidence that its repo doesn't have yet,
-// run the live checks after Claude Code or crew changes version (live_tick.go), start
+// run the live checks when one waits for a verdict (live_tick.go), start
 // the drivers of tasks with something to do (driver_due.go), clean up the tasks
 // that delivered (merged, or a spike done), pass goal leads their input and close
 // finished goals. Last, it dispatches the ready tasks of running goals, highest priority
@@ -43,12 +43,12 @@ func init() {
 are read at least hourly), red CI and conflicts,
 send evidence its repo doesn't have yet, run
 doctor's checks of Claude Code after it or crew
-changes version (logs/live-checks.log), start the
-drivers of tasks with a step to take, clean up
-merged tasks and done spikes, send goal leads
-what's new, close finished goals, dispatch
-running goals' ready tasks and those whose
-go-ahead is met. crew host up runs it every 3
+changes version, or a project is added
+(logs/live-checks.log), start the drivers of
+tasks with a step to take, clean up merged tasks
+and done spikes, send goal leads what's new,
+close finished goals, dispatch running goals'
+ready tasks and those whose go-ahead is met. crew host up runs it every 3
 minutes; its log is journalctl --user -u crew-tick,
 or logs/crew-tick.log on a Mac`,
 	})

@@ -2,7 +2,8 @@ package main
 
 // The live checks: what crew relies on its agent for, checked on the installed
 // Claude Code with real calls on Haiku. crew doctor --with-agents runs them at
-// once, and crew tick starts a run after either version changes (live_tick.go).
+// once, and crew tick starts a run after either version changes, or a project is
+// added (live_tick.go).
 // Plain crew doctor makes no call: it reminds you to run them until they've all
 // passed with the versions of Claude Code and crew installed now.
 
