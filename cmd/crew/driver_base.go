@@ -4,9 +4,8 @@ package main
 // its PR are where the task belongs now, and what crew does when they aren't.
 // It reads where they are as crew check-base does (offBase), but has a branch
 // that starts off its base settled even when its PR needn't move, which
-// check-base lets through. It moves the branch with crew restack's rebase, but
-// on the branch here: whether origin takes the push holds up no step that
-// doesn't need origin.
+// check-base lets through. It rebases the branch here only: whether origin takes
+// the push holds up no step that doesn't need origin.
 
 import (
 	"errors"
@@ -111,8 +110,8 @@ func (d driver) offBranchFault() error {
 }
 
 // lockAndSettleRestack is settleRestack for a caller that doesn't hold the
-// task's worktree lock. A crew restack that's still at it does, and
-// lockAndSettleRestack then fails with what holds it.
+// task's worktree lock. While something else holds it,
+// lockAndSettleRestack fails with what that is.
 func (d driver) lockAndSettleRestack() error {
 	_, held, err := d.holdWorktree()
 	if err != nil {
@@ -122,7 +121,7 @@ func (d driver) lockAndSettleRestack() error {
 }
 
 // settleRestack settles a restack that crew was stopped in, if one is open,
-// whether a base check or crew restack was making it. It keeps a rebase that was
+// whether a base check or an older crew's restack was making it. It keeps a rebase that was
 // made, and records the task's base for it. When none was, the branch is where it
 // was, and putOnBase makes the rebase if it's still due. The worktree is on a
 // branch again, or settleRestack fails, as when the restack waits for a person.
@@ -417,7 +416,7 @@ func (d driver) recordOnBase(idx Branches, start string) error {
 // needs judgment, which leaves the branch and the worktree as they were. The
 // restack it records stays open only when crew couldn't put the branch back, or
 // couldn't finish the move: the next driver (settleRestack) or crew restack
-// (finishCutShort) settles it. When the task isn't placed as it was once git is
+// --finish (finishCutShort) settles it. When the task isn't placed as it was once git is
 // done, it leaves the branch as it was, and fails with errPlacementChanged. Call
 // it without the ledger lock.
 func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (stop rebaseStop, err error) {
@@ -582,4 +581,30 @@ func (d driver) retargetToBase(p *Project, placement branchPlacement) error {
 		return gitHubWait("the task changed while GitHub moved its PR, so crew recorded no new base for the PR")
 	}
 	return nil
+}
+
+// retargetAndRecord points t's PR at base, and records it: as pr_base, since
+// that's GitHub's base now, and as retarget_sent. retarget_sent is the task's
+// base, not the PR's: moving the task to yet another branch, even while GitHub
+// answered, is a new retarget. When gh fails, it records nothing, and refused is
+// what gh said. It also records nothing when the task's status or PR changed
+// meanwhile.
+//
+// Call it with the ledger lock held. It lets go of the lock while GitHub
+// answers, and returns holding it again, unless err says it couldn't take it
+// back.
+func (c *Crew) retargetAndRecord(p *Project, t Task, reason, base string) (recorded bool, refused, err error) {
+	status, pr := t.Status(), t.PR()
+	c.unlock()
+	refused = p.retargetPR(pr, base)
+	if err := c.lock(); err != nil {
+		return false, refused, err
+	}
+	if refused != nil || t.Status() != status || t.PR() != pr {
+		return false, refused, nil
+	}
+	t.Set("retarget_sent", base)
+	t.Set("pr_base", base)
+	t.Log(fmt.Sprintf("retarget (%s): the PR targets %s now", reason, base))
+	return true, nil, nil
 }

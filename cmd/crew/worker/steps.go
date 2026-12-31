@@ -311,8 +311,8 @@ func (Reviewing) Call() Call {
 	return Call{Role: agent.Reviewer, Session: SideSession, Schema: Schema[Report]()}
 }
 
-// ResolvingRestack is today's restack session: a fresh one, on a light model.
-// It never resumes the worker's session, which costs far more, mostly to reread
+// ResolvingRestack's call runs in a session of its own, on a light model. It
+// never resumes the worker's session, which costs far more, mostly to reread
 // its long conversation. It assumes Sonnet can settle a restack from its prompt
 // alone.
 func (ResolvingRestack) Call() Call {
