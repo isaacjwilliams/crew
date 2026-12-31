@@ -45,7 +45,7 @@ This phase waits on the cutover.
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
 | 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
-| 17 | Every shell suite (`crew-e2e.sh`, `guard.sh`, `host.sh`, `lint.sh` and `contract.sh`) is cut down to what genuinely can't be tested with Go, each check saying why Go can't show it. Needing crew as a process isn't by itself a reason. A redundant check is deleted, not moved, and every other one moves to Go, at the narrowest layer that covers it. What remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
+| 17 | Every shell suite (`crew-e2e.sh`, `guard.sh`, `host.sh`, `lint.sh` and `contract.sh`) is cut down to what genuinely can't be tested with Go, each check saying why Go can't show it. Needing crew as a process isn't by itself a reason. A redundant check is deleted, not moved. Any other check that Go can test moves to Go, at the narrowest layer that covers it. What remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 18 | Prompt rules that matter have a behavioural check. `guard.sh`'s checks of prompt sentences are item 17's | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
 | 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
@@ -295,9 +295,9 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 The user widened item 17 from the e2e suite to every shell suite on 2026-12-30: "I want to get the shell checks as minimized as possible, as well. I feel that most of them are probably redundant or at the wrong level (they test things that could be tested by Go). Shell checks should be limited to things that genuinely cannot be tested with Go, like system tests."
 
-So a shell check stays only when it genuinely can't be tested with Go, and it says why Go can't show it. Needing crew as a process isn't by itself a reason: a Go test can start one. A check that something else already shows is deleted, not moved. Every other check moves to Go, at the narrowest layer that covers it. That includes `guard.sh`'s checks of prompt sentences (finding 9). Item 17 then splits what remains into cases that run alone, each tied to the obligation it proves.
+So a shell check stays only when it genuinely can't be tested with Go, and it says why Go can't show it. Needing crew as a process isn't by itself a reason: a Go test can start one. A check that something else already shows is deleted, not moved. Any other check that Go can test moves to Go, at the narrowest layer that covers it. That includes `guard.sh`'s checks of prompt sentences (finding 9). Item 17 then splits what remains into cases that run alone, each tied to the obligation it proves.
 
-Item 17 waits for the seam (items 22 and 23), the tick's direct calls (item 16) and the Contract. Until then `CLAUDE.md` states the rule for new tests, and for an existing shell check that covers behaviour a change touches: it's deleted if a Go test shows the same thing and no later check relies on it, and otherwise updated in place. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
+Item 17 waits for the seam (items 22 and 23), the tick's direct calls (item 16) and the Contract. Until then `CLAUDE.md`, "Verify every change", says what to do with new tests and existing shell checks. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
 
 ### 9. Prompts have no behavioural test
 
@@ -314,7 +314,7 @@ Item 17 waits for the seam (items 22 and 23), the tick's direct calls (item 16) 
 
 **The rule.** A prompt rule that matters is checked by what the agent does.
 
-**Settled by** item 18, which waits for the Contract: the Contract says which rules matter. Item 18 adds the behavioural checks. Item 17 takes `guard.sh`'s checks of prompt sentences, and deletes or moves each as it does any other shell check.
+**Settled by** item 18, which waits for the Contract: the Contract says which rules matter. Item 17, not 18, takes `guard.sh`'s checks of prompt sentences, and treats them like any other shell check.
 
 ### 10. Model sessions do deterministic work
 
