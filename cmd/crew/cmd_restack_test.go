@@ -294,11 +294,7 @@ func (f testCrew) restackFinish() error {
 // A base someone gave the task is followed once crew restack --finish has finished a
 // stopped restack there. The driver has no move to it left to make.
 func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	parentSquashMerged(t, f)
-	f.otherTask(t, otherBranch)
-	f.giveBase(t, task, otherBranch)
-	f.stoppedRestack(t, task, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
+	f, task := stoppedOntoAGivenBase(t)
 	if err := f.restackFinish(); err != nil {
 		t.Fatalf("restack --finish: %v", err)
 	}
@@ -309,19 +305,27 @@ func TestARestackOntoAGivenBaseFollowsIt(t *testing.T) {
 
 // A restack's end and the given base it settles go on record together, or not at all.
 func TestARestackEndsInOneWrite(t *testing.T) {
-	task := learnTask(t, "---\nbranch: agent/task\n---\n")
-	given := Record{ID: "aaaaaaaa", By: "crew set", At: localTime(t, "2026-12-24 10:00"), Payload: &BaseGiven{From: "agent/a", To: "agent/b", Start: "s"}}
-	restack := Record{ID: "bbbbbbbb", By: byCrewDrive, At: localTime(t, "2026-12-24 10:01"), Payload: &Restack{Reason: "r", Branch: "agent/task", From: "f", Base: "agent/a", Cut: "s", Onto: "o", NewBase: "agent/b"}}
-	if err := task.AddRecords(given, restack); err != nil {
-		t.Fatal(err)
-	}
+	f, task := stoppedOntoAGivenBase(t)
+	recorded := len(recordsAfter(t, task, 0))
 	failWrites(t, "restack_ended")
-	if err := addRestackEnd(task, restack, true); err == nil {
+	if err := f.restackFinish(); err == nil {
 		t.Fatal("the restack's end was written, want its write to fail")
 	}
-	if left := recordsAfter(t, task, 2); len(left) != 0 {
+	if left := recordsAfter(t, task, recorded); len(left) != 0 {
 		t.Errorf("the write that failed left %+v on record, want nothing", left)
 	}
+}
+
+// stoppedOntoAGivenBase is a task whose driver was stopped in its restack onto a base
+// that someone gave it, with the rebase on both branches.
+func stoppedOntoAGivenBase(t *testing.T) (testCrew, Task) {
+	t.Helper()
+	f, task, _ := handedOverOnAParent(t)
+	parentSquashMerged(t, f)
+	f.otherTask(t, otherBranch)
+	f.giveBase(t, task, otherBranch)
+	f.stoppedRestack(t, task, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
+	return f, task
 }
 
 // A task given another branch once origin has the old one's rebase keeps its
@@ -355,25 +359,32 @@ func TestACutShortRestackLeavesATaskOnItsNewBranch(t *testing.T) {
 func TestARestackThatCantBeFinishedStaysOpen(t *testing.T) {
 	for name, c := range map[string]struct {
 		stop int // of restackStops
-		but  func(t *testing.T, wt gitRepo, onto string)
+		but  func(t *testing.T, f testCrew, onto string)
 		says string
 	}{
-		"the branch here went on once origin had the rebase": {2, func(t *testing.T, wt gitRepo, _ string) {
+		"the branch here went on once origin had the rebase": {2, func(t *testing.T, f testCrew, _ string) {
+			wt := gitRepo{t, f.worktree()}
 			wt.git("switch", "-q", testBranch)
 			wt.commit("since", "since.go", "package a // since\n")
 		}, "here may hold changes that origin's doesn't"},
-		"the base can't be recorded": {3, func(t *testing.T, _ gitRepo, onto string) {
+		"the base can't be recorded": {3, func(t *testing.T, _ testCrew, onto string) {
 			failWrites(t, "base_sha: "+onto)
 		}, "couldn't record its base: no space left on device"},
-		"its end can't be recorded": {3, func(t *testing.T, _ gitRepo, _ string) {
+		"its end can't be recorded": {3, func(t *testing.T, _ testCrew, _ string) {
 			failWrites(t, "restack_ended")
 		}, "couldn't record how " + testTask + "'s restack ended (no space left on device)"},
+		"its end can't be recorded, with no rebase to keep": {1, func(t *testing.T, _ testCrew, _ string) {
+			failWrites(t, "restack_ended")
+		}, "couldn't record how " + testTask + "'s restack ended (no space left on device)"},
+		"its end can't be committed": {3, func(t *testing.T, f testCrew, _ string) {
+			gitHook(t, f.Home, "pre-commit", "exit 1")
+		}, "couldn't record how " + testTask + "'s restack ended ("},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			onto, base := parentMoves[1].move(t, f)
 			f.stoppedRestack(t, task, onto, base, restackStops[c.stop].stop)
-			c.but(t, gitRepo{t, f.worktree()}, onto)
+			c.but(t, f, onto)
 
 			if err := f.restackFinish(); err == nil || !strings.Contains(err.Error(), c.says) {
 				t.Errorf("restack --finish = %v, want %q in it", err, c.says)
@@ -412,8 +423,11 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 			if err := f.restackFinish(); err != nil {
 				t.Fatalf("restack --finish: %v", err)
 			}
-			if got := (gitRepo{t, f.Home}).git("log", "-1", "--format=%s"); got != "restack p/"+testTask {
+			if got := (gitRepo{t, f.Home}).git("log", "-1", "--format=%s"); got != "drive "+testTask+": restack settled" {
 				t.Errorf("the ledger's last commit is %q, want the restack's", got)
+			}
+			if records := recordsAfter(t, task, 0); records[len(records)-1].By != "crew restack" {
+				t.Errorf("the restack's end is by %q, want crew restack", records[len(records)-1].By)
 			}
 			if n := pushes(); n != 0 {
 				t.Errorf("crew pushed %d time(s), want none", n)

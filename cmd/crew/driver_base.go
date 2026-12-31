@@ -140,7 +140,7 @@ func (d driver) settleRestack(p *Project) error {
 	if err := d.requireHost(); err != nil {
 		return err
 	}
-	id, wt, rs := d.task.ID(), p.taskWorktree(d.task), stopped.Restack()
+	id, wt := d.task.ID(), p.taskWorktree(d.task)
 	// The task file may name another worktree by now, where a rebase isn't
 	// crew's to abort, and where the step's call would start.
 	if !p.worktreeHere(d.task) {
@@ -155,27 +155,38 @@ func (d driver) settleRestack(p *Project) error {
 			return err
 		}
 	}
+	_, err = d.endStoppedRestack(wt, stopped)
+	return err
+}
+
+// endStoppedRestack ends stopped, a restack of the task that crew was stopped in,
+// whose worktree is wt. It keeps a rebase that was made (takeRebase), and records the
+// task's base for it. kept says there was one. When it fails, the restack stays open.
+// Call it with the task's worktree lock held, and without the ledger lock.
+func (d driver) endStoppedRestack(wt string, stopped Item) (kept bool, err error) {
 	rebased, err := takeRebase(d.task, wt, stopped)
 	if err != nil {
-		return err
+		return false, err
 	}
+	kept = rebased != ""
 
 	defer d.unlock()
 	if err := d.lock(); err != nil {
-		return err
+		return false, err
 	}
-	if rebased != "" {
-		if err := rs.recordSettled(d.task); err != nil {
-			return fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
+	id := d.task.ID()
+	if kept {
+		if err := stopped.Restack().recordSettled(d.task); err != nil {
+			return false, fail("crew was stopped in %s's restack, and couldn't record its base: %v", id, err)
 		}
 	}
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		return d.endRestack(stopped.Record, rebased != "", add)
+		return d.endRestack(stopped.Record, kept, add)
 	})
 	if err != nil {
-		return fail("couldn't record how %s's restack ended: %v", id, err)
+		return false, fail("couldn't record how %s's restack ended (%v); its next driver, or 'crew restack %s --finish', finds out", id, err, d.taskArg(d.task))
 	}
-	return nil
+	return kept, nil
 }
 
 // editsAnswered says whether at, the task's last step, was entered by the lead's

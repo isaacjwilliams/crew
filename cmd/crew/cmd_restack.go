@@ -71,7 +71,7 @@ func cmdRestack(c *Crew, args []string) error {
 	}
 	if finish {
 		defer held.Close()
-		return c.finishCutShort(p, t)
+		return driver{Crew: c, task: t, by: "crew restack"}.finishCutShort(p)
 	}
 	held.Close() // so the driver can take it
 	return driver{Crew: c, task: t}.restackNow(p)
@@ -81,7 +81,8 @@ func cmdRestack(c *Crew, args []string) error {
 // keeps a rebase that was made and records the task's base for it, as the next driver
 // would (settleRestack). When none was, it gives the restack up, which is still due.
 //
-// It's what a person runs when that driver can't go on, so it differs from settleRestack:
+// Both end the restack with endStoppedRestack. finishCutShort is what a person runs when
+// that driver can't go on, so it differs in the rest:
 //   - It doesn't wait where the record doesn't explain the branches (checkStoppedRestack).
 //     The person has looked at both, and takeRebase alone drops no commit.
 //   - It makes a missing worktree again, where settleRestack fails.
@@ -90,7 +91,8 @@ func cmdRestack(c *Crew, args []string) error {
 // Call it with the task's worktree lock held, and without the ledger lock. The caller has
 // checked that this machine runs the crew (canRunDrivers): finishCutShort changes the
 // worktree before it takes the ledger lock, which checks that too late.
-func (c *Crew) finishCutShort(p *Project, t Task) error {
+func (d driver) finishCutShort(p *Project) error {
+	t := d.task
 	records, err := t.Records()
 	if err != nil {
 		return fail("%v", err)
@@ -102,7 +104,7 @@ func (c *Crew) finishCutShort(p *Project, t Task) error {
 	}
 	// A worktree that's here is left as it is: it holds what the stop left.
 	if !p.worktreeHere(t) {
-		if _, err := c.ensureWorktree(p, t); err != nil {
+		if _, err := d.ensureWorktree(p, t); err != nil {
 			return err
 		}
 	}
@@ -112,46 +114,18 @@ func (c *Crew) finishCutShort(p *Project, t Task) error {
 	// It goes on without a fetch (takeRebase). It doesn't prune: a branch origin has deleted
 	// can be a parent's, and only driver.fetch first notes where the tasks on it start.
 	fetchOrigin(p.Repo())
-	rebased, err := takeRebase(t, wt, stopped)
-	if err != nil {
+	kept, err := d.endStoppedRestack(wt, stopped)
+	if err != nil || kept {
 		return err
 	}
 
-	defer c.unlock()
-	if err := c.lock(); err != nil {
+	defer d.unlock()
+	if err := d.lock(); err != nil {
 		return err
 	}
-	rs := stopped.Restack()
-	if rebased == "" {
-		t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's has its rebase", rs.Reason))
-	} else if err := rs.recordSettled(t); err != nil {
-		return fail("crew was stopped in %s's restack, and couldn't record its base: %v", t.ID(), err)
-	}
-	if err := addRestackEnd(t, stopped.Record, rebased != ""); err != nil {
-		return fail("couldn't record how %s's restack ended (%v); its next driver, or 'crew restack %s --finish', finds out", t.ID(), err, c.taskArg(t))
-	}
-	c.commit("restack " + p.Name + "/" + t.ID())
+	t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's has its rebase", stopped.Restack().Reason))
+	d.commit("restack " + p.Name + "/" + t.ID())
 	return nil
-}
-
-// addRestackEnd adds the records that end restack (endOfRestack), all in one write,
-// for crew restack --finish. Call it with the ledger lock held.
-func addRestackEnd(t Task, restack Record, onNewBase bool) error {
-	records, err := t.Records()
-	if err != nil {
-		return err
-	}
-	ends, err := t.endOfRestack(restack, onNewBase)
-	if err != nil {
-		return err
-	}
-	before := len(records)
-	for _, end := range ends {
-		r := newRecord("crew restack", records)
-		r.Payload = end
-		records = append(records, r)
-	}
-	return t.AddRecords(records[before:]...)
 }
 
 // restackNow starts the task's driver if the task has a move to its base to make, or is

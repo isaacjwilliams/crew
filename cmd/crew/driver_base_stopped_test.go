@@ -395,7 +395,7 @@ func TestDriverStopsWhenItCantSettleARestack(t *testing.T) {
 		"the task's new base can't be written": {3, func(t *testing.T, _ gitRepo) { failWrites(t, "earlier_base_shas: ") },
 			"couldn't record its base: "},
 		"the restack's end can't be written": {3, func(t *testing.T, _ gitRepo) { failWrites(t, "restack_ended") },
-			"couldn't record how " + testTask + "'s restack ended: "},
+			"couldn't record how " + testTask + "'s restack ended ("},
 		"the branch here has commits origin's rebase lacks": {2, func(t *testing.T, wt gitRepo) {
 			wt.git("switch", "-q", testBranch)
 			wt.commit("since", "since.go", "package a // since\n")
