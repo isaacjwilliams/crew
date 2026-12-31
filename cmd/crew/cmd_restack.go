@@ -120,13 +120,7 @@ func (d driver) finishCutShort(p *Project) error {
 	if err != nil || kept {
 		return err
 	}
-
-	defer d.unlock()
-	if err := d.lock(); err != nil {
-		return err
-	}
-	t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's, as last fetched, has its rebase", stopped.Restack().Reason))
-	d.commit("restack " + p.Name + "/" + t.ID())
+	d.logLine(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's, as last fetched, has its rebase", stopped.Restack().Reason))
 	return nil
 }
 

@@ -397,6 +397,27 @@ func TestARestackThatCantBeFinishedStaysOpen(t *testing.T) {
 	}
 }
 
+// Once the end of a restack it gave up is on record, crew restack --finish has done its
+// work. When it can't log that then, it says so in a warning, and doesn't fail.
+func TestRestackFinishOnlyWarnsWhenItCantLogWhatItGaveUp(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
+	gitHook(t, f.Home, "post-commit", "echo laptop >host") // the crew moves once the end is committed
+
+	said := watchTerminal(t)
+	err := f.restackFinish()
+	out := said()
+	if err != nil || task.restacking() {
+		t.Errorf("restack --finish = %v, with the restack open: %v; want no error, and it ended", err, task.restacking())
+	}
+	for _, want := range []string{"crew couldn't log ", "gave it up", "crew runs on laptop"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("restack --finish said\n%s\nwant %q in it", out, want)
+		}
+	}
+}
+
 // A rebase that origin has is finished from there, whatever the worktree holds: a
 // worktree made again starts from the branch here, which may be older than origin's,
 // as it may be on a machine the crew moved to.
