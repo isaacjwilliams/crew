@@ -113,7 +113,9 @@ func (d driver) finishCutShort(p *Project) error {
 	wt := p.taskWorktree(t)
 	// It goes on without a fetch (takeRebase). It doesn't prune: a branch origin has deleted
 	// can be a parent's, and only driver.fetch first notes where the tasks on it start.
-	fetchOrigin(p.Repo())
+	if err := fetchOrigin(p.Repo()); err != nil {
+		d.warn("git fetch origin failed: %v; using local refs", err)
+	}
 	kept, err := d.endStoppedRestack(wt, stopped)
 	if err != nil || kept {
 		return err
@@ -123,7 +125,7 @@ func (d driver) finishCutShort(p *Project) error {
 	if err := d.lock(); err != nil {
 		return err
 	}
-	t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's has its rebase", stopped.Restack().Reason))
+	t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's, as last fetched, has its rebase", stopped.Restack().Reason))
 	d.commit("restack " + p.Name + "/" + t.ID())
 	return nil
 }

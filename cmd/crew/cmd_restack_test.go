@@ -447,7 +447,8 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 
 // A driver pushes its rebase only once the restack has ended. So a rebase the branch here
 // doesn't have was never pushed, and crew restack --finish gives it up without waiting for
-// origin: the branch and the task's base stay where they were.
+// origin: the branch and the task's base stay where they were. It says that it went by
+// what crew last fetched.
 func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	onto, base := parentMoves[0].move(t, f)
@@ -455,8 +456,10 @@ func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
 	reason := f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
 	f.goAway(t)
 
-	if err := f.restackFinish(); err != nil {
-		t.Errorf("restack --finish = %v, want no error", err)
+	said := watchTerminal(t)
+	err := f.restackFinish()
+	if out := said(); err != nil || !strings.Contains(out, "git fetch origin failed: ") {
+		t.Errorf("restack --finish = %v, saying\n%s\nwant no error, and a warning that it couldn't fetch", err, out)
 	}
 	if n := restacks(t, task); n != 1 {
 		t.Errorf("%d restacks are on record, want one", n)
@@ -464,7 +467,7 @@ func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
 	if at := f.whereItIs(t, task); at != before {
 		t.Errorf("the work is at %s, want it left at %s", at, before)
 	}
-	if says := "restack (" + reason + "): crew was stopped partway, and gave it up"; !strings.Contains(contents(t, task.Doc), says) {
+	if says := "restack (" + reason + "): crew was stopped partway, and gave it up: neither the branch here nor origin's, as last fetched, has its rebase"; !strings.Contains(contents(t, task.Doc), says) {
 		t.Errorf("the Log doesn't say %q", says)
 	}
 }
