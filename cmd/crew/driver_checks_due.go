@@ -65,7 +65,7 @@ func checksDue(p *Project, t Task, records []Record) ([]dueCheck, error) {
 		switch {
 		case flaw != "":
 			why = string(flaw)
-		case e.Wording != words: // crew record-evidence keeps no words, so its evidence can't be shown to be for these
+		case e.Wording != words: // older evidence has no words, so it can't be shown to be for these
 			why = "The criterion's words may have changed since its evidence."
 		case err != nil:
 			why = "The commit its evidence is from can't be compared with the branch."

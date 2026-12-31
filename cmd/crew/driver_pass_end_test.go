@@ -479,8 +479,8 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 	}
 }
 
-// Someone can record a finding's outcome in words with crew outcome while a driver has
-// the task. crew can't write that finding's line, which holds up no hand-over.
+// A finding's outcome may be on record in words alone, with no verdict. crew can't
+// write that finding's line, which holds up no hand-over.
 func TestAPassWithAnOutcomeInWordsReachesTheLead(t *testing.T) {
 	for what, settings := range map[string][]string{"summary": summaryOn, "reply": repliesOnly} {
 		t.Run(what, func(t *testing.T) {

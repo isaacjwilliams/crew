@@ -644,7 +644,7 @@ const fixedInDescription = string(OutcomeFixed) + " in the PR description"
 // and the worker fixed nothing at must fix or should fix for it, except in tests alone
 // or in the PR's description. The worker says which fixes were in tests alone.
 //
-// An outcome recorded with crew outcome can't set InTests, so any commit it names needs
+// An outcome recorded in words can't set InTests, so any commit it names needs
 // another review.
 func (r AutomatedReview) Clean() bool {
 	return r.ClaudeReported() && !slices.ContainsFunc(r.fixedMustOrShouldFix(), func(f Finding) bool { return !f.Outcome.InTests })

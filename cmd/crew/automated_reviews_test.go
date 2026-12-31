@@ -738,7 +738,7 @@ func TestADefectIsOpenFromTheLastReviewThatLeftIt(t *testing.T) {
 	}
 }
 
-// A repeat that crew outcome recorded names only the review it's still open from. It
+// A repeat recorded in words names only the review it's still open from. It
 // joins the finding that review left for the user when there's just one. Otherwise it
 // stands alone, since crew can't tell which finding is meant.
 func TestARepeatInWordsJoinsTheOnlyFindingLeft(t *testing.T) {

@@ -380,19 +380,19 @@ func init() {
 		order:   170,
 		usage:   `crew hand-over TASK`,
 		text: `Hand a build's PR over to you (status pr-open),
-once every acceptance criterion has evidence
-recorded (crew record-evidence) from a commit that
-holds the branch's own work as it is now, recorded
-as run unless it's a user check, and a high-risk
-task a security review recorded (crew
-record-security-review); a branch that touches
-SENSITIVE_PATHS makes it high risk. The evidence
-repo must have every file published. It then writes
-the PR body recorded from the worker's return, with
-the Evidence list from the evidence, or alone when
-the project's PR_CONVENTIONS is repo. Mark a spike
-done once its conclusion is recorded (crew
-conclude) (used by workers)`,
+once every acceptance criterion has recorded
+evidence from a commit that holds the branch's own
+work as it is now. A check recorded as not run
+counts only for a user check. A high-risk task
+also needs a recorded security review, and a branch
+that touches SENSITIVE_PATHS makes it high risk.
+crew drive records both, then hands over. The
+evidence repo must have every file published. It
+then writes the PR body recorded from the worker's
+return, with the Evidence list from the evidence,
+or alone when the project's PR_CONVENTIONS is repo.
+Mark a spike done once its conclusion is recorded
+(crew conclude)`,
 	})
 }
 
@@ -669,10 +669,10 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if err != nil {
 		return fail("can't tell whether this task's security findings are dealt with: %v", err)
 	}
-	settle := fmt.Sprintf("act on its findings, record them with crew record-security-review %s '<what it found, and what you did about each>', then hand over again", t.ID())
 	if _, open := openSecurityFindings(records); open {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"nothing on record says what was done about what its security review found", ": "+settle)
+			"nothing on record says what was done about what its security review found",
+			": "+runDrive(t, "has the findings on record acted on"))
 	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
@@ -680,7 +680,8 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	}
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"no security review recorded, and the task is high risk", ": run /security-review, "+settle)
+			"no security review recorded, and the task is high risk",
+			": "+runDrive(t, "has /security-review run and its findings acted on"))
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {
@@ -695,7 +696,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 
 // A handOverRefusal is a hand-over crew's checks refused, and the move that
 // takes the driver to the step that settles it. The error is what crew hand-over
-// says: why, then what its caller should do. The driver passes on only why,
+// tells whoever ran it: why, then what to do about it. The driver passes on only why,
 // since the step it enters has instructions of its own.
 type handOverRefusal struct {
 	error
@@ -710,6 +711,12 @@ func (r handOverRefusal) Unwrap() error { return r.error }
 // move the driver makes for the refusal, stored under the name move.
 func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why string) S, why, whatToDo string) error {
 	return handOverRefusal{fail("%s", why+whatToDo), why, stepMove{move, enter(worker.HandingOver{}, why)}}
+}
+
+// runDrive tells whoever ran crew hand-over to run crew drive, for a refusal that
+// the driver settles: does says how.
+func runDrive(t Task, does string) string {
+	return fmt.Sprintf("run crew drive %s, which %s, then hands over", t.ID(), does)
 }
 
 // prBodyEdit is a body for crew hand-over to write to a PR: the body on
@@ -731,10 +738,11 @@ func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyE
 	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
 		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText,
-			"no PR body recorded", fmt.Sprintf(": crew drive %s has its worker write it, then hands over", t.ID()))
+			"no PR body recorded", ": "+runDrive(t, "has its worker write it"))
 	}
 	if fit := evidenceFitIn(p, t, records, unread); fit.tooLong() {
-		return prBodyEdit{}, refuseEvidence(fit.why(), fmt.Sprintf(". crew drive %s has those checks run again and shorter evidence returned, then hands over", t.ID()))
+		// why has a colon of its own, so what to do is a new sentence.
+		return prBodyEdit{}, refuseEvidence(fit.why(), ". To fix it, "+runDrive(t, "has those checks run again and shorter evidence returned"))
 	}
 	return prBodyEdit{p, t.PR(), body}, nil
 }
@@ -947,19 +955,19 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
 		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
-			fmt.Sprintf(": run each one's check, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
+			": "+runDrive(t, "has each one's check run and recorded"))
 	}
 	if criteria := flawed[flawNotRun]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)),
-			". Run each check the ways the project's AGENTS.md, docs and memory give, and record it with --ran; if none works, ask with crew ask, saying what you tried, and set status needs-input. Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
+			": "+runDrive(t, "has each check run")+". Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
 	}
 	if criteria := flawed[flawFailed]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
-			fmt.Sprintf(": fix what each found, run its check again, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
+			": "+runDrive(t, "has each check run again, and what still fails fixed"))
 	}
 	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
 		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
-			fmt.Sprintf(": run each one, and record it with crew record-evidence %s <n> --on <sha> --ran '<what ran and what it showed>'", t.ID()))
+			": "+runDrive(t, "has them run again"))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
@@ -993,7 +1001,7 @@ func checkEvidence(t Task, repo string) error {
 	}
 	if items != "" {
 		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items),
-			". Push the branch, run the evidence again, and record it with the commit it ran on")
+			": "+runDrive(t, "has each check run again, or its evidence judged to still hold"))
 	}
 	return nil
 }

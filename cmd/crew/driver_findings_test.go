@@ -235,9 +235,8 @@ func TestSecurityCallsKeepTheirCounts(t *testing.T) {
 	}
 }
 
-// A security review someone records while the fixing call runs, as crew
-// record-security-review does, leaves the call's findings its own to deal with:
-// its return is taken, and says what was done about them.
+// A security review recorded while the fixing call runs leaves the call's findings
+// its own to deal with: its return is taken, and says what was done about them.
 func TestASecurityReviewRecordedDuringTheFixingCall(t *testing.T) {
 	f, task, wt := securityTask(t)
 	fix := fixing(wt)
