@@ -45,8 +45,8 @@ This phase waits on the cutover.
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
 | 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
-| 17 | The e2e suite is cut down to what needs crew as a process, each other case moving to the narrowest layer that covers it with no behaviour tested twice; what remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
-| 18 | Prompt rules that matter have a behavioural check | 9 | the cutover, 4 | to do |
+| 17 | Every shell suite (`crew-e2e.sh`, `guard.sh`, `host.sh`, `lint.sh` and `contract.sh`) is cut down to what genuinely can't be tested with Go, each check saying why Go can't show it. Needing crew as a process isn't by itself a reason. A redundant check is deleted, not moved, and every other one moves to Go, at the narrowest layer that covers it. What remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
+| 18 | Prompt rules that matter have a behavioural check. `guard.sh`'s checks of prompt sentences are item 17's | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
 | 13 | A task's transition is one write that either lands whole or not at all, and a session is on record before it starts. [The state machine takes in](worker-state-machine.md#167-and-the-review-plan) a move's records and a session on record before it starts, at the cutover. Left: every other command's writes | 2 | the cutover | to do |
 | 14 | The legal status transitions are stated in one place and every command goes through it. [The state machine replaces it for the tasks it holds](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the lead's statuses (draft, ready, abandoned) | 6 | the cutover | to do |
@@ -89,7 +89,7 @@ These wait on nothing. The build work each calls for is added to this list.
 - **[SM 3a to 8](worker-state-machine.md#migration-plan) go back to back** because until the cutover their code on `main` runs only in tests.
 - **Item 20 is taken in by [SM 7a and 9a](worker-state-machine.md#migration-plan):** each call's prompt carries its step's procedure, and the implementer's profile keeps what applies to every step.
 - **Items 13, 14 and 16 are each split.** The machine takes in or replaces their worker half, which is built in [SM 4 and 5](worker-state-machine.md#migration-plan) and settled at the cutover. What's left of each waits until after it, so it is done once, on the code the cutover leaves.
-- **What's left of item 16 comes first in Phase C, then item 17.** The cutover deletes much of the old worker path the e2e checks cover, so cutting the suite down earlier would port tests for code about to go. Item 17 still waits on item 16, so it can move every tick case in one pass: those cases only become Go tests once the tick calls its steps in-process.
+- **What's left of item 16 comes first in Phase C, then item 17.** The cutover deletes much of the old worker path the e2e checks cover, so cutting the suite down earlier would port tests for code about to go. Item 17 still waits on item 16, so it can move every tick case in one pass, to Go tests of a tick that calls its steps in-process.
 - **Items 19 and 18 come after the cutover:** 19 so that it trims `ARCHITECTURE.md` after [SM 9b](worker-state-machine.md#migration-plan) has rewritten it, and 18 so that its checks run on the new step prompts. Both rest on the Contract (item 4, done).
 - **[SM 11](worker-state-machine.md#migration-plan) comes after the cutover** because it groups costs from records that only the machine's calls write.
 - **The intakes for items 12 and 15 can happen at any time,** because an intake changes no code. The state machine covers much of item 15 for workers, so item 15 may shrink.
@@ -291,7 +291,13 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** A command's behaviour can be tested in Go without a real `claude`, `gh`, `wt` or `codex`, on real `git` in temp repos, and a test of one command doesn't depend on another's.
 
-**Settled by** four items. Item 11, a spike, chose the seam; item 22 builds it and item 23 takes the rest of the Go tests off shell stubs. Item 17 cuts the e2e suite down: each case moves to the narrowest layer that covers it, the suite keeps only what needs crew as a process (the launcher, argument parsing, the guard as a hook, `syscall.Exec`), and no behaviour is tested both in Go and in e2e. It then splits what remains into cases that run alone, each tied to the obligation it proves. It waits for the seam (items 22 and 23), the tick's direct calls (item 16) and the Contract. Until then `CLAUDE.md` states the rule for new tests, and a change to an existing e2e check updates it in place. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
+**Settled by** four items. Item 11, a spike, chose the seam; item 22 builds it and item 23 takes the rest of the Go tests off shell stubs. Item 17 cuts down the shell checks.
+
+The user widened item 17 from the e2e suite to every shell suite on 2026-12-30: "I want to get the shell checks as minimized as possible, as well. I feel that most of them are probably redundant or at the wrong level (they test things that could be tested by Go). Shell checks should be limited to things that genuinely cannot be tested with Go, like system tests."
+
+So a shell check stays only when it genuinely can't be tested with Go, and it says why Go can't show it. Needing crew as a process isn't by itself a reason: a Go test can start one. A check that something else already shows is deleted, not moved. Every other check moves to Go, at the narrowest layer that covers it. That includes `guard.sh`'s checks of prompt sentences (finding 9). Item 17 then splits what remains into cases that run alone, each tied to the obligation it proves.
+
+Item 17 waits for the seam (items 22 and 23), the tick's direct calls (item 16) and the Contract. Until then `CLAUDE.md` states the rule for new tests, and for an existing shell check that covers behaviour a change touches: it's deleted if a Go test shows the same thing and no later check relies on it, and otherwise updated in place. The seam is to be built on the standard library: `CLAUDE.md` says "Don't add other Go modules", and a design that needs one goes to the user first.
 
 ### 9. Prompts have no behavioural test
 
@@ -308,7 +314,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** A prompt rule that matters is checked by what the agent does.
 
-**Settled by** item 18, which waits for the Contract: the Contract says which rules matter.
+**Settled by** item 18, which waits for the Contract: the Contract says which rules matter. Item 18 adds the behavioural checks. Item 17 takes `guard.sh`'s checks of prompt sentences, and deletes or moves each as it does any other shell check.
 
 ### 10. Model sessions do deterministic work
 
