@@ -249,7 +249,7 @@ func TestStatusNamesTheChecksWithoutAVerdictForADay(t *testing.T) {
 			if c.names != nil {
 				names = c.names(f)
 			}
-			want := "\n" + strconv.Itoa(len(names)) + " of Claude Code's checks have gone a day without a verdict: crew doctor --with-agents runs them all now\n"
+			want := "\n" + strconv.Itoa(len(names)) + " of Claude Code's checks without a verdict for a day: crew doctor --with-agents runs them all now\n"
 			for _, name := range names {
 				want += "  " + name + " — " + c.why + "\n"
 			}

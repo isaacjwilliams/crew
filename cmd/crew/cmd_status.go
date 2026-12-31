@@ -275,7 +275,7 @@ func unjudgedChecksLines(r liveRecord) []statusLine {
 		why := cmp.Or(check.Unjudged, "no run has finished")
 		waiting = append(waiting, leafLine("unjudged check "+check.Name, check.Name+" — "+why, lineQuiet))
 	}
-	return checksGroup("unjudged checks", "have gone a day without a verdict: crew doctor --with-agents runs them all now", waiting)
+	return checksGroup("unjudged checks", "without a verdict for a day: crew doctor --with-agents runs them all now", waiting)
 }
 
 // checksGroup is the line over checks, which counts them and says what became of
