@@ -141,6 +141,52 @@ func TestALiveCheckThatRunsOutOfTimeIsTriedOnceMore(t *testing.T) {
 	}
 }
 
+// What a check's calls showed, in order, decides whether Claude Code's service
+// worked for it, and whether an outage is why it failed or never saw that.
+func TestWhatACheckMakesOfItsCallsEvents(t *testing.T) {
+	broke := errors.New("it broke")
+	signedOut, limited := agent.NoService{Why: "Not logged in"}, agent.UsageLimit{}
+	unreachable := agent.NoService{Why: "it was still trying to reach its service"}
+	turn := func(err error) agent.Event { return agent.TurnEnded{Return: agent.Return{Err: err}} }
+	for name, c := range map[string]struct {
+		events []agent.Event
+		worked bool
+		passed error // what the check ends with when it passed
+		failed error // and when it failed with broke
+	}{
+		"nothing":                       {nil, false, nil, broke},
+		"words alone":                   {[]agent.Event{agent.Said{}}, false, nil, broke},
+		"a tool call":                   {[]agent.Event{agent.ToolCall{}}, true, nil, broke},
+		"a turn that ended well":        {[]agent.Event{turn(nil)}, true, nil, broke},
+		"a turn that failed":            {[]agent.Event{turn(broke)}, false, nil, broke},
+		"an interrupted turn":           {[]agent.Event{turn(agent.ErrInterrupted)}, false, nil, broke},
+		"a session it can't resume":     {[]agent.Event{turn(agent.ErrCannotResume)}, false, nil, broke},
+		"retries":                       {[]agent.Event{agent.Retrying{}}, false, unreachable, unreachable},
+		"a turn with no service":        {[]agent.Event{turn(signedOut)}, false, signedOut, signedOut},
+		"a turn at a usage limit":       {[]agent.Event{turn(limited)}, false, limited, limited},
+		"retries, then words":           {[]agent.Event{agent.Retrying{}, agent.Said{}}, false, nil, broke},
+		"retries, then a tool call":     {[]agent.Event{agent.Retrying{}, agent.ToolCall{}}, true, nil, broke},
+		"retries, then a good turn":     {[]agent.Event{agent.Retrying{}, turn(nil)}, true, nil, broke},
+		"retries, then a failed turn":   {[]agent.Event{agent.Retrying{}, turn(broke)}, false, nil, broke},
+		"retries, then an interruption": {[]agent.Event{agent.Retrying{}, turn(agent.ErrInterrupted)}, false, unreachable, unreachable},
+		"retries, then no resume":       {[]agent.Event{agent.Retrying{}, turn(agent.ErrCannotResume)}, false, unreachable, unreachable},
+		"a tool call, then retries":     {[]agent.Event{agent.ToolCall{}, agent.Retrying{}}, true, nil, unreachable},
+		"a good turn, then a failed":    {[]agent.Event{turn(nil), turn(broke)}, true, nil, broke},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var service serviceWatch
+			for _, e := range c.events {
+				service.note([]agent.Event{e}) // each in a read of its own
+			}
+			for _, end := range []struct{ with, want error }{{nil, c.passed}, {broke, c.failed}} {
+				if worked, err := service.judge(end.with); worked != c.worked || err != end.want {
+					t.Errorf("ended with %v, the check gives %v, %v, want %v, %v", end.with, worked, err, c.worked, end.want)
+				}
+			}
+		})
+	}
+}
+
 // The live checks fail together when any one fails, and pass when none does.
 func TestLiveChecksFailWhenOneFails(t *testing.T) {
 	f := newTestCrew(t, "git")
