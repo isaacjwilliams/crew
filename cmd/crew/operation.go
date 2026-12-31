@@ -17,11 +17,11 @@ package main
 // operations running at once wait for each other, as two processes do, and it
 // lets go of the lock when the operation returns.
 //
-// followup is the first operation. A command joins when the live view needs it,
-// the same way: its path reports through c.warn and c.printf, it returns a
-// value, and anything that can only be known by trying goes in that value or in
-// an error of its own type, which its caller tells apart with errors.As, never
-// by reading the message.
+// steer is an operation: crew attach's keys call it. A command joins when the live
+// view needs it, the same way: its path reports through c.warn and c.printf, and it
+// returns a value. Anything that can only be known by trying goes in that value or
+// in an error of its own type, which its caller tells apart with errors.As, never by
+// reading the message.
 
 import (
 	"fmt"

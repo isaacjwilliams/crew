@@ -17,8 +17,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // Agent is one entry of `claude agents --json --all`.
@@ -534,12 +532,11 @@ func (as Agents) find(job string) *Agent {
 }
 
 // busy: a turn is running, or the live process holds an open prompt, such as a
-// permission dialog (status waiting). Anything else can take a followup, a
-// blocked session too: it ended its turn on a question for the user, and the
-// answer is what the followup sends. A background shell the session started,
-// such as a dev server, keeps its state working after the turn ends, and so can a
-// process that has exited, so the turn counts as running only until its
-// transcript says it ended.
+// permission dialog (status waiting). Anything else can be sent something, a
+// blocked session too: it ended its turn on a question for the user, and waits
+// for the answer. A background shell the session started, such as a dev server,
+// keeps its state working after the turn ends, and so can a process that has
+// exited, so the turn counts as running only until its transcript says it ended.
 func (a Agent) busy() bool {
 	return (a.State == "working" && !a.TurnEnded) || a.Status == "waiting"
 }
@@ -574,53 +571,6 @@ func (a Agent) turnStartedAfter(from int64) bool {
 		}
 	}
 	return false
-}
-
-// coldResume says why resuming a session at now would cost more than starting
-// it fresh, by Claude Code's cache rule, claudecode.Cold: how long it has been
-// idle, and how big its context is. It's "" when resuming costs less, and when
-// the session's transcript can't say: there's none, no request in it, or a
-// line in it that doesn't read.
-func coldResume(session string, now time.Time) string {
-	at, tokens, ok := lastRequest(transcript(session))
-	if !ok {
-		return ""
-	}
-	idle := now.Sub(at)
-	if !claudecode.Cold(idle, tokens) {
-		return ""
-	}
-	return fmt.Sprintf("idle %s, with %s", roughly(idle), contextSize(tokens))
-}
-
-// contextSize is a context of that many tokens, in words.
-func contextSize(tokens int) string {
-	return fmt.Sprintf("%dk tokens of context", (tokens+500)/1000)
-}
-
-// lastRequest finds the session's own last request in the transcript at path:
-// when its reply was written, and its context, the tokens it sent (input,
-// cache write and cache read). It goes by the reply's timestamp, not the
-// file's: a session writes other entries long after its last request. A
-// subagent's requests don't count: they're in transcripts of their own, or
-// marked isSidechain. messages.add (cmd_review_cost.go) keeps each reply once,
-// with its fullest usage, and skips Claude Code's own messages, which have none.
-// Any line that doesn't read, wherever it is, gives no answer: it may be a
-// reply cut off as it was written. It reads every line to find those, since
-// Claude Code writes a reply's type near the end of its line.
-func lastRequest(path string) (at time.Time, tokens int, ok bool) {
-	var ms messages
-	unread, err := scanLines(path, "", func(l transcriptLine) bool {
-		if l.Type == "assistant" && !l.IsSidechain {
-			ms.add(l)
-		}
-		return true
-	})
-	if err != nil || unread > 0 || len(ms.all) == 0 {
-		return time.Time{}, 0, false
-	}
-	last := ms.all[len(ms.all)-1]
-	return last.at, last.usage.Input + last.usage.CacheWrite + last.usage.CacheRead, true
 }
 
 // open: its process is running.
@@ -743,8 +693,8 @@ func (c *Crew) removeSession(as Agents, job string) bool {
 	return true
 }
 
-// A launcher starts or resumes the session a ledger file records: a task's
-// worker, or a goal's goal lead. launchWorker and launchGoalLead build one, and
+// A launcher starts the session a ledger file records, a task's worker or a goal's
+// goal lead, and resumes a goal lead's. launchWorker and launchGoalLead build one, and
 // are the only places a worker's or goal lead's launch flags are chosen;
 // launchSession builds the command line around them. A driven task's worker has no
 // launcher: driverAgent chooses what its calls run with.
@@ -752,13 +702,8 @@ type launcher struct {
 	p      *Project
 	prefix string   // of the file's keys for the session: worker_name, lead_session, …
 	flags  []string // a fresh session's launch flags, but for its name, MCP config and model
-	// model is the model a fresh session runs on, or "" for the default. It's
-	// kept out of the fingerprint, so a restart can say which of them changed.
-	model string
-	// effort is the effort level a fresh session runs at, or "" for the user's
-	// own setting. Like model, it stays out of the fingerprint, so changedSince
-	// can say which of them changed.
-	effort string
+	model  string   // the model a fresh session runs on, or "" for the default
+	effort string   // the effort level a fresh session runs at, or "" for the user's own setting
 	// fingerprint is a hash of crew's and the project's part of what a fresh
 	// session loads now: its flags, with its settings as countedSettings has
 	// them, and its agent files.
@@ -840,14 +785,6 @@ type notStarted struct{ why string }
 
 func (e notStarted) Error() string { return e.why }
 
-// unrecordedSession is launchSession's error when claude started a session, or
-// may have, but crew can't tell which: it says why. The session runs
-// unrecorded, so crew mustn't start another, and followup's caller can tell it
-// from a refusal.
-type unrecordedSession struct{ why string }
-
-func (e unrecordedSession) Error() string { return e.why }
-
 var (
 	ansiCode = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
 	jobID    = regexp.MustCompile(`^[[:alnum:]_-]+$`)
@@ -873,7 +810,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	}
 	session := d.Get(start.prefix + "_session")
 	// This refusal isn't notStarted, so relaunch doesn't start a fresh one either:
-	// what the ledger keeps for the session (a round, goal notes) waits for a later tick.
+	// what the ledger keeps for the session (goal notes, say) waits for a later tick.
 	if err := c.closeRecorded(session, resume); err != nil {
 		return launch{}, err
 	}
@@ -898,7 +835,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	raw, err := c.tools.combinedOutput(cmd, launchLimit)
 	// A launch stopped at its limit may have started a session all the same.
 	if errors.As(err, new(timedOut)) {
-		return launch{}, unrecordedSession{fmt.Sprintf("claude --bg %v, so it may have started a session that crew couldn't record; look for it in 'claude agents' before starting another, and record it with 'crew set'", err)}
+		return launch{}, fail("claude --bg %v, so it may have started a session that crew couldn't record; look for it in 'claude agents' before starting another, and record it with 'crew set'", err)
 	}
 	// The job ID can come wrapped in color codes, which would never match `claude agents`.
 	out := ansiCode.ReplaceAllString(string(raw), "")
@@ -919,7 +856,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	}
 	// A session did start, so don't fall back to starting another one.
 	if !jobID.MatchString(job) {
-		return launch{}, unrecordedSession{"claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\n" + strings.TrimRight(out, "\n")}
+		return launch{}, fail("claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\n%s", strings.TrimRight(out, "\n"))
 	}
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(strings.ToLower(l), "note:") {
@@ -939,7 +876,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	}
 	// A fresh session replaces the one the file records, so take that one out of
 	// agent view, unless someone is using it. Then an upgrade that starts every
-	// worker fresh leaves no stopped copy of each behind.
+	// session fresh leaves no stopped copy of each behind.
 	if replaced := d.Get(start.prefix + "_job"); !resume && replaced != "" {
 		// The new job runs already, so a failed listing only leaves the old one.
 		if as, err := c.listAgents(); err != nil {
@@ -1034,17 +971,13 @@ func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string
 }
 
 // relaunch resumes the session a file records as <prefix>_session, or starts a
-// fresh one when it records none, when fresh is set, when the resume fails, or
-// when the session would run on another model or effort or on old instructions
-// or settings (changedSince). A fresh session gets freshPrompt and then prompt.
-func (c *Crew) relaunch(start launcher, d Doc, wt, prompt, freshPrompt string, fresh bool) (launch, error) {
+// fresh one when it records none, when the resume fails, or when the session would
+// run on old instructions or settings (changedSince). A fresh session gets
+// freshPrompt and then prompt.
+func (c *Crew) relaunch(start launcher, d Doc, wt, prompt, freshPrompt string) (launch, error) {
 	session := d.Get(start.prefix + "_session")
-	resume, why := !fresh && session != "", ""
-	if resume {
-		why = start.changedSince(d)
-		resume = why == ""
-	}
-	if resume {
+	changed := session != "" && start.changedSince(d)
+	if session != "" && !changed {
 		l, err := c.launchSession(start, d, wt, prompt, true)
 		if !errors.As(err, new(notStarted)) {
 			return l, err
@@ -1055,38 +988,17 @@ func (c *Crew) relaunch(start launcher, d Doc, wt, prompt, freshPrompt string, f
 	if errors.As(err, new(notStarted)) {
 		return l, fail("could not start a session; %v", err)
 	}
-	if why != "" {
-		l.mode = "fresh: " + why
+	if changed {
+		l.mode = "fresh: its instructions or settings changed"
 	}
 	return l, err
 }
 
-// changedSince says what start would launch differently from the session d
-// records, or "" when nothing: its model and effort, from the recorded
-// <prefix>_model and <prefix>_effort (a session recorded before crew kept
-// efforts has none, which is no effort), and its instructions or settings, from
-// the recorded <prefix>_fingerprint. A session recorded before crew kept
-// fingerprints has none, so it counts as changed.
-func (start launcher) changedSince(d Doc) string {
-	var changed []string
-	if was := d.Get(start.prefix + "_model"); was != start.model {
-		changed = append(changed, fmt.Sprintf("its model changed from %s to %s", orDefault(was), orDefault(start.model)))
-	}
-	if was := d.Get(start.prefix + "_effort"); was != start.effort {
-		changed = append(changed, fmt.Sprintf("its effort changed from %s to %s", orDefault(was), orDefault(start.effort)))
-	}
-	if d.Get(start.prefix+"_fingerprint") != start.fingerprint {
-		changed = append(changed, "its instructions or settings changed")
-	}
-	return strings.Join(changed, ", and ")
-}
-
-// orDefault names a launcher's model or effort in a sentence.
-func orDefault(value string) string {
-	if value == "" {
-		return "the default"
-	}
-	return value
+// changedSince: start would launch with other instructions or settings than the
+// session d records was started with, by its <prefix>_fingerprint. A session
+// recorded before crew kept fingerprints has none, so it counts as changed.
+func (start launcher) changedSince(d Doc) bool {
+	return d.Get(start.prefix+"_fingerprint") != start.fingerprint
 }
 
 var autocompactWindow = regexp.MustCompile(`^(auto|[0-9]+[kKmM]?)$`)

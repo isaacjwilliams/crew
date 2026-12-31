@@ -430,9 +430,8 @@ func TestLeanSettingsLeaveAValueTheSettingsAlreadyHave(t *testing.T) {
 	}
 }
 
-// What each role's instructions use. The launch must turn none of it off. Leads
-// and goal leads run crew followup, whose refusal for a busy worker offers
-// SendMessage.
+// What each role's instructions use. The launch must turn none of it off. A lead or
+// goal lead resumes a subagent of its own with SendMessage.
 var roleUses = map[string]struct{ tools, agents, skills []string }{
 	"lead": {
 		tools:  []string{"Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill", "Agent", "WebFetch", "WebSearch", "ToolSearch", "Artifact", "SendMessage"},

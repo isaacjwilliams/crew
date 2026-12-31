@@ -243,9 +243,8 @@ func (p *Project) worktreeLog(t Task) string {
 // worktreeLock takes t's worktree lock, without waiting: one crew command works in
 // a task's worktree, or edits its PR, at a time. crew restack --finish and crew
 // cleanup work there without the ledger lock. Dispatch holds it from making the
-// worktree until the task's first step is on record, and followup until the session
-// it starts there is, so cleanup never removes a worktree that work is starting in,
-// or stops a session it didn't know of. crew hand-over holds it while it writes the
+// worktree until the task's first step is on record, so cleanup never removes a
+// worktree that work is starting in. crew hand-over holds it while it writes the
 // PR body, and the driver while it makes the worktree, checks a step's base,
 // merges the base or hands the task over. Close the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
@@ -260,26 +259,22 @@ func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 // $WORK_ROOT/<p>/<id>. After a failover the task file names another machine's
 // path, and the task's branch may be on origin only, or nowhere, if that machine
 // never pushed it: then the branch starts over from its base. It records the
-// path when it changes, and logs how a missing worktree came back, which it
-// returns too ("" when it was here). Run it without the ledger lock.
-//
-// A worktree it can't make or set up is a worktreeError.
-func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
+// path when it changes, and logs how a missing worktree came back. Run it
+// without the ledger lock.
+func (c *Crew) ensureWorktree(p *Project, t Task) error {
 	wt := p.taskWorktree(t)
 	base := t.Base()
 	if base == "" {
 		base = p.DefaultBranch()
 	}
 	if !isDir(wt) {
-		// In-process the call runner says nothing of a stop (quietStops), so
-		// the timeout is said here.
 		if err := fetchOrigin(p.Repo()); err != nil {
 			c.warn("git fetch origin failed: %v; using local refs", err)
 		}
 	}
 	from, startSHA, err := c.setupWorktree(p, t, wt, t.Branch(), base, c.out())
 	if err != nil {
-		return "", worktreeError{err}
+		return err
 	}
 	msg := map[worktreeFrom]string{
 		fromLocalBranch:  "recreated worktree on the local branch " + t.Branch(),
@@ -289,10 +284,10 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 		msg = "started over: " + t.Branch() + " was never pushed from " + c.previousHolder()
 	}
 	if t.Worktree() == wt && msg == "" {
-		return "", nil
+		return nil
 	}
 	if err := c.lock(); err != nil {
-		return "", err
+		return err
 	}
 	defer c.unlock()
 	t.Set("worktree", wt)
@@ -304,13 +299,5 @@ func (c *Crew) ensureWorktree(p *Project, t Task) (string, error) {
 	}
 	t.Touch()
 	c.commit("worktree " + p.Name + "/" + t.ID())
-	return msg, nil
+	return nil
 }
-
-// worktreeError is ensureWorktree's failure to make a task's worktree on this
-// machine, or to set it up, so followup's caller can tell it from a refusal.
-// Its message is the failure's own.
-type worktreeError struct{ err error }
-
-func (e worktreeError) Error() string { return e.err.Error() }
-func (e worktreeError) Unwrap() error { return e.err }

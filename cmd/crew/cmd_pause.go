@@ -34,8 +34,8 @@ import (
 // upgrade.
 const pausedByUpgrade = "crew upgrade"
 
-// carryOn is what a worker or goal lead is told when it's followed up after a
-// pause cut its turn short.
+// carryOn is what a goal lead is told when it's followed up after a pause cut its
+// turn short.
 const carryOn = "crew was paused while you were working. Carry on from where your Log says you stopped."
 
 // pauseMark is the file that says the project is paused. It has only front
@@ -318,7 +318,7 @@ func (c *Crew) markPaused(projects []*Project, by string) ([]session, error) {
 		return nil, err
 	}
 	defer c.unlock()
-	// Under the lock, so no followup starts a turn between this and the mark.
+	// Under the lock, so no goal followup starts a turn between this and the mark.
 	busy, err := c.busySessions(projects)
 	if err != nil {
 		return nil, err
@@ -377,8 +377,8 @@ func (c *Crew) waitForTurnsToEnd(busy []session, wait time.Duration) []session {
 
 // stopSessions stops the sessions whose project is still paused, and logs why
 // on each file, with interrupted set unless the work is finished. It holds the
-// ledger lock throughout, so no resume or followup comes between the check and
-// the stop. Their conversations and worktrees are kept, but what they left
+// ledger lock throughout, so no resume or goal followup comes between the check
+// and the stop. Their conversations and worktrees are kept, but what they left
 // running in the background there (a crew codex review, a dev server) is ended,
 // as crew cleanup does: a stopped session's background shells would otherwise
 // run on. It fails if any of them didn't stop.

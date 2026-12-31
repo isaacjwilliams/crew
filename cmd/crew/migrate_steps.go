@@ -147,6 +147,17 @@ func statusBeforeSteps(t Task, records []Record) (status Status, since time.Time
 	return status, since
 }
 
+// lastBesidesNeedsInput is the last status in history that isn't needs-input, and
+// when the task came to it, or working when it has none.
+func lastBesidesNeedsInput(history []Record) (Status, time.Time) {
+	for _, r := range slices.Backward(history) {
+		if s := r.StatusChanged().To; s != NeedsInput {
+			return s, r.At
+		}
+	}
+	return Working, time.Time{}
+}
+
 // stepsFor are the stepped records that bring the task to the step its work was
 // at, or none for a task that isn't in flight. A done spike whose reader hasn't
 // dismissed it waits with its reader.

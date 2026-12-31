@@ -128,8 +128,6 @@ func newRoundsHistory(t *testing.T) *roundsHistory {
 	f.setting(t, "MAX_CI_FIXES=1")
 	f.fakes.gh.Login = "me"
 	f.fakes.gh.PRs = []fakePR{prOpen()}
-	// A busy worker, so crew review leaves its round for crew tick to send.
-	f.fakes.claude.Jobs = []fakeJob{{ID: "w1", SessionID: "w1-session", State: "working", Status: "busy", Open: true}}
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
 	// The task template's section, which crew's commands write rounds into.
 	if err := task.AppendToSection("## Review rounds", ""); err != nil {

@@ -1670,3 +1670,66 @@ func (f testCrew) sessionsLeftAlone(t *testing.T) {
 		}
 	}
 }
+
+// workers has claude agents list w1 alone, in state, with its process open or
+// not.
+func (f testCrew) workers(state string, open bool) {
+	w := fakeJob{ID: "w1", State: state, SessionID: "w1-session", Open: open}
+	if open {
+		w.Status = "busy"
+	}
+	f.fakes.claude.Jobs = []fakeJob{w}
+}
+
+// claudeSays has every claude launch print out alone and exit with code.
+func (f testCrew) claudeSays(out string, code int) {
+	f.fakes.claude.LaunchSays, f.fakes.claude.LaunchExit = out, code
+}
+
+// lastLaunch is the arguments of claude's last launch.
+func (f testCrew) lastLaunch(t *testing.T) []string {
+	t.Helper()
+	ls := f.fakes.claude.Launches
+	if len(ls) == 0 {
+		t.Fatal("claude launched nothing")
+	}
+	return ls[len(ls)-1]
+}
+
+// lastPrompt is the prompt of claude's last launch.
+func (f testCrew) lastPrompt(t *testing.T) string {
+	t.Helper()
+	l := f.lastLaunch(t)
+	return l[len(l)-1]
+}
+
+// watchTerminal swaps the process's stdout and stderr for a pipe until the
+// function it returns is called, which gives back what was written to either.
+func watchTerminal(t *testing.T) func() string {
+	t.Helper()
+	stdout, stderr := os.Stdout, os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout, os.Stderr = w, w
+	read := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		read <- string(b)
+	}()
+	return func() string {
+		os.Stdout, os.Stderr = stdout, stderr
+		w.Close()
+		defer r.Close()
+		return <-read
+	}
+}
+
+func lastLog(task Task) string {
+	es := task.LogEntries()
+	if len(es) == 0 {
+		return ""
+	}
+	return es[len(es)-1].msg
+}

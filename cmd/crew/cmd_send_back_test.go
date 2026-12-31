@@ -69,9 +69,6 @@ func TestRoundsAfterASendBackHoldOnlyWhatsNew(t *testing.T) {
 		if got := roundComments(t, h.task); !slices.Equal(got, want) {
 			t.Errorf("the rounds hold %q, want %q", got, want)
 		}
-		if sent := h.sendRounds(t); !slices.Equal(sent, []int{1, 2, 3}) {
-			t.Errorf("the worker was sent rounds %v, want 1 to 3", sent)
-		}
 	})
 }
 
@@ -96,7 +93,7 @@ func TestSendBackRefuses(t *testing.T) {
 // A crew send-back that stops at any of its writes loses nothing: run again
 // with the same words, as a lead does after an error, and then crew tick, it
 // leaves the words in one round, unless the stopped run had written that round
-// already, and the worker is sent each round once.
+// already.
 func TestAStoppedSendBackPassesTheWordsOnOnce(t *testing.T) {
 	const words = "Keep the cutover dates."
 	var writes int
@@ -107,14 +104,12 @@ func TestAStoppedSendBackPassesTheWordsOnOnce(t *testing.T) {
 		t.Run(fmt.Sprintf("stopped at write %d of %d", write, writes), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newRoundsHistory(t)
-				h.resumable(t, h.task)
 				h.stopAt(t, write, "send-back", testTask, words)
 				written := h.task.Get("review_rounds") == "1"
 
 				time.Sleep(time.Minute)
 				h.mustRun(t, "send-back", testTask, words)
 				h.tick(t)
-				sent := h.sendRounds(t)
 
 				want := []string{"1: note 1"}
 				if written {
@@ -122,9 +117,6 @@ func TestAStoppedSendBackPassesTheWordsOnOnce(t *testing.T) {
 				}
 				if got := roundComments(t, h.task); !slices.Equal(got, want) {
 					t.Errorf("the rounds hold %q, want %q", got, want)
-				}
-				if want := []int{1, 2}[:len(want)]; !slices.Equal(sent, want) {
-					t.Errorf("the worker was sent rounds %v, want %v", sent, want)
 				}
 				if got := strings.Count(h.task.Section("## Review rounds"), "\n- [ ] note "); got != len(want) {
 					t.Errorf("the rounds' text holds %d notes, want %d", got, len(want))

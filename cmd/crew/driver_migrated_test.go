@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,6 +81,14 @@ func lastAtWork(t *testing.T, task Task, ago time.Duration) {
 	t.Helper()
 	path := filepath.Join("projects", "-home-me-work", task.Get("worker_session")+".jsonl")
 	writeTranscript(t, os.Getenv("CLAUDE_CONFIG_DIR"), path, reply(time.Now().Add(-ago), 143_201, ""))
+}
+
+// reply is a transcript entry of an assistant reply written at at, whose
+// request sent tokens of context: a few as input and cache write, the rest
+// read from cache. Its message ID is the time.
+func reply(at time.Time, tokens int, more string) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,%s"message":{"id":"msg_%d","model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":%d,"output_tokens":500}}}`,
+		at.Format(time.RFC3339Nano), more, at.Unix(), tokens-1002) + "\n"
 }
 
 // The first call of a migrated task is a fresh session at its step, though the session on

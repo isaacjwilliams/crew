@@ -7,11 +7,10 @@ import (
 
 // FollowedUp, a followed_up record, says what crew sent the task's worker, or
 // has to send it. It takes one of three forms:
-//   - with no fields, a followup reached the worker: review rounds, a note from
-//     the lead, word that its last turn was cut short, or, from a crew that
-//     still nudged, word that it ended mid-task.
-//     It's for a --bg worker, which only tests still resume. crew migrate wrote
-//     one for each followup a task's Log held before then;
+//   - with no fields, a followup reached the worker of a crew that had no driver:
+//     review rounds, a note from the lead, or word that its last turn was cut short
+//     or ended mid-task. crew migrate writes one for each followup in an old Log,
+//     and nothing else writes it now;
 //   - with a Note, that note waits for a call of the worker's to take it in. With
 //     a Call as well, crew was about to send it into that one;
 //   - with Delivers and Call, that call took in the note that waited.
@@ -66,14 +65,3 @@ func (f *FollowedUp) adds() string {
 }
 
 func (f *FollowedUp) names() link { return link{f.Delivers, kindNote, "delivers"} }
-
-// recordFollowup records that a followup from the command by reached the worker.
-func (t Task) recordFollowup(by string) error {
-	records, err := t.Records()
-	if err != nil {
-		return err
-	}
-	r := newRecord(by, records)
-	r.Payload = &FollowedUp{}
-	return t.AddRecords(r)
-}

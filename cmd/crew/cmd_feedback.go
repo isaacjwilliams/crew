@@ -683,12 +683,6 @@ func (c *Crew) manyRounds(p *Project, t Task) string {
 	return ""
 }
 
-func (c *Crew) warnManyRounds(p *Project, t Task) {
-	if m := c.manyRounds(p, t); m != "" {
-		c.warn("%s", m)
-	}
-}
-
 // reportManyRounds both warns of manyRounds and puts it in the lead's news. A
 // command calls it once it has written a round of the user's feedback: its
 // warning only reaches whoever ran it, and crew tick's timer runs it with nobody

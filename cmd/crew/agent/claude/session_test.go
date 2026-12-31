@@ -25,7 +25,7 @@ func TestColdTakesASessionIdlePastAnHourWithABigContext(t *testing.T) {
 		{"an hour to the second, with a big context", cacheLife, 143_201, false},
 		{"recent, with a big context", 5 * time.Minute, 143_201, false},
 	} {
-		if got := Cold(c.idle, c.tokens); got != c.want {
+		if got := new(Agent).Cold(c.idle, c.tokens); got != c.want {
 			t.Errorf("%s: Cold = %v, want %v", c.name, got, c.want)
 		}
 	}
