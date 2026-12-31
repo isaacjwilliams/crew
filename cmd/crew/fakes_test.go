@@ -342,6 +342,8 @@ type fakes struct {
 	// would, while crew and other commands go on. For a call in a group, args
 	// is the command line its group was given.
 	onRun func(args []string)
+	// missing is the faked tools that aren't installed.
+	missing []string
 	// hung is the commands that never answer, each by the words it begins
 	// with (hang).
 	hung [][]string
@@ -471,6 +473,11 @@ var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemc
 func (f *fakes) need(tool string) error {
 	if !slices.Contains(fakedTools, tool) {
 		return realTools{}.need(tool)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.missing, tool) {
+		return fail("'%s' is required but not installed", tool)
 	}
 	return nil
 }

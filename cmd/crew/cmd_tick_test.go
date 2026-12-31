@@ -214,6 +214,12 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	f := newTestCrew(t, "git")
 	steps := recordSteps(t)
+	// With one under way, the tick starts no run of the live checks, a step that outlives it.
+	liveRun, err := flock(f.liveRunLock(), 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer liveRun.Close()
 	dir := t.TempDir()
 	stepPids, launchPids := filepath.Join(dir, "step"), filepath.Join(dir, "launch")
 	// The sync step's call says two lines, then starts a child that ignores

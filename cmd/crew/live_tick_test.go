@@ -116,6 +116,25 @@ func TestATickStartsOneRunOfTheLiveChecksForEachChangeOfVersion(t *testing.T) {
 	}
 }
 
+// tickWithout takes tool off the machine and runs a tick, which fails for want of it.
+func (f testCrew) tickWithout(t *testing.T, tool string) {
+	t.Helper()
+	f.fakes.missing = []string{tool}
+	want := "'" + tool + "' is required but not installed"
+	if _, err := f.tickEnded(t); err == nil || err.Error() != want {
+		t.Fatalf("the tick = %v, want %q", err, want)
+	}
+}
+
+// The checks don't need gh, so a tick that fails for want of it still starts their run.
+func TestATickWithoutGhStartsTheLiveChecks(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.installed(t, "2.1.333", "0.41.0")
+	steps := recordEveryStep(t)
+	f.tickWithout(t, "gh")
+	waitUntil(t, "the run started", func() bool { return slices.Equal(steps(), []string{liveRunStep}) })
+}
+
 // A check that failed has its verdict: crew doesn't run it again by itself.
 func TestATickStartsNoRunForACheckThatFailed(t *testing.T) {
 	f := newTestCrew(t, "git")
@@ -210,8 +229,7 @@ func TestStatusNamesTheChecksWithoutAVerdictForADay(t *testing.T) {
 			f.tick(t)
 		}, nil, "no run has finished"},
 		"Claude Code isn't on the service's PATH": {func(t *testing.T, f testCrew) {
-			f.fakes.claude.Version = " "
-			f.tick(t)
+			f.tickWithout(t, "claude")
 		}, nil, "no run has finished"},
 		"every project was paused": {func(t *testing.T, f testCrew) {
 			pause(t, f, "p")

@@ -55,11 +55,6 @@ or logs/crew-tick.log on a Mac`,
 }
 
 func cmdTick(c *Crew, args []string) error {
-	for _, tool := range []string{"gh", "claude"} {
-		if err := c.tools.need(tool); err != nil {
-			return err
-		}
-	}
 	// Every project unless --project says one ("all" is every project, as in
 	// crew sync). A bare tick never takes the default project (c.scope would), or a
 	// one-project lead's tick would leave the rest idle.
@@ -93,6 +88,14 @@ func cmdTick(c *Crew, args []string) error {
 	if err := c.requireHost(); err != nil {
 		return err
 	}
+	// Before crew looks for its tools: without claude the live checks get no verdict,
+	// which crew status shows after a day, so their wait has to be on record.
+	c.tickLiveChecks()
+	for _, tool := range []string{"gh", "claude"} {
+		if err := c.tools.need(tool); err != nil {
+			return err
+		}
+	}
 	// Without GitHub, the tick goes on with everything that doesn't need it, and then
 	// fails, as it does for a sync that failed.
 	_, noGitHub := c.ghLogin()
@@ -120,7 +123,6 @@ func cmdTick(c *Crew, args []string) error {
 	// scoped tick: it only rebuilds the home's own mcp files.
 	c.step(nil, "mcp", "sync")
 	c.tickEvidence(scope)
-	c.tickLiveChecks()
 	c.tickProjects(scope, noGitHub == nil, news)
 	news.save()
 	c.tellAllOwedNews()
