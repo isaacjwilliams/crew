@@ -100,7 +100,8 @@ func (c *Crew) finishCutShort(p *Project, t Task) error {
 			return err
 		}
 	}
-	// The task file may name another worktree by the time the fetch is done.
+	// The one named by the task's ID, which is here now. The task file may name another
+	// by the time the fetch is done.
 	wt := p.taskWorktree(t)
 	// With origin away, what crew last fetched will do: a driver pushes a rebase only once
 	// its restack has ended.
@@ -125,6 +126,26 @@ func (c *Crew) finishCutShort(p *Project, t Task) error {
 	}
 	c.commit("restack " + p.Name + "/" + t.ID())
 	return nil
+}
+
+// addRestackEnd adds the records that end restack (endOfRestack), all in one write,
+// for crew restack --finish. Call it with the ledger lock held.
+func addRestackEnd(t Task, restack Record, onNewBase bool) error {
+	records, err := t.Records()
+	if err != nil {
+		return err
+	}
+	ends, err := t.endOfRestack(restack, onNewBase)
+	if err != nil {
+		return err
+	}
+	before := len(records)
+	for _, end := range ends {
+		r := newRecord("crew restack", records)
+		r.Payload = end
+		records = append(records, r)
+	}
+	return t.AddRecords(records[before:]...)
 }
 
 // restackNow starts the task's driver if the task has a move to its base to make, or is

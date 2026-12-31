@@ -145,11 +145,19 @@ func (rs *Restack) moveBranch(wt, commit string) bool {
 	return switchTo(wt, "refs/heads/"+rs.Branch, commit, "-C", rs.Branch, commit)
 }
 
-// recordBase records in t's file, whose lines are ls, that its branch is on
-// rs's new base (restackKeys), and logs line.
+// recordBase records in t's file, whose lines are ls, that its branch is on rs's
+// new base, and logs line. The keys go in one write:
+//   - base and base_sha move together: a task with one of them moved and not
+//     the other has no restack due and isn't on its base, so nothing would
+//     finish the restack.
+//   - the cut base_sha moves from goes to the front of earlier_base_shas, for
+//     the evidence from before the move (workIn).
 func (rs *Restack) recordBase(t Task, ls []string, line string) error {
-	for _, kv := range restackKeys(ls, rs) {
-		ls = setKey(ls, kv[0], kv[1])
+	earlier := earlierBaseSHAs(ls) // read before base_sha moves
+	ls = setKey(ls, "base", rs.NewBase)
+	ls = setKey(ls, "base_sha", rs.Onto)
+	if earlier != "" {
+		ls = setKey(ls, "earlier_base_shas", earlier)
 	}
 	if err := t.writeLines(ls); err != nil {
 		return err
@@ -258,42 +266,6 @@ func (rs *Restack) recordSettled(t Task) error {
 		return nil // recorded before crew was stopped
 	}
 	return toRecord.recordBase(t, ls, fmt.Sprintf("restack (%s): crew was stopped once it had rebased the branch onto %s at %s", rs.Reason, rs.NewBase, cut(rs.Onto, 12)))
-}
-
-// restackKeys is the keys, and their values, that a clean restack records in
-// the task's file, whose lines are ls, once the branch is on its new base, all in
-// one write.
-//   - base and base_sha move together: a task with one of them moved and not
-//     the other has no restack due and isn't on its base, so nothing would
-//     finish the restack.
-//   - the cut base_sha moves from goes to the front of earlier_base_shas, for
-//     the evidence from before the move (workIn).
-func restackKeys(ls []string, rs *Restack) [][2]string {
-	keys := [][2]string{{"base", rs.NewBase}, {"base_sha", rs.Onto}}
-	if earlier := earlierBaseSHAs(ls); earlier != "" {
-		keys = append(keys, [2]string{"earlier_base_shas", earlier})
-	}
-	return keys
-}
-
-// addRestackEnd adds the records that end restack (endOfRestack), all in one write,
-// as crew restack's. Call it with the ledger lock held.
-func addRestackEnd(t Task, restack Record, onNewBase bool) error {
-	records, err := t.Records()
-	if err != nil {
-		return err
-	}
-	ends, err := t.endOfRestack(restack, onNewBase)
-	if err != nil {
-		return err
-	}
-	before := len(records)
-	for _, end := range ends {
-		r := newRecord("crew restack", records)
-		r.Payload = end
-		records = append(records, r)
-	}
-	return t.AddRecords(records[before:]...)
 }
 
 // switchTo runs git switch with args in wt, and says whether HEAD is then on
