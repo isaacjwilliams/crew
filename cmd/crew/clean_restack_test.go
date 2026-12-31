@@ -414,42 +414,16 @@ func gitHook(t *testing.T, repo, name, script string) {
 	writeScript(t, filepath.Join(repo, ".git", "hooks", name), script)
 }
 
-// The base a restack records comes with a clean slate for its retarget: a retarget_sent
-// that names it was an earlier session's, which never made it. Any other stays.
-func TestARestacksBaseClearsARetargetSentButNeverMade(t *testing.T) {
-	for name, c := range map[string]struct{ retarget, sent, want string }{
-		"the retarget it makes is cleared": {"main", "main", ""},
-		"another retarget stays":           {"main", "agent/old", "agent/old"},
-		"any stays when it makes none":     {"", "main", "main"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			task := stackTask(t, t.TempDir(), testTask, "base: "+parentBranch, "base_sha: aaa", "retarget_sent: "+c.sent)
-			ls, err := task.read()
-			if err != nil {
-				t.Fatal(err)
-			}
-			rs := &Restack{NewBase: "main", Onto: "bbb", Retarget: c.retarget}
-			if err := rs.recordBase(task, ls, "restacked"); err != nil {
-				t.Fatal(err)
-			}
-			if sent := task.Get("retarget_sent"); sent != c.want {
-				t.Errorf("retarget_sent is %q, want %q", sent, c.want)
-			}
-		})
-	}
-}
-
-// A base the task was given since crew was stopped stays, and so does a retarget_sent the
-// restack would have cleared for its own base: only base_sha moves, to where the
-// task's commits start now.
+// A base the task was given since crew was stopped stays: only base_sha moves, to where
+// the task's commits start now.
 func TestAStoppedRestackKeepsABaseSetSince(t *testing.T) {
-	task := stackTask(t, t.TempDir(), testTask, "branch: "+testBranch, "base: release", "base_sha: aaa", "retarget_sent: main")
+	task := stackTask(t, t.TempDir(), testTask, "branch: "+testBranch, "base: release", "base_sha: aaa")
 	rs := &Restack{Reason: "it merged", Branch: testBranch, Base: parentBranch, Onto: "bbb", NewBase: "main", Retarget: "main"}
 	if err := rs.recordSettled(task); err != nil {
 		t.Fatal(err)
 	}
-	if base, sha, sent := task.Base(), task.Get("base_sha"), task.Get("retarget_sent"); base != "release" || sha != "bbb" || sent != "main" {
-		t.Errorf("base %s, base_sha %s, retarget_sent %q; want release, bbb and main", base, sha, sent)
+	if base, sha := task.Base(), task.Get("base_sha"); base != "release" || sha != "bbb" {
+		t.Errorf("base %s, base_sha %s; want release and bbb", base, sha)
 	}
 	if says := "restack (it merged): crew was stopped once it had rebased the branch onto main at bbb"; !strings.Contains(contents(t, task.Doc), says) {
 		t.Errorf("the Log doesn't say %q", says)

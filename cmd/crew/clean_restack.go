@@ -397,16 +397,10 @@ func (rs *Restack) recordSettled(t Task) error {
 //     finish the restack.
 //   - the cut base_sha moves from goes to the front of earlier_base_shas, for
 //     the evidence from before the move (workIn).
-//   - a retarget_sent naming the retarget this restack makes was an earlier
-//     restack session's, which didn't make it. It's cleared, so crew tries the
-//     retarget again until crew has made it.
 func restackKeys(ls []string, rs *Restack) [][2]string {
 	keys := [][2]string{{"base", rs.NewBase}, {"base_sha", rs.Onto}}
 	if earlier := earlierBaseSHAs(ls); earlier != "" {
 		keys = append(keys, [2]string{"earlier_base_shas", earlier})
-	}
-	if sent, _ := lookupKey(ls, "retarget_sent"); rs.Retarget != "" && sent == rs.Retarget {
-		keys = append(keys, [2]string{"retarget_sent", ""})
 	}
 	return keys
 }
