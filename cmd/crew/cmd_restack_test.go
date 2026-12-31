@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -462,6 +463,97 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 			}
 			if task.restacking() {
 				t.Error("the restack is still open")
+			}
+		})
+	}
+}
+
+// crew restack --finish on a machine without the task's worktree makes it there, on the
+// branch as origin has it, or from its base when origin has none of it. The Log says which.
+func TestRestackFinishMakesAMissingWorktree(t *testing.T) {
+	for name, c := range map[string]struct {
+		tool     string
+		unpushed bool // origin has no branch of the task's
+		says     string
+	}{
+		"with git":       {tool: "git", says: "recreated worktree from origin/" + testBranch},
+		"with Worktrunk": {tool: "worktrunk", says: "recreated worktree from origin/" + testBranch},
+		"never pushed":   {tool: "git", unpushed: true, says: "started over: " + testBranch + " was never pushed from another machine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.setting(t, "WORKTREE_TOOL="+c.tool)
+			onto, base := parentMoves[0].move(t, f)
+			f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+			f.movesHere(t, task)
+			start := f.originsBranch(t)
+			if c.unpushed {
+				gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
+				start = f.tipOf(t, parentBranch)
+			}
+
+			if err := f.restackFinish(); err != nil {
+				t.Fatalf("restack --finish: %v", err)
+			}
+			f.wantWorktree(t, task, start)
+			if !logged(task, c.says) {
+				t.Errorf("the Log doesn't say %q:\n%s", c.says, task.Section("## Log"))
+			}
+			if c.unpushed && task.Get("base_sha") != start {
+				t.Errorf("base_sha is %q, want where the branch started over, %s", task.Get("base_sha"), start)
+			}
+		})
+	}
+}
+
+// When origin doesn't answer, crew restack --finish says so, and makes a missing
+// worktree from what crew last fetched.
+func TestRestackFinishMakesAMissingWorktreeWhileOriginIsSilent(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+	f.losesItsFolder(t)
+	gitRepo{t, f.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+	shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+
+	said := watchTerminal(t)
+	err := f.restackFinish()
+	if out, want := said(), "git fetch origin failed: origin didn't answer within 300ms; using local refs"; err != nil || !strings.Contains(out, want) {
+		t.Errorf("restack --finish = %v, saying\n%s\nwant no error, and %q", err, out, want)
+	}
+	f.wantWorktree(t, task, f.originsBranch(t))
+	if says := "recreated worktree on the local branch " + testBranch; !logged(task, says) {
+		t.Errorf("the Log doesn't say %q:\n%s", says, task.Section("## Log"))
+	}
+}
+
+// A missing worktree that can't be made leaves the restack open, and crew restack
+// --finish says why.
+func TestRestackFinishWhenTheWorktreeCantBeMade(t *testing.T) {
+	for tool, c := range map[string]struct {
+		breaks func(t *testing.T, f testCrew)
+		says   string
+	}{
+		"git": {func(t *testing.T, f testCrew) {
+			gitRepo{t, f.repo}.git("worktree", "add", "-q", filepath.Join(t.TempDir(), "other"), testBranch)
+		}, "git couldn't create the worktree: fatal: '" + testBranch + "' is already used by worktree at"},
+		"worktrunk": {func(_ *testing.T, f testCrew) { f.fakes.wt.Unapproved = true },
+			"✗ Cannot prompt for approval in non-interactive environment"},
+	} {
+		t.Run(tool, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			f.setting(t, "WORKTREE_TOOL="+tool)
+			onto, base := parentMoves[0].move(t, f)
+			f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+			f.losesItsFolder(t)
+			c.breaks(t, f)
+
+			if err := f.restackFinish(); err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("restack --finish = %v, want %q in it", err, c.says)
+			}
+			f.wantNoWorktree(t)
+			if !task.restacking() {
+				t.Error("the restack has ended")
 			}
 		})
 	}

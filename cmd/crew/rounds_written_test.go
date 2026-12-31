@@ -88,6 +88,26 @@ func TestACommandThatFinishesAFeedbackRoundTellsTheLead(t *testing.T) {
 	}
 }
 
+// Before crew migrate, crew can't count a task's rounds against MAX_REVIEW_ROUNDS, and
+// says so rather than take the task for one with none.
+func TestManyRoundsSaysWhenItCantCountThem(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.inProcess = true // its warnings are kept
+	many := f.manyRounds(p, task)
+	want := "can't count " + testTask + "'s rounds of review against MAX_REVIEW_ROUNDS: p's ledger isn't migrated to this crew's records yet: run crew migrate"
+	if many != "" || !slices.Equal(f.warnings, []string{want}) {
+		t.Errorf("manyRounds = %q, warning %q; want nothing, and %q", many, f.warnings, want)
+	}
+}
+
 // A roundsHistory is a task whose open PR its worker handed over, as the four
 // commands write review rounds for it.
 type roundsHistory struct {
