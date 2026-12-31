@@ -264,11 +264,7 @@ func failedChecksLines(r liveRecord) []statusLine {
 		l.kids = []statusLine{leafLine(key+" why", check.Failed, lineTask)}
 		failed = append(failed, l)
 	}
-	if failed == nil {
-		return nil
-	}
-	head := fmt.Sprintf("%d of Claude Code's checks failed: crew doctor --with-agents runs them all again", len(failed))
-	return []statusLine{{key: "failed checks", head: head, kids: failed, kind: lineWarning}}
+	return checksGroup("failed checks", "failed: crew doctor --with-agents runs them all again", failed)
 }
 
 // unjudgedChecksLines are the live checks that have waited a day for a verdict,
@@ -279,11 +275,17 @@ func unjudgedChecksLines(r liveRecord) []statusLine {
 		why := cmp.Or(check.Unjudged, "no run has finished")
 		waiting = append(waiting, leafLine("unjudged check "+check.Name, check.Name+" — "+why, lineQuiet))
 	}
-	if waiting == nil {
+	return checksGroup("unjudged checks", "have gone a day without a verdict: crew doctor --with-agents runs them all now", waiting)
+}
+
+// checksGroup is the line over checks, which counts them and says what became of
+// them. There's none when there are no checks.
+func checksGroup(key, what string, checks []statusLine) []statusLine {
+	if len(checks) == 0 {
 		return nil
 	}
-	head := fmt.Sprintf("%d of Claude Code's checks have gone a day without a verdict: crew doctor --with-agents runs them all now", len(waiting))
-	return []statusLine{{key: "unjudged checks", head: head, kids: waiting, kind: lineWarning}}
+	head := fmt.Sprintf("%d of Claude Code's checks %s", len(checks), what)
+	return []statusLine{{key: key, head: head, kids: checks, kind: lineWarning}}
 }
 
 // workersLine counts the tasks with a call running across the crew, and those

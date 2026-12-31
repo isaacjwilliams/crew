@@ -23,6 +23,8 @@ func (c *Crew) installedVersions() checkedVersions {
 	return checkedVersions{Claude: claude, Crew: c.crewVersion()}
 }
 
+// A liveRecord is what live-checks.json holds. tests/crew-e2e.sh writes one by
+// hand, with these names.
 type liveRecord struct {
 	// Passed is what the checks last all passed with in one run, zero when they
 	// never have.
