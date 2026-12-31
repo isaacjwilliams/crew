@@ -338,6 +338,8 @@ func pickUpPrompt(t Task, project, wt string, newRound bool) string {
 	return prompt
 }
 
+// Only followup calls disagreement, so it goes with the resume of a --bg worker.
+//
 // disagreement tells t's worker that its branch here and origin's, as last
 // fetched, are different commits, or nothing when they're the same, or
 // either is missing. It says how to bring them together: push when the branch
@@ -362,27 +364,4 @@ func disagreement(t Task, repo string) string {
 		return line + fmt.Sprintf(" Yours holds every change origin's does (a rebase not yet pushed, say), so once it's ready, push it over origin's with `crew force-push %s %s`.", t.ID(), there)
 	}
 	return line + fmt.Sprintf(" Origin's holds changes yours doesn't: compare its commits (`git log --oneline %s..%s`) with yours, bring those changes in before you push, and push nothing whose lease would drop them.", h, o)
-}
-
-// holdsEach says whether here already has, for each of origin's commits since
-// shared, everything origin's tip changed from just before that commit. It
-// replays that change onto here and checks that here's tree stays the same.
-// Checking from each commit means a revert still counts, rather than being
-// cancelled out by the change it undid. Checking up to the tip means a commit
-// whose lines a later one rewrote isn't asked for. A merge's change starts
-// from its first parent, so it includes the base's commits. Comparing trees,
-// not patches, means a rebase onto changes next to the branch's lines still
-// holds them. It says no when git can't tell.
-func holdsEach(repo, here, shared, there string) bool {
-	commits, err := git(repo, "rev-list", shared+".."+there)
-	if err != nil {
-		return false
-	}
-	mine := branchWork{since: here, tip: here}
-	for _, c := range strings.Fields(commits) {
-		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: there}); err != nil || !held {
-			return false
-		}
-	}
-	return true
 }

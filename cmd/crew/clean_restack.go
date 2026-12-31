@@ -343,6 +343,29 @@ func replaces(repo string, stopped Record, there, here string) bool {
 	return shared != "" && holdsEach(repo, there, shared, here)
 }
 
+// holdsEach says whether here already has, for each of origin's commits since
+// shared, everything origin's tip changed from just before that commit. It
+// replays that change onto here and checks that here's tree stays the same.
+// Checking from each commit means a revert still counts, rather than being
+// cancelled out by the change it undid. Checking up to the tip means a commit
+// whose lines a later one rewrote isn't asked for. A merge's change starts
+// from its first parent, so it includes the base's commits. Comparing trees,
+// not patches, means a rebase onto changes next to the branch's lines still
+// holds them. It says no when git can't tell.
+func holdsEach(repo, here, shared, there string) bool {
+	commits, err := git(repo, "rev-list", shared+".."+there)
+	if err != nil {
+		return false
+	}
+	mine := branchWork{since: here, tip: here}
+	for _, c := range strings.Fields(commits) {
+		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: there}); err != nil || !held {
+			return false
+		}
+	}
+	return true
+}
+
 // recordSettled records the base of rs, whose rebase was made: the task's own
 // commits start on the commit it moved the branch onto. That holds whatever
 // base the task has been given since, so a base set since stays, and only
