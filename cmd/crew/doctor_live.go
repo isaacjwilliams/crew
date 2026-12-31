@@ -252,7 +252,7 @@ func (r liveResult) print() {
 		fmt.Printf("  ?    %s — couldn't be judged: %s\n", r.name, r.unjudged)
 		return
 	}
-	(&doctor{}).check(r.name, r.failed == "", r.failed)
+	printCheck(r.name, r.failed == "", r.failed)
 }
 
 // runLive runs checks all at once, for as long as within, and prints a line for

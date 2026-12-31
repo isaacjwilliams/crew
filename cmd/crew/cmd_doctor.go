@@ -26,6 +26,11 @@ type doctor struct {
 }
 
 func (d *doctor) check(desc string, ok bool, hint string) {
+	printCheck(desc, ok, hint)
+	d.ok = d.ok && ok
+}
+
+func printCheck(desc string, ok bool, hint string) {
 	if ok {
 		fmt.Printf("  ok   %s\n", desc)
 		return
@@ -34,7 +39,6 @@ func (d *doctor) check(desc string, ok bool, hint string) {
 		desc += " — " + hint
 	}
 	fmt.Printf("  FAIL %s\n", desc)
-	d.ok = false
 }
 
 func init() {
