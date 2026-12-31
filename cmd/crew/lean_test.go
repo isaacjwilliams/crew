@@ -186,7 +186,6 @@ func fingerprints(t *testing.T, c *Crew) map[string]string {
 	for session, launch := range map[string]func() (launcher, error){
 		"worker":    func() (launcher, error) { return c.launchWorker(p, "", "") },
 		"goal lead": func() (launcher, error) { return c.launchGoalLead(p) },
-		"restack":   func() (launcher, error) { return c.launchRestack(p) },
 	} {
 		l, err := launch()
 		if err != nil {
@@ -219,7 +218,7 @@ func TestEachSessionsFingerprintCountsCrewAndTheProjectButNotYourSetup(t *testin
 	writeFile(t, c, "", "projects/p/project.env")
 	t.Cleanup(func() { delete(bundledSkills, "new-in-claude-code") })
 
-	everySession := []string{"goal lead", "lead", "project lead", "restack", "worker"}
+	everySession := []string{"goal lead", "lead", "project lead", "worker"}
 	for _, change := range []struct {
 		what  string
 		apply func()
@@ -231,7 +230,7 @@ func TestEachSessionsFingerprintCountsCrewAndTheProjectButNotYourSetup(t *testin
 		{"a project's KEEP_LOADED", func() { writeFile(t, c, "KEEP_LOADED=chrome-devtools\n", "projects/p/project.env") }, everySession},
 		{"a project's worker settings", func() {
 			writeFile(t, c, `{"skillOverrides": {"deploy": "off"}}`, "projects/p/worker-settings.json")
-		}, []string{"restack", "worker"}},
+		}, []string{"worker"}},
 	} {
 		before := fingerprints(t, c)
 		change.apply()
