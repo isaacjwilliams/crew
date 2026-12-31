@@ -100,7 +100,7 @@ func TestATickStartsOneRunOfTheLiveChecksForEachChangeOfVersion(t *testing.T) {
 			made = append(made, name)
 			return nil
 		})
-		if err := f.another().runOwnLiveChecks(checks); err != nil {
+		if err := f.another().runLiveChecksFromTick(checks); err != nil {
 			t.Fatal(err)
 		}
 		want := namesOf(f.liveChecks())
@@ -122,7 +122,7 @@ func TestATickStartsNoRunForACheckThatFailed(t *testing.T) {
 	f.installed(t, "2.1.333", "0.41.0")
 	runs := f.countsLiveRuns(t)
 	runs(1)
-	if err := f.another().runOwnLiveChecks(f.standIns(func(string) error { return errors.New("it broke") })); exitCode(err) != 1 {
+	if err := f.another().runLiveChecksFromTick(f.standIns(func(string) error { return errors.New("it broke") })); exitCode(err) != 1 {
 		t.Fatalf("a run whose checks failed = %v, want exit 1", err)
 	}
 	f.lastRunWas(t, 48*time.Hour)
@@ -167,7 +167,7 @@ func TestAnOutageLeavesTheLiveChecksToTryAgainInAnHour(t *testing.T) {
 			fails := slices.IndexFunc(agent.Contract, func(c agent.Check) bool { return c.Obligation == "A17" })
 			checks[fails].run = failingCheck.run
 			results := runLive(t.Context(), checks, 2*time.Second)
-			if err := f.changeLiveRecord(func(r *liveRecord) { r.take(results, f.installedVersions()) }); err != nil {
+			if err := f.changeLiveRecord(func(r *liveRecord) { r.recordRun(results, f.installedVersions()) }); err != nil {
 				t.Fatal(err)
 			}
 
@@ -310,7 +310,7 @@ func TestTheLiveChecksRunByThemselvesOnlyWhereTheCrewWorks(t *testing.T) {
 	runs := f.countsLiveRuns(t)
 	refuses := func(want string) {
 		t.Helper()
-		err := f.another().runOwnLiveChecks(f.standIns(func(name string) error {
+		err := f.another().runLiveChecksFromTick(f.standIns(func(name string) error {
 			t.Errorf("it made the check %q", name)
 			return nil
 		}))
@@ -371,7 +371,7 @@ func TestARunOfTheLiveChecksEndsOnceCrewMayNotRunThem(t *testing.T) {
 			lets := make(chan struct{})
 			stubborn := liveCheck{"ends late", func(context.Context, string) (bool, error) { <-lets; return true, errors.New("it broke") }}
 			ended := make(chan error, 1)
-			go func() { ended <- f.another().runOwnLiveChecks([]liveCheck{hangs, stubborn}) }()
+			go func() { ended <- f.another().runLiveChecksFromTick([]liveCheck{hangs, stubborn}) }()
 			pids := waitForPids(t, pidsFile)
 			killAtCleanup(t, pids...)
 

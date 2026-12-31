@@ -27,7 +27,8 @@ func (c *Crew) installedVersions() checkedVersions {
 // hand, with these names.
 type liveRecord struct {
 	// Passed is what the checks last all passed with in one run, zero when they
-	// never have.
+	// never have. Only plain crew doctor's reminder reads it. Checks can't say it:
+	// they hold each check's own last verdict, and those can be of several runs.
 	Passed checkedVersions
 	// Started is when crew tick last started a run, and StartedOn the versions
 	// installed then.
@@ -36,7 +37,11 @@ type liveRecord struct {
 	Checks    []checkRecord // in the order crew doctor prints them
 }
 
-// A checkRecord is what the runs found of one check.
+// A checkRecord is what the runs found of one check. Two things are apart: its last
+// verdict (JudgedOn and Failed), which crew status shows when it's a failure, and
+// whether it waits for one on the versions installed (WaitsSince and Unjudged),
+// which has crew tick start a run. So a check that failed before an upgrade shows
+// as failed and waits too.
 type checkRecord struct {
 	Name string
 	// JudgedOn is what the check last passed or failed with, and Failed why it
@@ -51,10 +56,10 @@ type checkRecord struct {
 	Unjudged   string
 }
 
-// expect makes the record hold checks, by their names, and those only. One that
+// reconcile makes the record hold checks, by their names, and those only. One that
 // nothing has judged on the versions installed now waits from now, unless it
 // waits already.
-func (r *liveRecord) expect(checks []string, now checkedVersions) {
+func (r *liveRecord) reconcile(checks []string, now checkedVersions) {
 	was := r.Checks
 	r.Checks = nil
 	for _, name := range checks {
@@ -71,15 +76,16 @@ func (r *liveRecord) expect(checks []string, now checkedVersions) {
 	}
 }
 
-// take records what a run found on the versions installed as it started.
-func (r *liveRecord) take(results []liveResult, on checkedVersions) {
+// recordRun records what a run found of each check, on the versions installed as
+// it started.
+func (r *liveRecord) recordRun(results []liveResult, on checkedVersions) {
 	var names []string
 	passed := true
 	for _, result := range results {
 		names = append(names, result.name)
 		passed = passed && result.failed == "" && result.unjudged == ""
 	}
-	r.expect(names, on)
+	r.reconcile(names, on)
 	for i, result := range results {
 		check := &r.Checks[i]
 		if check.Unjudged = result.unjudged; check.Unjudged == "" {

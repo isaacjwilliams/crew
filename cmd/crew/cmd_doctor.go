@@ -58,7 +58,7 @@ func cmdDoctor(c *Crew, args []string) error {
 	const use = "crew doctor [--with-agents]"
 	var withAgents bool
 	var starter string // hidden: A17's process of its own (serveStarter)
-	var fromTick bool  // hidden: the run crew tick starts (runOwnLiveChecks)
+	var fromTick bool  // hidden: the run crew tick starts (runLiveChecksFromTick)
 	words, err := parseArgs(args, map[string]*string{"--starter": &starter},
 		map[string]*bool{"--with-agents": &withAgents, "--from-tick": &fromTick}, use)
 	if err != nil {
@@ -71,7 +71,7 @@ func cmdDoctor(c *Crew, args []string) error {
 		return c.serveStarter(starter)
 	}
 	if fromTick {
-		return c.runOwnLiveChecks(c.liveChecks())
+		return c.runLiveChecksFromTick(c.liveChecks())
 	}
 	if withAgents {
 		return c.doctorWithAgents(c.liveChecks())

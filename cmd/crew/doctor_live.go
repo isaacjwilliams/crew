@@ -32,12 +32,14 @@ const liveChecksLimit = 90 * time.Second
 const liveChecksWithin = "4 minutes"
 
 // A liveCheck is one promise doctor checks with calls of its own, which work in
-// dir. It ends every call it starts, and fails once ctx is done. answered is
-// whether Claude Code's service answered any of its calls. When none could reach
-// the service, or it turned them away, the check fails with that (isOutage).
+// dir. It ends every call it starts, and fails once ctx is done. When it can't be
+// judged, for want of Claude Code's service, it fails with that (isOutage).
 type liveCheck struct {
 	name string
-	run  func(ctx context.Context, dir string) (answered bool, err error)
+	// run's serviceWorked is whether one of the check's calls used a tool or ended
+	// its turn well. It only decides, when a check hangs, whether that check or the
+	// service is to blame (runLive).
+	run func(ctx context.Context, dir string) (serviceWorked bool, err error)
 }
 
 // liveChecks are Claude Code's checks, then one for each project cloned here,
@@ -131,13 +133,17 @@ func (c *Crew) serveStarter(obligation string) error {
 }
 
 // A serviceWatch is what the calls of one check showed of Claude Code's service.
+// The check can't be judged when they last showed an outage, and it failed or
+// never saw the service work.
 type serviceWatch struct {
-	mu       sync.Mutex
-	answered bool
-	outage   error // why its last call had no service; nil when it had
+	mu     sync.Mutex
+	worked bool  // liveCheck.run's serviceWorked
+	outage error // the outage the calls last showed; nil once they show none
 }
 
-// A serviceWatched is an agent whose events the check's serviceWatch sees too.
+// A serviceWatched is an agent whose events the check's serviceWatch sees too. It
+// sees only what the check reads, so a check has to go on reading its call's
+// output whatever it waits for, or an outage shows as the check's own failure.
 type serviceWatched struct {
 	agent.Agent
 	service *serviceWatch
@@ -157,9 +163,9 @@ func (w *serviceWatch) note(events []agent.Event) {
 		case agent.Retrying:
 			w.outage = agent.NoService{Why: "it was still trying to reach its service"}
 		case agent.Said:
-			w.outage = nil // but no proof of an answer: Claude Code words an outage as the agent's
+			w.outage = nil // but no proof that it works: Claude Code words an outage as the agent's
 		case agent.ToolCall:
-			w.answered, w.outage = true, nil
+			w.worked, w.outage = true, nil
 		case agent.TurnEnded:
 			switch err := e.Return.Err; {
 			case isOutage(err):
@@ -168,22 +174,22 @@ func (w *serviceWatch) note(events []agent.Event) {
 				// Claude Code ends these turns with no word from its service.
 			default:
 				w.outage = nil
-				w.answered = w.answered || err == nil
+				w.worked = w.worked || err == nil
 			}
 		}
 	}
 }
 
-// judge is a check's end, given what it failed with: the outage, when its last
-// call had no service, since it then says nothing of the promise. Nor does a pass
-// in which no call was answered, as when a check compares two readings of a call.
-func (w *serviceWatch) judge(err error) (answered bool, _ error) {
+// judge is how the check ends, given what it failed with, or nil: with the outage
+// instead, when that's why it can't be judged. So a check that ran out of time in
+// an outage doesn't count as hung, and isn't tried again (runLive).
+func (w *serviceWatch) judge(err error) (serviceWorked bool, _ error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.outage != nil && (err != nil || !w.answered) {
+	if w.outage != nil && (err != nil || !w.worked) {
 		err = w.outage
 	}
-	return w.answered, err
+	return w.worked, err
 }
 
 // isOutage: err is that Claude Code couldn't use its service, as when it's
@@ -204,7 +210,7 @@ func (c *Crew) checkAgents(ctx context.Context, checks []liveCheck) error {
 	if ctx.Err() != nil {
 		return fail("stopped Claude Code's checks: %v", context.Cause(ctx))
 	}
-	if err := c.changeLiveRecord(func(r *liveRecord) { r.take(results, now) }); err != nil {
+	if err := c.changeLiveRecord(func(r *liveRecord) { r.recordRun(results, now) }); err != nil {
 		warn("couldn't record what Claude Code's checks found: %v", err)
 	}
 	switch {
@@ -268,9 +274,9 @@ func runLive(ctx context.Context, checks []liveCheck, within time.Duration) []li
 		}
 	}
 	var hung []liveCheck
-	answered := false
+	serviceWorked := false
 	for e := range startLive(ctx, checks, within) {
-		answered = answered || e.answered
+		serviceWorked = serviceWorked || e.serviceWorked
 		if e.hung() {
 			hung = append(hung, e.check)
 			continue
@@ -279,7 +285,7 @@ func runLive(ctx context.Context, checks []liveCheck, within time.Duration) []li
 	}
 	switch {
 	case len(hung) == 0 || ctx.Err() != nil:
-	case !answered:
+	case !serviceWorked:
 		for _, check := range hung {
 			settle(liveResult{name: check.name, unjudged: fmt.Sprintf("Claude Code answered no check within %s", within)})
 		}
@@ -294,9 +300,9 @@ func runLive(ctx context.Context, checks []liveCheck, within time.Duration) []li
 
 // A liveEnd is how one try of a check ended.
 type liveEnd struct {
-	check    liveCheck
-	answered bool
-	err      error
+	check         liveCheck
+	serviceWorked bool
+	err           error
 }
 
 func (e liveEnd) hung() bool { return errors.Is(e.err, context.DeadlineExceeded) }
@@ -329,8 +335,8 @@ func startLive(ctx context.Context, checks []liveCheck, within time.Duration) it
 		for i, check := range checks {
 			ends[i] = make(chan liveEnd, 1)
 			go func() {
-				answered, err := check.inScratchRepo(ctx)
-				ends[i] <- liveEnd{check, answered, err}
+				serviceWorked, err := check.inScratchRepo(ctx)
+				ends[i] <- liveEnd{check, serviceWorked, err}
 			}()
 		}
 		for _, end := range ends {
@@ -344,7 +350,7 @@ func startLive(ctx context.Context, checks []liveCheck, within time.Duration) it
 // inScratchRepo runs the check in a git repo of its own, as crew's agents work
 // in one, and removes it. The repo is in one of the scratch directories of
 // crew's calls, which crew removes on its way out even when a signal ends it.
-func (l liveCheck) inScratchRepo(ctx context.Context) (answered bool, err error) {
+func (l liveCheck) inScratchRepo(ctx context.Context) (serviceWorked bool, err error) {
 	dir, remove, err := calls.scratchDir()
 	if err != nil {
 		return false, err

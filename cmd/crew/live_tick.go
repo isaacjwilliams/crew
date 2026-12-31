@@ -37,13 +37,13 @@ func (c *Crew) tickLiveChecks() {
 	if running, err := flocked(c.liveRunLock()); running || err != nil {
 		return // the run under way records what it finds
 	}
-	var checks []string
+	var checks []string // by name: listing the checks runs none of them
 	for _, check := range c.liveChecks() {
 		checks = append(checks, check.name)
 	}
 	now, start := c.installedVersions(), false
 	err := c.changeLiveRecord(func(r *liveRecord) {
-		r.expect(checks, now)
+		r.reconcile(checks, now)
 		if start = r.due(now) && c.mayRunLiveChecks() == nil; start {
 			r.Started, r.StartedOn = time.Now(), now
 		}
@@ -75,9 +75,9 @@ func (c *Crew) mayRunLiveChecks() error {
 	return notYet("every project is paused")
 }
 
-// runOwnLiveChecks is the run crew tick starts: checks alone, without the rest of
+// runLiveChecksFromTick is the run crew tick starts: checks alone, without the rest of
 // crew doctor, for as long as crew may run them by itself.
-func (c *Crew) runOwnLiveChecks(checks []liveCheck) error {
+func (c *Crew) runLiveChecksFromTick(checks []liveCheck) error {
 	lock, err := flock(c.liveRunLock(), 0, c.tools.sleep)
 	if err != nil {
 		return fail("couldn't take the lock for a run of Claude Code's checks: %v", err)

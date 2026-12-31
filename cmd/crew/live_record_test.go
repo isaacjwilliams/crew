@@ -50,7 +50,7 @@ func TestStatusShowsACheckThatFailedFirstUntilItPasses(t *testing.T) {
 		{"it failed", func() { f.checkAgents(t.Context(), checks) }},
 		{"a new version", func() {
 			f.installed(t, "2.1.334", "0.41.0")
-			f.changeLiveRecord(func(r *liveRecord) { r.expect(namesOf(checks), f.installedVersions()) })
+			f.changeLiveRecord(func(r *liveRecord) { r.reconcile(namesOf(checks), f.installedVersions()) })
 		}},
 		{"a run that couldn't judge it", func() { f.checkAgents(t.Context(), []liveCheck{passingCheck, {failingCheck.name, outageCheck.run}}) }},
 	} {

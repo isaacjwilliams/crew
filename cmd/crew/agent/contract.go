@@ -1426,6 +1426,7 @@ func (r *run) pid(ctx context.Context, file string) (int, error) {
 			return 0, r.exitedEarly("while the check waited for a command to write " + file)
 		}
 		exited = r.pause(ctx) // the file may have been written as it exited
+		// The error says what was heard, and crew doctor sees an outage only in what's read.
 		if err := r.read(); err != nil {
 			return 0, err
 		}
