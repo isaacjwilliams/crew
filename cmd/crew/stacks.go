@@ -452,10 +452,9 @@ func (r rebase) holdsParentsWork(repo string) bool {
 	return err == nil && merged == tree
 }
 
-// steps tells a worker to run the rebase, follow its instructions for stacked
-// tasks and push the result.
+// steps tells a worker to run the rebase and push the result.
 func (r rebase) steps() string {
-	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`, then follow \"Stacked tasks\" in your instructions. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `%s`, exactly as written and as a command on its own.",
+	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `%s`, exactly as written and as a command on its own.",
 		r.onto, r.baseSHA, r.onto, r.newBase, r.baseSHA, r.parent, r.push())
 }
 

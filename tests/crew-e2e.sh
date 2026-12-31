@@ -1766,7 +1766,7 @@ work "$WTP" p2.txt; out=$(crew sync)
 check "sync says a child's worker rebases before its first hand-over" '[[ $out == *"$(tid "$FA"): needs a restack, $(tid "$FP") moved (its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how)"* ]]'
 out=$(crew hand-over "$FA" 2>&1); st=$?
 check "a first hand-over off the parent's latest commit is refused with the rebase onto it, the cut and the lease" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`, then follow \"Stacked tasks\" in your instructions."*"\`crew force-push $(tid "$FA") $(git rev-parse origin/agent/idle-child)\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
+  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`. $(tip first-parent) is origin/agent/first-parent now;"*"\`crew force-push $(tid "$FA") $(git rev-parse origin/agent/idle-child)\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
 bs=$(crew get "$FA" base_sha); run_given "$WTA" "$out"; out=$(crew hand-over "$FA" 2>&1); st=$?
 check "after the rebase, hand-over refuses the automated review that read the parent's old commits" \
   '((st == 1)) && [[ $out == *"automated review 1 $STALE: it read from $(cut -c1-12 <<<"$bs"), and your branch now leaves origin/agent/first-parent at $(tip first-parent | cut -c1-12). Run a pass of automated review, then hand over again"* && $(crew get "$FA" status) == working ]]'
