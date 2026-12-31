@@ -223,7 +223,7 @@ func (rs *Restack) branchAsFound(ls []string) bool {
 //
 // Otherwise it gives the restack up, which is still due.
 //
-// Call it with t's restack lock held, so that no crew restack is still at it,
+// Call it with t's worktree lock held, so that nothing else is still at it,
 // and without the ledger lock. It returns holding the ledger lock, unless it
 // fails.
 func (c *Crew) finishCutShort(p *Project, t Task, stopped Item) error {
@@ -411,15 +411,15 @@ func addRestackEnd(t Task, push Record, ended RestackEnded, onNewBase bool) erro
 // endRestack settles push as ended says: whether origin has its rebase.
 // onNewBase says the task is on push's new base (endOfRestack). It commits the
 // ledger, and takes the ledger lock, if the caller doesn't hold it. When it
-// can't record the end, the restack stays open, and the next crew restack
-// finishes it.
+// can't record the end, the restack stays open, and the next driver, or crew
+// restack --finish, finishes it.
 func (c *Crew) endRestack(p *Project, t Task, push Record, ended RestackEnded, onNewBase bool) error {
 	err := c.lock()
 	if err == nil {
 		err = addRestackEnd(t, push, ended, onNewBase)
 	}
 	if err != nil {
-		return fail("couldn't record how %s's restack ended (%v); the next crew restack finds out", t.ID(), err)
+		return fail("couldn't record how %s's restack ended (%v); its next driver, or 'crew restack %s --finish', finds out", t.ID(), err, c.taskArg(t))
 	}
 	c.commit("restack " + p.Name + "/" + t.ID())
 	return nil
