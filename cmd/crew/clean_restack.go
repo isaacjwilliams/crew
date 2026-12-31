@@ -1,9 +1,9 @@
 package main
 
 // A clean restack is one crew runs itself, with no session: a rebase git
-// makes on its own, in a worktree that holds nothing else, of a branch that
-// is the same here and on origin. CI on the pushed commits stands in for the
-// checks a session would have run.
+// makes on its own, in a worktree that holds nothing else. The driver rebases
+// the branch here, and pushes it afterwards. CI on the pushed commits stands in
+// for the checks a session would have run.
 
 import (
 	"bytes"
@@ -215,8 +215,8 @@ func (rs *Restack) branchAsFound(ls []string) bool {
 // it recorded and never ended, crew killed, say. It keeps a rebase that was made
 // (takeRebase), and records what that made true, with no second rebase or push
 // and no session:
-//   - a crew restack's counts only once origin has it, and is recorded as that
-//     crew restack would have (finishRestack);
+//   - an older crew's restack counts only once origin has it, and is recorded as
+//     that crew would have (finishRestack);
 //   - a base check's counts once the branch here has it, and is recorded as the
 //     next driver would (recordSettled): finishRestack records a base only for a
 //     handed-over task, and a base check comes before the hand-over.
@@ -277,9 +277,9 @@ func (c *Crew) finishCutShort(p *Project, t Task, stopped Item) error {
 // changes nothing.
 //
 // unfetched is why origin couldn't be fetched, if it couldn't. takeRebase fails
-// with it when only origin can say whether crew restack's push went through: a
-// second rebase could never be pushed over the first. Call it with t's worktree
-// lock held.
+// with it when only origin can say whether the push of an older crew's restack
+// went through: a second rebase could never be pushed over the first. Call it
+// with t's worktree lock held.
 func takeRebase(t Task, wt string, stopped Item, unfetched error) (rebased string, pushed bool, err error) {
 	id, rs, made := t.ID(), stopped.Restack(), rebasedCommit(stopped)
 	here, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+rs.Branch)
@@ -312,29 +312,29 @@ func takeRebase(t Task, wt string, stopped Item, unfetched error) (rebased strin
 	return rebased, pushed, nil
 }
 
-// cantSeeOrigin is the wait for origin to say whether the crew restack of t that
-// crew was stopped in was pushed. why is what kept crew from asking it.
+// cantSeeOrigin is the wait for origin to say whether an older crew, stopped in
+// its restack of t, had pushed the rebase. why is what kept crew from asking it.
 func cantSeeOrigin(t Task, why error) error {
 	return fmt.Errorf("crew was stopped in %s's restack, and can't see whether origin has its rebase: %w", t.ID(), why)
 }
 
 // pushesFirst says whether whoever made restack pushes its rebase before the
-// branch here moves to it, as crew restack does. A base check moves the branch
-// here first, and the driver pushes it later.
+// branch here moves to it, as an older crew's restack did. The driver moves the
+// branch here first, and pushes it later.
 func pushesFirst(restack Record) bool { return restack.By != byCrewDrive }
 
 // mayBePushed says whether crew may have pushed the rebase of stopped, a restack
-// it was stopped in, before the branch here moved to it. Only crew restack pushes
-// that early, and only once the rebase is on record.
+// it was stopped in, before the branch here moved to it. Only an older crew's
+// restack pushes that early, and only once the rebase is on record.
 func mayBePushed(stopped Item) bool {
 	return pushesFirst(stopped.Record) && rebasedCommit(stopped) != ""
 }
 
 // replaces says whether there, origin's tip, which holds the rebase of stopped,
 // can take the place of here, the tip of the branch here, with no work lost.
-// crew restack starts only once origin has what it rebases, so its rebase holds
-// all of that. Whatever else is here, a commit made since or an older copy of
-// the branch, has to be in origin's too (holdsEach).
+// An older crew's restack started only once origin had what it rebased, so its
+// rebase holds all of that. Whatever else is here, a commit made since or an
+// older copy of the branch, has to be in origin's too (holdsEach).
 func replaces(repo string, stopped Record, there, here string) bool {
 	if here == "" || pushesFirst(stopped) && gitOK(repo, "merge-base", "--is-ancestor", here, stopped.Restack().From) {
 		return true

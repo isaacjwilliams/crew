@@ -792,10 +792,9 @@ func fetchForCheck(repo string) error {
 
 // refuseOffBase refuses, before a task's first hand-over, while its branch or
 // its PR isn't where the task belongs now, and tells the worker how to move
-// them, as crew restack would (rebaseFor, afterPush). A stacked task's branch
-// belongs on its parent's latest commit, or on what the parent merged into, and
-// every task's PR targets its base. After the first hand-over, its driver
-// restacks the task instead.
+// them (rebaseFor, afterPush). A stacked task's branch belongs on its parent's
+// latest commit, or on what the parent merged into, and every task's PR targets
+// its base. After the first hand-over, its driver restacks the task instead.
 //
 // It first records what onGitHub and parentOnGitHub say, as crew sync would:
 // the PRs of the task and its parent, read before the lock (readTaskPRs), or
