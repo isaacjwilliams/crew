@@ -82,6 +82,11 @@ func cmdTick(c *Crew, args []string) error {
 	// A machine that ran the crew, and finds on origin that another one does now,
 	// steps back and does nothing else.
 	if holder, taken := c.leaseTakenElsewhere(); taken {
+		// Without claude it can't stop its sessions, so it leaves the services on for a
+		// later tick to stand down.
+		if err := c.tools.need("claude"); err != nil {
+			return err
+		}
 		// Its news has no scope: a machine stepping back holds nothing back, for any
 		// project, so its save clears the whole held-back file.
 		return c.standDown(holder, &tickNews{c: c})

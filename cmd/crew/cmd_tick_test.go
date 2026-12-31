@@ -340,6 +340,31 @@ func TestStandDownStopsNoSessionWhileClaudeCantListThem(t *testing.T) {
 	}
 }
 
+// A machine whose lease another took can't stop its sessions without claude, so
+// its ticks fail, and the first one with claude back stands it down.
+func TestATickWithoutClaudeLeavesTheStandDownToALaterOne(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.fakes.services.enabled = slices.Clone(crewServices)
+	losesLease(t, f.homeOrigin(t))
+	f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
+
+	f.tickWithout(t, "claude")
+	if on := f.fakes.services.enabled; !slices.Equal(on, crewServices) {
+		t.Errorf("without claude, the services on are %q, want them all left on", on)
+	}
+
+	f.fakes.missing = nil
+	if _, err := f.tickEnded(t); err != nil {
+		t.Fatalf("the tick with claude back = %v, want it to stand down", err)
+	}
+	if f.fakes.claude.job("g1").Open {
+		t.Error("the goal lead's session is still open")
+	}
+	if on := f.fakes.services.enabled; len(on) > 0 {
+		t.Errorf("the services on are %q, want none", on)
+	}
+}
+
 // A check of what the reset would discard that fails, here a status that
 // runs past its limit, stops the stand-down, with the home as it was.
 func TestStandDownKeepsTheHomeWhenItCantTellWhatItHolds(t *testing.T) {
