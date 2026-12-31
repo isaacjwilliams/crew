@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -524,6 +525,51 @@ func TestACutShortRestackIsntTakenForSomeoneElsesRebase(t *testing.T) {
 	}
 	if at := task.Get("base_sha"); at != old {
 		t.Errorf("base_sha is %s, want it left at %s", at, old)
+	}
+}
+
+// The driver leaves a restack to a person when its record doesn't explain the branches.
+// The crew restack --finish it tells them to run gives that restack up, and moves neither
+// branch.
+func TestRestackFinishGivesUpARestackItsRecordDoesntExplain(t *testing.T) {
+	for name, c := range map[string]struct {
+		rebased string // the commit on record for the rebase, when it isn't the one made
+		then    func(t *testing.T, f testCrew, task Task)
+	}{
+		"of another branch": {then: func(t *testing.T, f testCrew, task Task) {
+			gitRepo{t, f.repo}.git("branch", "renamed", testBranch)
+			f.set(t, task, "branch", "renamed")
+		}},
+		"with a commit since on the branch here": {then: func(t *testing.T, f testCrew, _ Task) {
+			clone := gitRepo{t, f.repo}
+			since := clone.git("commit-tree", "-p", testBranch, "-m", "since", testBranch+"^{tree}")
+			clone.git("update-ref", "refs/heads/"+testBranch, since)
+		}},
+		"with a rebase this machine doesn't have": {rebased: strings.Repeat("1", 40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, task, _ := handedOverOnAParent(t)
+			old := task.Get("base_sha")
+			onto, base := parentMoves[1].move(t, f)
+			f.stoppedRestack(t, task, onto, base, func(t *testing.T, wt gitRepo, onto, cut string) string {
+				return cmp.Or(c.rebased, restackStops[1].stop(t, wt, onto, cut))
+			})
+			if c.then != nil {
+				c.then(t, f, task)
+			}
+			clone := gitRepo{t, f.repo}
+			here, there := clone.git("rev-parse", testBranch), f.originsBranch(t)
+
+			if err := f.restackFinish(); err != nil {
+				t.Fatalf("restack --finish: %v", err)
+			}
+			if at, on := clone.git("rev-parse", testBranch), f.originsBranch(t); at != here || on != there {
+				t.Errorf("the branch is at %s here and %s on origin, want it left at %s and %s", at, on, here, there)
+			}
+			if task.restacking() || detached(f.worktree()) || task.Get("base_sha") != old {
+				t.Errorf("the restack is open: %v, the worktree is on no branch: %v, and base_sha is %s; want it given up, on a branch, with %s", task.restacking(), detached(f.worktree()), task.Get("base_sha"), old)
+			}
+		})
 	}
 }
 

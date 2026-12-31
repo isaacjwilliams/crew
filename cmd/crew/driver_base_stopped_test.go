@@ -603,8 +603,7 @@ func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
 }
 
 // A stopped restack whose record doesn't say where the branches are waits for a
-// person, with neither of them moved, and says what to do. The crew restack --finish it
-// says to run gives the restack up, and moves neither branch either.
+// person, with neither of them moved, and says what to do.
 func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 	missing := strings.Repeat("1", 40)
 	for name, c := range map[string]struct {
@@ -638,7 +637,6 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 		for where, leave := range awayFromItsBranch {
 			t.Run(name+", "+where, func(t *testing.T) {
 				f, task := baseCheckedTask(t, true)
-				old := task.Get("base_sha")
 				onto, base := parentMoves[1].move(t, f)
 				advises := "run crew restack " + task.ID() + " --finish"
 				if c.lost {
@@ -669,19 +667,6 @@ func TestDriverLeavesAStoppedRestackItsRecordDoesntExplain(t *testing.T) {
 					t.Errorf("drive.log holds\n%s\nwant it to wait on a person, and say %q", log, c.says)
 				} else if !strings.Contains(log, advises) {
 					t.Errorf("drive.log holds\n%s\nwant it to say %q", log, advises)
-				}
-				if c.lost {
-					return
-				}
-
-				if err := f.restackFinish(); err != nil {
-					t.Fatalf("restack --finish, as it says to run: %v", err)
-				}
-				if at := tip(); at != here || f.originsBranch(t) != origins || pushes() > 0 {
-					t.Errorf("crew restack --finish left the branch at %s here and %s on origin after %d pushes, want it left at %s and %s", at, f.originsBranch(t), pushes(), here, origins)
-				}
-				if task.restacking() || detached(f.worktree()) || task.Get("base_sha") != old {
-					t.Errorf("crew restack --finish left the restack open: %v, the worktree on no branch: %v, and base_sha %s; want it given up, on a branch, with %s", task.restacking(), detached(f.worktree()), task.Get("base_sha"), old)
 				}
 			})
 		}
