@@ -259,8 +259,8 @@ func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 // $WORK_ROOT/<p>/<id>. After a failover the task file names another machine's
 // path, and the task's branch may be on origin only, or nowhere, if that machine
 // never pushed it: then the branch starts over from its base. It records the
-// path when it changes, and logs how a missing worktree came back. Run it
-// without the ledger lock.
+// path, and logs how a missing worktree came back. Run it without the ledger
+// lock, for a task whose worktree isn't here (worktreeHere).
 func (c *Crew) ensureWorktree(p *Project, t Task) error {
 	wt := p.taskWorktree(t)
 	base := t.Base()
@@ -282,9 +282,6 @@ func (c *Crew) ensureWorktree(p *Project, t Task) error {
 	}[from]
 	if from == fromBase {
 		msg = "started over: " + t.Branch() + " was never pushed from " + c.previousHolder()
-	}
-	if t.Worktree() == wt && msg == "" {
-		return nil
 	}
 	if err := c.lock(); err != nil {
 		return err
