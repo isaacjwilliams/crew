@@ -98,7 +98,13 @@ command -v curl git
 
 A job reads no shell config, only the `PATH` in its plist. crew assumes a LaunchAgent in the `gui` domain reaches the login Keychain and ssh-agent while you're logged in, so `claude`, `gh` and `git` work from a tick without a prompt.
 
-About 10 minutes after `crew host up`:
+You've just run `crew doctor`'s live checks yourself, so no tick has a reason to. Give the next one a reason, by removing what they found, and any log of an earlier run:
+
+```sh
+rm -f ~/.local/share/agent-crew/live-checks.json ~/crew/logs/live-checks.log
+```
+
+About 10 minutes later, with at least one project not paused:
 
 ```sh
 launchctl print gui/$(id -u)/crew-tick | grep -E 'runs =|last exit code'
@@ -107,7 +113,7 @@ git -C ~/crew status -sb
 cat ~/crew/logs/live-checks.log
 ```
 
-**Pass:** `runs` is 3 or more (one every 3 minutes), the last exit code is 0, no Keychain dialog appeared, the log has no authentication errors, and `git status` doesn't say `ahead`. A tick with nothing to do writes nothing to the log. `live-checks.log` holds the run of `crew doctor`'s live checks that the first tick started, and ends `Claude Code's checks passed.`: `claude` found your sign-in from a job, and the run outlived its tick.
+**Pass:** `runs` is 3 or more (one every 3 minutes), the last exit code is 0, no Keychain dialog appeared, the log has no authentication errors, and `git status` doesn't say `ahead`. A tick with nothing to do writes nothing to the log. `live-checks.log` holds the run of `crew doctor`'s live checks that a tick started, and ends `Claude Code's checks passed.`: `claude` found your sign-in from a job, and the run outlived its tick.
 
 ### Ledger pushes in the background
 
