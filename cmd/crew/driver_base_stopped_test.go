@@ -81,16 +81,6 @@ func (k *kill) drive(task Task) {
 	k.clear()
 }
 
-// restack runs crew restack until crew is killed, then clears the way for the
-// next command.
-func (k *kill) restack() {
-	k.t.Helper()
-	if err := k.f.restack(); !k.dead {
-		k.t.Fatalf("crew restack ended with %v, want it killed first", err)
-	}
-	k.clear()
-}
-
 // clear puts back what the kill took out of crew's reach.
 func (k *kill) clear() {
 	k.t.Helper()
@@ -102,6 +92,24 @@ func (k *kill) clear() {
 	for _, lock := range []string{k.ledgerLock(), indexLock(wt)} {
 		if err := os.Remove(lock); err != nil {
 			k.t.Fatal(err)
+		}
+	}
+}
+
+// stopDuringRebase runs run, which makes crew rebase the task's branch onto onto,
+// and stops crew in the rebase. The post-checkout hook takes git's lock on the
+// task's worktree once git has checked onto out there, so crew can neither go on
+// with the rebase nor undo it. That leaves the worktree and the records as a crew
+// killed there does.
+func (f testCrew) stopDuringRebase(t *testing.T, onto string, run func()) {
+	t.Helper()
+	lock := indexLock(gitRepo{t, f.worktree()})
+	hook := filepath.Join(f.repo, ".git", "hooks", "post-checkout")
+	gitHook(t, f.repo, "post-checkout", `if [ "$2" = `+onto+` ]; then : >'`+lock+`'; fi`)
+	run()
+	for _, left := range []string{lock, hook} {
+		if err := os.Remove(left); err != nil {
+			t.Fatalf("crew wasn't stopped in the rebase: %v", err)
 		}
 	}
 }
@@ -119,8 +127,8 @@ type baseCheckStop struct {
 }
 
 // otherMoves says whether a stop is tested with the ways a parent moves that not
-// every stop gets (see movesAround). In each table one stop has them whose rebase
-// is still to be made, and one whose rebase has to be kept.
+// every stop gets (see movesAround). Those extra moves run at two stops: one
+// where the rebase is still to be made, and one where it has to be kept.
 type otherMoves int
 
 const (
@@ -297,57 +305,6 @@ func TestCrewRestackSettlesABaseCheckThatWasKilled(t *testing.T) {
 			f.wantOn(t, task, onto, base, old, began)
 			f.wantOnOrigin(t, base)
 		})
-	}
-}
-
-// Stopped anywhere, crew restack leaves its rebase here, on origin or nowhere.
-// The next base check keeps the one that was made, or makes one, and origin
-// never gets a second for the same move of the parent's. When only origin can
-// say, no step starts until it does, even if this clone's view of origin is
-// older than the push.
-func TestBaseCheckFinishesARestackThatWasStopped(t *testing.T) {
-	for _, s := range crewRestackStops {
-		for _, m := range movesAround(s.others) {
-			t.Run(s.name+", "+m.name, func(t *testing.T) {
-				f, task := baseCheckedTask(t, true)
-				wt := gitRepo{t, f.worktree()}
-				old, was := task.Get("base_sha"), wt.git("rev-parse", "HEAD")
-				onto, base := m.before(t, f)
-				f.workers("done", false)
-				s.stop(t, f, onto)
-				f.enter(t, task, worker.Observing{})
-				pushes := countPushes(t, f)
-				began, earlier := m.restacksDue(s.pushes == 0, onto, old)
-				if m.after != nil {
-					onto, base = m.after(t, f)
-				}
-
-				if m.away {
-					comeBack := f.goAway(t)
-					wt.git("update-ref", "refs/remotes/origin/"+testBranch, was)
-					to, want := f.driveOn(t, task), ""
-					if !s.asksOrigin {
-						want = "observing"
-					}
-					if to != want {
-						t.Fatalf("with origin away, the driver came to the work of %q, want %q", to, want)
-					}
-					if waits := "can't see whether origin has its rebase"; s.asksOrigin && !strings.Contains(f.driveLog(t), waits) {
-						t.Errorf("drive.log doesn't say crew %s:\n%s", waits, f.driveLog(t))
-					}
-					comeBack()
-					f.enter(t, task, worker.Observing{})
-				}
-				if to := f.driveOn(t, task); to != "observing" {
-					t.Fatalf("the driver came to the work of %q, want observing", to)
-				}
-				f.wantOn(t, task, onto, base, earlier, began)
-				f.wantOnOrigin(t, base)
-				if n, want := pushes(), began-1; n != want { // origin had the first, or never gets it
-					t.Errorf("crew pushed %d time(s), want %d", n, want)
-				}
-			})
-		}
 	}
 }
 
