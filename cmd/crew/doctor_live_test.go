@@ -109,23 +109,29 @@ func hangsTimes(name string, times int) liveCheck {
 	}}
 }
 
-// A check that runs out of time while others are answered is tried once more, and
-// fails when it runs out again. When none is answered, Claude Code's service is
-// what hangs, and no check can be judged.
+// A check that runs out of time is tried once more when the service worked for any
+// check, itself included, and fails when it runs out again. When it worked for
+// none, the service is what hangs, and no check can be judged.
 func TestALiveCheckThatRunsOutOfTimeIsTriedOnceMore(t *testing.T) {
 	newTestCrew(t, "git")
 	const within = 100 * time.Millisecond
 	const timedOut = "timed out after 100ms: context deadline exceeded"
 	const noAnswer = "Claude Code answered no check within 100ms"
 	passes := liveResult{name: passingCheck.name}
+	// Its call used a tool, and then a command of the call's never returned.
+	hangsAtWork := liveCheck{"h", func(ctx context.Context, _ string) (bool, error) {
+		<-ctx.Done()
+		return true, ctx.Err()
+	}}
 	for name, c := range map[string]struct {
 		checks []liveCheck
 		want   []liveResult
 	}{
-		"one hangs once":    {[]liveCheck{hangsTimes("h", 1), passingCheck}, []liveResult{passes, {name: "h"}}},
-		"one always hangs":  {[]liveCheck{hangsTimes("h", 2), passingCheck}, []liveResult{passes, {name: "h", failed: timedOut}}},
-		"one of each hangs": {[]liveCheck{hangsTimes("h", 2), hangsTimes("i", 1), passingCheck}, []liveResult{passes, {name: "h", failed: timedOut}, {name: "i"}}},
-		"every one hangs":   {[]liveCheck{hangsTimes("h", 1), hangsTimes("i", 1)}, []liveResult{{name: "h", unjudged: noAnswer}, {name: "i", unjudged: noAnswer}}},
+		"one hangs once":          {[]liveCheck{hangsTimes("h", 1), passingCheck}, []liveResult{passes, {name: "h"}}},
+		"one always hangs":        {[]liveCheck{hangsTimes("h", 2), passingCheck}, []liveResult{passes, {name: "h", failed: timedOut}}},
+		"one of each hangs":       {[]liveCheck{hangsTimes("h", 2), hangsTimes("i", 1), passingCheck}, []liveResult{passes, {name: "h", failed: timedOut}, {name: "i"}}},
+		"every one hangs at work": {[]liveCheck{hangsAtWork}, []liveResult{{name: "h", failed: timedOut}}},
+		"every one hangs":         {[]liveCheck{hangsTimes("h", 1), hangsTimes("i", 1)}, []liveResult{{name: "h", unjudged: noAnswer}, {name: "i", unjudged: noAnswer}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := runLive(t.Context(), c.checks, within); !slices.Equal(got, c.want) {

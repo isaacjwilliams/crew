@@ -256,9 +256,9 @@ func (r liveResult) print() {
 }
 
 // runLive runs checks all at once, for as long as within, and prints a line for
-// each as it settles, in order. When one runs out of time and others were
-// answered, it's tried once more, with the others that did, after the rest. When
-// none was, Claude Code's service is what hung, so it can't be judged.
+// each as it settles, in order. Those that run out of time are tried once more,
+// after the rest. But when the service worked for no check, themselves included,
+// the service is what hung, so they can't be judged.
 func runLive(ctx context.Context, checks []liveCheck, within time.Duration) []liveResult {
 	var results []liveResult
 	settle := func(r liveResult) {
@@ -270,11 +270,11 @@ func runLive(ctx context.Context, checks []liveCheck, within time.Duration) []li
 	var hung []liveCheck
 	answered := false
 	for e := range startLive(ctx, checks, within) {
+		answered = answered || e.answered
 		if e.hung() {
 			hung = append(hung, e.check)
 			continue
 		}
-		answered = answered || e.answered
 		settle(e.result(within))
 	}
 	switch {
