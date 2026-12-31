@@ -222,11 +222,11 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	there := rs.tipOnOrigin(repo)
 	// Origin's may also be behind where the restack found the branch here, or be
 	// missing: then it has nothing of its own to lose.
-	behind := here != "" && (there == "" || holds(repo, rs.From, there))
+	originHasNothingNew := here != "" && (there == "" || holds(repo, rs.From, there))
 	switch {
 	case here != "" && !onRecord(here):
 		return unclear("%s here is at %s, which it doesn't name", branch, here)
-	case !onRecord(there) && !behind:
+	case !onRecord(there) && !originHasNothingNew:
 		return unclear("origin's %s is at %s, which it doesn't name", branch, there)
 	}
 	return nil

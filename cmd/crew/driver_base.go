@@ -146,9 +146,7 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	// With origin away, what crew last fetched will do: a driver pushes a rebase only
-	// once its restack has ended.
-	d.fetch()
+	d.fetch() // whatever stops it, takeRebase goes by what crew last fetched
 	// A worktree still on no branch is as the stop left it, so only the record says
 	// where the branches should be. One on a branch may hold work made since, which
 	// takeRebase checks for.

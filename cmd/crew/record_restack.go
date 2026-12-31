@@ -17,6 +17,9 @@ import (
 //
 // A rebased record follows it with the commit the rebase made. It doesn't say
 // which branches have it: takeRebase asks the branch here and origin's.
+//
+// Retarget is no longer written. It stays because a record with a field crew
+// doesn't know is refused, so older ones wouldn't load.
 type Restack struct {
 	Reason   string `json:"reason"`             // why it's needed: restackReason's answer
 	Parent   string `json:"parent,omitempty"`   // the ID of the task it's stacked on; older records lack it
@@ -26,7 +29,7 @@ type Restack struct {
 	Cut      string `json:"cut"`                // base_sha then: the last of the parent's commits in the branch
 	Onto     string `json:"onto"`               // the commit it's rebased onto: origin's tip of NewBase
 	NewBase  string `json:"new_base"`           // the branch the task belongs on now
-	Retarget string `json:"retarget,omitempty"` // the base its PR moves to, if it moves; only in older records
+	Retarget string `json:"retarget,omitempty"` // the base its PR moves to, if it moves
 }
 
 func init() {
@@ -50,10 +53,11 @@ func (r *Restack) check() error {
 func (*Restack) adds() string { return kindRestack }
 
 // RestackEnded, a restack_ended record, settles a Restack. The branch here may be
-// on its rebase by then, which the driver pushes afterwards.
+// on its rebase by then, which the driver pushes afterwards. Pushed is no longer
+// written, and stays for older records, as Retarget does.
 type RestackEnded struct {
 	Restack string `json:"restack"`          // the Restack record's ID
-	Pushed  bool   `json:"pushed,omitempty"` // origin had the rebase; only in older records
+	Pushed  bool   `json:"pushed,omitempty"` // origin had the rebase
 }
 
 func (r Record) RestackEnded() *RestackEnded { p, _ := r.Payload.(*RestackEnded); return p }

@@ -991,7 +991,7 @@ func TestARestackThatCantBeFinishedStaysOpen(t *testing.T) {
 		}, "here may hold changes that origin's doesn't"},
 		"the base can't be recorded": {3, func(t *testing.T, _ gitRepo, onto string) {
 			failWrites(t, "base_sha: "+onto)
-		}, "no space left on device"},
+		}, "couldn't record its base: no space left on device"},
 		"its end can't be recorded": {3, func(t *testing.T, _ gitRepo, _ string) {
 			failWrites(t, "restack_ended")
 		}, "couldn't record how " + testTask + "'s restack ended (no space left on device)"},

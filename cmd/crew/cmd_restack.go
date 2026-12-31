@@ -81,9 +81,15 @@ func cmdRestack(c *Crew, args []string) error {
 // keeps a rebase that was made and records the task's base for it, as the next driver
 // would (settleRestack). When none was, it gives the restack up, which is still due.
 //
-// It's what a person runs when that driver can't go on: it doesn't wait where the driver
-// does (checkStoppedRestack), and it makes a missing worktree again. Call it with the
-// task's worktree lock held, and without the ledger lock.
+// It's what a person runs when that driver can't go on, so it differs from settleRestack:
+//   - It doesn't wait where the record doesn't explain the branches (checkStoppedRestack).
+//     The person has looked at both, and takeRebase alone drops no commit.
+//   - It makes a missing worktree again, where settleRestack fails.
+//   - It logs that it gave a restack up. The next driver just makes the rebase again.
+//
+// Call it with the task's worktree lock held, and without the ledger lock. The caller has
+// checked that this machine runs the crew (canRunDrivers): finishCutShort changes the
+// worktree before it takes the ledger lock, which checks that too late.
 func (c *Crew) finishCutShort(p *Project, t Task) error {
 	records, err := t.Records()
 	if err != nil {
@@ -103,8 +109,8 @@ func (c *Crew) finishCutShort(p *Project, t Task) error {
 	// The one named by the task's ID, which is here now. The task file may name another
 	// by the time the fetch is done.
 	wt := p.taskWorktree(t)
-	// With origin away, what crew last fetched will do: a driver pushes a rebase only once
-	// its restack has ended.
+	// It goes on without a fetch (takeRebase). It doesn't prune: a branch origin has deleted
+	// can be a parent's, and only driver.fetch first notes where the tasks on it start.
 	fetchOrigin(p.Repo())
 	rebased, err := takeRebase(t, wt, stopped)
 	if err != nil {
@@ -119,7 +125,7 @@ func (c *Crew) finishCutShort(p *Project, t Task) error {
 	if rebased == "" {
 		t.Log(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's has its rebase", rs.Reason))
 	} else if err := rs.recordSettled(t); err != nil {
-		return err
+		return fail("crew was stopped in %s's restack, and couldn't record its base: %v", t.ID(), err)
 	}
 	if err := addRestackEnd(t, stopped.Record, rebased != ""); err != nil {
 		return fail("couldn't record how %s's restack ended (%v); its next driver, or 'crew restack %s --finish', finds out", t.ID(), err, c.taskArg(t))

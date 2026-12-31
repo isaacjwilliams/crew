@@ -179,6 +179,9 @@ func (rs *Restack) recordBase(t Task, ls []string, line string) error {
 // never drops work: when origin has the rebase, or only part of it, and the branch
 // here may hold changes that origin's doesn't, it fails, and changes nothing.
 //
+// Its callers fetch first, and go on when they can't. All they miss then is what
+// someone else pushed, which stays on origin: takeRebase moves only the branch here.
+//
 // Call it with t's worktree lock held.
 func takeRebase(t Task, wt string, stopped Item) (rebased string, err error) {
 	id, rs, made := t.ID(), stopped.Restack(), rebasedCommit(stopped)
@@ -221,23 +224,23 @@ func replaces(repo, there, here string) bool {
 	return shared != "" && holdsEach(repo, there, shared, here)
 }
 
-// holdsEach says whether here already has, for each of origin's commits since
-// shared, everything origin's tip changed from just before that commit. It
-// replays that change onto here and checks that here's tree stays the same.
+// holdsEach says whether tip already has, for each of other's commits since
+// shared, everything other changed from just before that commit. It
+// replays that change onto tip and checks that tip's tree stays the same.
 // Checking from each commit means a revert still counts, rather than being
-// cancelled out by the change it undid. Checking up to the tip means a commit
+// cancelled out by the change it undid. Checking up to other means a commit
 // whose lines a later one rewrote isn't asked for. A merge's change starts
 // from its first parent, so it includes the base's commits. Comparing trees,
 // not patches, means a rebase onto changes next to the branch's lines still
 // holds them. It says no when git can't tell.
-func holdsEach(repo, here, shared, there string) bool {
-	commits, err := git(repo, "rev-list", shared+".."+there)
+func holdsEach(repo, tip, shared, other string) bool {
+	commits, err := git(repo, "rev-list", shared+".."+other)
 	if err != nil {
 		return false
 	}
-	mine := branchWork{since: here, tip: here}
+	mine := branchWork{since: tip, tip: tip}
 	for _, c := range strings.Fields(commits) {
-		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: there}); err != nil || !held {
+		if held, err := mine.unchangedSince(repo, branchWork{since: c + "^", tip: other}); err != nil || !held {
 			return false
 		}
 	}
