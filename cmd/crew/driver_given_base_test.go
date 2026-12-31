@@ -116,7 +116,7 @@ func TestAGivenBaseAStoppedRebaseReachedIsFollowed(t *testing.T) {
 	parentSquashMerged(t, f)
 	f.otherTask(t, otherBranch)
 	f.giveBase(t, task, otherBranch)
-	f.stoppedRestackBy(t, task, byCrewDrive, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
+	f.stoppedRestack(t, task, f.tipOf(t, otherBranch), otherBranch, restackStops[3].stop)
 	f.followed(t, task, worker.WithUser{}, "BaseChanged", "Retargeted", moveHandedOver)
 	f.wantOwnCommitsOn(t, task, otherBranch)
 }

@@ -47,7 +47,7 @@ func TestShownHeader(t *testing.T) {
 		"max_in_flight", "source", "revisit_when", "size", "task", "duplicate_of", "nits",
 	}
 	left := []string{
-		"title", "base_sha", "earlier_base_shas", "restack_sent", "retarget_sent", "worktree", "pr_state", "pr_base",
+		"title", "base_sha", "earlier_base_shas", "worktree", "pr_state", "pr_base",
 		"pr_updated", "ci_state", "mergeable", "merge_state", "worker_name", "worker_job", "worker_session",
 		"worker_fingerprint", "worker_model", "worker_effort", "review_rounds", "last_round_sent", "interrupted",
 		"feedback_since", "report_sent", "created", "updated", "checkout", "lead_name", "lead_job", "lead_session",

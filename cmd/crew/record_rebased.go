@@ -3,10 +3,10 @@ package main
 import "errors"
 
 // Rebased, a rebased record, is the commit a Restack's rebase made: the tip the
-// task's branch moves to. Whoever began the restack writes it once the rebase is
-// made and before any branch moves, here or on origin. So when crew was stopped
-// in the restack, a branch has the rebase if it holds this commit, and no branch
-// has it while there's no such record (takeRebase).
+// task's branch moves to. The driver writes it once the rebase is made and before
+// any branch moves, here or on origin (rebaseHere). So when crew was stopped in the
+// restack, a branch has the rebase if it holds this commit, and no branch has it
+// while there's no such record (takeRebase).
 type Rebased struct {
 	Restack string `json:"restack"` // the Restack record's ID
 	Commit  string `json:"commit"`

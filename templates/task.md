@@ -10,8 +10,6 @@ missed_by:
 base: {{BASE}}
 base_sha:
 earlier_base_shas:
-restack_sent:
-retarget_sent:
 branch: {{BRANCH}}
 depends_on:
 go_ahead:

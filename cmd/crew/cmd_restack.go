@@ -71,15 +71,28 @@ func cmdRestack(c *Crew, args []string) error {
 	}
 	if finish {
 		defer held.Close()
-		return c.finishStoppedRestack(p, t)
+		return driver{Crew: c, task: t, by: "crew restack"}.finishCutShort(p)
 	}
 	held.Close() // so the driver can take it
 	return driver{Crew: c, task: t}.restackNow(p)
 }
 
-// finishStoppedRestack finishes the restack of t that crew was stopped in, if one is open.
-// Call it with the task's worktree lock held.
-func (c *Crew) finishStoppedRestack(p *Project, t Task) error {
+// finishCutShort finishes the restack of t that crew was stopped in, if one is open. It
+// keeps a rebase that was made and records the task's base for it, as the next driver
+// would (settleRestack). When none was, it gives the restack up, which is still due.
+//
+// Both end the restack with endStoppedRestack. finishCutShort is what a person runs when
+// that driver can't go on, so it differs in the rest:
+//   - It doesn't wait where the record doesn't explain the branches (checkStoppedRestack).
+//     The person has looked at both, and takeRebase alone drops no commit.
+//   - It makes a missing worktree again, where settleRestack fails.
+//   - It logs that it gave a restack up. The next driver just makes the rebase again.
+//
+// Call it with the task's worktree lock held, and without the ledger lock. The caller has
+// checked that this machine runs the crew (canRunDrivers): finishCutShort changes the
+// worktree before it takes the ledger lock, which checks that too late.
+func (d driver) finishCutShort(p *Project) error {
+	t := d.task
 	records, err := t.Records()
 	if err != nil {
 		return fail("%v", err)
@@ -89,8 +102,26 @@ func (c *Crew) finishStoppedRestack(p *Project, t Task) error {
 		fmt.Printf("%s has no restack to finish\n", t.ID())
 		return nil
 	}
-	defer c.unlock() // finishCutShort leaves the ledger locked
-	return c.finishCutShort(p, t, stopped)
+	// A worktree that's here is left as it is: it holds what the stop left.
+	if !p.worktreeHere(t) {
+		if _, err := d.ensureWorktree(p, t); err != nil {
+			return err
+		}
+	}
+	// The one named by the task's ID, which is here now. The task file may name another
+	// by the time the fetch is done.
+	wt := p.taskWorktree(t)
+	// It goes on without a fetch (takeRebase). It doesn't prune: a branch origin has deleted
+	// can be a parent's, and only driver.fetch first notes where the tasks on it start.
+	if err := fetchOrigin(p.Repo()); err != nil {
+		d.warn("git fetch origin failed: %v; using local refs", err)
+	}
+	kept, err := d.endStoppedRestack(wt, stopped)
+	if err != nil || kept {
+		return err
+	}
+	d.logLine(fmt.Sprintf("restack (%s): crew was stopped partway, and gave it up: neither the branch here nor origin's, as last fetched, has its rebase", stopped.Restack().Reason))
+	return nil
 }
 
 // restackNow starts the task's driver if the task has a move to its base to make, or is

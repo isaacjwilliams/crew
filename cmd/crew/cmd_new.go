@@ -813,8 +813,7 @@ func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHu
 	case off.abandoned != "":
 		return fail("%s, the task your branch is stacked on, was abandoned, so your branch has nowhere to move before its first hand-over: ask what its base should be", off.abandoned)
 	case off.rebase.reason != "":
-		afterPush, _ := off.rebase.afterPush(t, off.retarget)
-		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(), afterPush)
+		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(), off.rebase.afterPush(t, off.retarget))
 	case off.astray && off.retarget != "":
 		return fail("your PR has to move before its first hand-over (%s), but your branch doesn't start on %s, so the PR would bring other commits there: ask what to do", off.retarget, t.Base())
 	case off.retarget != "":

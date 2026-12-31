@@ -95,7 +95,7 @@ func (d driver) mayCall() error {
 	}
 	// advance settles one that was open before the call was prepared.
 	if d.task.restacking() {
-		return wait{"crew restack", fmt.Sprintf("crew is restacking %s, or was stopped while it did, so no call started", d.task.ID())}
+		return wait{"the restack", fmt.Sprintf("crew is restacking %s, or was stopped while it did, so no call started", d.task.ID())}
 	}
 	return d.heldByLimit(p.Name)
 }

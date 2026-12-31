@@ -6,6 +6,7 @@ package main
 // it, and crew tick starts that for each task with something to do (driver_due.go).
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -29,6 +30,9 @@ type driver struct {
 	// forCommand is set when a command carries out its own order. The command's reply
 	// says what was done, so printf prints nothing.
 	forCommand bool
+	// by is the command a person ran that does this driver's work itself, for its records
+	// to name. It's "" for a driver, whose records name byCrewDrive.
+	by string
 	// onStop, unless it's nil, ends what runs beside the task's calls as soon as an order
 	// ends what runs (heedOrders): a review's Codex (runReviewers), or the judging of
 	// evidence (judgeDue).
@@ -627,7 +631,7 @@ func (d driver) record(msg string, change func(add func(Payload) Record) error) 
 	}
 	var added []Record
 	err = change(func(p Payload) Record {
-		r := newRecord(byCrewDrive, append(records, added...))
+		r := newRecord(cmp.Or(d.by, byCrewDrive), append(records, added...))
 		r.Payload = p
 		added = append(added, r)
 		return r
