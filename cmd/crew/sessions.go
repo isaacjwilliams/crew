@@ -971,12 +971,13 @@ func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string
 }
 
 // relaunch resumes the session a file records as <prefix>_session, or starts a
-// fresh one when it records none, when the resume fails, or when the session would
-// run on old instructions or settings (changedSince). A fresh session gets
-// freshPrompt and then prompt.
+// fresh one when it records none, when the resume fails, or when the session's
+// instructions or settings have changed since it started, by its
+// <prefix>_fingerprint. A session recorded before crew kept fingerprints has none,
+// so it counts as changed. A fresh session gets freshPrompt and then prompt.
 func (c *Crew) relaunch(start launcher, d Doc, wt, prompt, freshPrompt string) (launch, error) {
 	session := d.Get(start.prefix + "_session")
-	changed := session != "" && start.changedSince(d)
+	changed := session != "" && d.Get(start.prefix+"_fingerprint") != start.fingerprint
 	if session != "" && !changed {
 		l, err := c.launchSession(start, d, wt, prompt, true)
 		if !errors.As(err, new(notStarted)) {
@@ -992,13 +993,6 @@ func (c *Crew) relaunch(start launcher, d Doc, wt, prompt, freshPrompt string) (
 		l.mode = "fresh: its instructions or settings changed"
 	}
 	return l, err
-}
-
-// changedSince: start would launch with other instructions or settings than the
-// session d records was started with, by its <prefix>_fingerprint. A session
-// recorded before crew kept fingerprints has none, so it counts as changed.
-func (start launcher) changedSince(d Doc) bool {
-	return d.Get(start.prefix+"_fingerprint") != start.fingerprint
 }
 
 var autocompactWindow = regexp.MustCompile(`^(auto|[0-9]+[kKmM]?)$`)

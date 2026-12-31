@@ -161,7 +161,7 @@ func TestNoCrewCommandWaitsWhileAWorktreeIsMade(t *testing.T) {
 		make func(f testCrew, p *Project, task Task) error
 	}{
 		{"the driver", func(f testCrew, _ *Project, task Task) error { return driver{Crew: f.Crew, task: task}.needWorktree() }},
-		{"ensureWorktree", func(f testCrew, p *Project, task Task) error { err := f.ensureWorktree(p, task); return err }},
+		{"ensureWorktree", func(f testCrew, p *Project, task Task) error { return f.ensureWorktree(p, task) }},
 	} {
 		for _, h := range []struct {
 			name, tool string

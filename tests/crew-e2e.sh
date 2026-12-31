@@ -707,7 +707,6 @@ git -C "$WT" push -q origin HEAD; hand_over 1
 check "find by PR number" '[[ $(crew find "#12") == 001-saved-search-filters ]]'
 calls=$(wc -l <"$HOME/claude-calls.log"); out=$(env -u CLAUDECODE crew attach 1 2>&1)
 check "attach refuses without a terminal, and runs no claude" '[[ $out == *"needs your own terminal"* && $(wc -l <"$HOME/claude-calls.log") == "$calls" ]]'
-setstate "done" null
 out=$(crew feedback 1)
 check "the review round has the user's comments only (not bob's, not a worker reply, not a pending review)" 'r=$(section "$F1" "## Review rounds"); [[ $r == *"comment 111"* && $r != *"comment 112"* && $r != *"comment 113"* && $r != *"comment 114"* ]]'
 check "feedback lists conversation comments and review summaries by ID, but not worker replies" '[[ $out == *"comment 115"* && $out != *"comment 117"* && $out == *"review 900 (changes_requested)"* ]]'
@@ -1167,7 +1166,7 @@ rm -f "$HOME/gh-pr-updated"
 # Another automated review, asked for on the PR (a `crew review` comment) or with crew review.
 round() { awk -v h="### Round $2 " 'index($0, h) == 1 {on=1; next} on && /^##/ {exit} on && NF' "$1"; }
 { comment 130 isaac OWNER $'  Crew Review\r\n'; comment 131 bob COLLABORATOR "crew review"; comment 132 isaac OWNER "Once that's in, crew review it again."; comment 133 isaac OWNER "crew review"; } >"$HOME/gh-more-comments"
-crew set 13 feedback_since 2026-09-25T21:35:00Z; setstate working 4242; n=$(resumes)
+crew set 13 feedback_since 2026-09-25T21:35:00Z; n=$(resumes)
 crew feedback 13 >/dev/null 2>&1; r2=$(round "$F13" 2)
 check "the user's 'crew review' comment, in any case and with space around it, becomes a request line in a new round" '[[ $r2 == *"- [ ] Automated review requested (comment 130)"* && $r2 != *"Crew Review"* ]]'
 check "two 'crew review' comments in one round each get a request line, so the worker reacts to both" '[[ $r2 == *$'"'"'- [ ] Automated review requested (comment 130)\n- [ ] Automated review requested (comment 133)'"'"'* ]]'
@@ -1386,8 +1385,7 @@ rm -f "$HOME/gh-pr-state"
 # Failover: a task whose worktree isn't on this machine, as on one the task moved to.
 echo OPEN >"$HOME/gh-pr-state"
 F16=$(new_in_flight "Moved task" --branch moved-task)
-WT16=$(crew get "$F16" worktree); work "$WT16" m.txt
-git -C "$SB/webapp" worktree remove --force "$WT16"; git -C "$SB/webapp" branch -q -D agent/moved-task
+git -C "$SB/webapp" worktree remove --force "$(crew get "$F16" worktree)"
 crew set "$F16" status abandoned >/dev/null; crew set "$F16" worktree "/elsewhere/agent-work/$(basename "$PD")/$(basename "$F16" .md)"
 out=$(crew cleanup "$F16" 2>&1)
 check "cleanup of a task whose worktree isn't here just clears it" '[[ $out == *"cleaned up"* && -z $(crew get "$F16" worktree) ]]'
@@ -2800,9 +2798,6 @@ G2F=$(crew goal new "Shop season" --project "$P2"); sed -i '/^## Goal$/a "Ship t
 crew goal start "$G2F" >/dev/null
 check "a goal lead for the project starts with --mcp-config too" '[[ $(grep -- "--agent goal-lead" "$HOME/claude-calls.log" | tail -1) == *" --bg --mcp-config $ML2 --agent goal-lead "* ]]'
 check "a goal lead's settings name its own project" 'session_env "$P2"'
-git -C "$L" rm -q "$M2"; git -C "$L" commit -qm "no mcp.json for $P2"
-echo '{"mcpServers": {"wiki": {"type": "http", "url": "https://wiki.example/mcp"}}}' >"$L/projects/$PJ/mcp.json"
-git -C "$L" add "$L/projects/$PJ/mcp.json"; git -C "$L" commit -qm "mcp.json for $PJ"; setstate "done" null
 # crew tick rebuilds them all, and one project's broken mcp.json holds back no other.
 echo '{"mcpServers": {"wiki": {"type": "http", "url": "https://wiki.example/mcp"}, "docs": {"type": "http", "url": "https://docs.example/mcp"}}}' >"$L/projects/$PJ/mcp.json"
 echo '{"mcpServers": {"tracker": {"command": "tracker-mcp", "env": {"TOKEN": "${NOT_SET}"}}}}' >"$M2"

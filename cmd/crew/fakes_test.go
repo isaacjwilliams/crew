@@ -626,10 +626,6 @@ type fakeClaude struct {
 	// writes its prompt to its transcript (NeverPrompted).
 	NeverListed, NeverPrompted bool
 	Launches                   [][]string // every `--bg` launch's arguments, in order
-	// StandIn, when a test sets it, runs for each launch with the directory
-	// the session runs in: the test can start a process there to stand in for
-	// the session.
-	StandIn func(dir string)
 	// Version is the version `claude --version` says, 2.1.354 when it's unset.
 	Version string
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
@@ -880,9 +876,6 @@ func (c *fakeClaude) listing() []map[string]any {
 // directory, as the real one does.
 func (c *fakeClaude) launch(args []string, dir string, stdout io.Writer) error {
 	c.Launches = append(c.Launches, args)
-	if c.StandIn != nil {
-		c.StandIn(dir)
-	}
 	c.ListingFails = c.ListingFails || c.LaunchBreaksListing
 	if c.LaunchSays != "" {
 		fmt.Fprintln(stdout, c.LaunchSays)
@@ -1686,21 +1679,15 @@ func (f testCrew) claudeSays(out string, code int) {
 	f.fakes.claude.LaunchSays, f.fakes.claude.LaunchExit = out, code
 }
 
-// lastLaunch is the arguments of claude's last launch.
-func (f testCrew) lastLaunch(t *testing.T) []string {
+// lastPrompt is the prompt of claude's last launch.
+func (f testCrew) lastPrompt(t *testing.T) string {
 	t.Helper()
 	ls := f.fakes.claude.Launches
 	if len(ls) == 0 {
 		t.Fatal("claude launched nothing")
 	}
-	return ls[len(ls)-1]
-}
-
-// lastPrompt is the prompt of claude's last launch.
-func (f testCrew) lastPrompt(t *testing.T) string {
-	t.Helper()
-	l := f.lastLaunch(t)
-	return l[len(l)-1]
+	last := ls[len(ls)-1]
+	return last[len(last)-1]
 }
 
 // watchTerminal swaps the process's stdout and stderr for a pipe until the
