@@ -1191,6 +1191,29 @@ func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
 	}
 }
 
+// A rebase the branch here has is kept while origin is away, as the next driver keeps
+// it: crew restack --finish records the task's base for it, and moves neither branch.
+func TestACutShortRestackTheBranchHereHasDoesntWaitForOrigin(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[1].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
+	wt := gitRepo{t, f.worktree()}
+	wt.git("switch", "-q", "-C", testBranch)
+	here, there := wt.git("rev-parse", testBranch), f.originsBranch(t)
+	comeBack := f.goAway(t)
+
+	if err := f.restackFinish(); err != nil {
+		t.Fatalf("restack --finish: %v", err)
+	}
+	comeBack()
+	if at, on := wt.git("rev-parse", testBranch), f.originsBranch(t); at != here || on != there {
+		t.Errorf("the branch is at %s here and %s on origin, want it left at %s and %s", at, on, here, there)
+	}
+	if task.Base() != base || task.Get("base_sha") != onto || task.restacking() {
+		t.Errorf("the task's base is %s at %s, with the restack open: %v; want %s at %s, and it ended", task.Base(), task.Get("base_sha"), task.restacking(), base, onto)
+	}
+}
+
 // Someone else can rebase the branch onto the same commit, and push it, once
 // crew was stopped before its own push. Origin's branch then has the shape of
 // crew's rebase, and isn't it: crew restack --finish gives the restack up, and
