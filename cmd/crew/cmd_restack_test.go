@@ -183,7 +183,7 @@ func TestRestackStartsTheDriverOfAStoppedRestack(t *testing.T) {
 	f, task, _ := handedOverOnAParent(t)
 	f.enter(t, task, worker.WithUser{})
 	parentGetsCommits(t, f)
-	f.stoppedRestackBy(t, task, byCrewDrive, f.tipOf(t, parentBranch), parentBranch, restackStops[3].stop)
+	f.stoppedRestack(t, task, f.tipOf(t, parentBranch), parentBranch, restackStops[3].stop)
 	f.restackEndsInADriver(t, task)
 }
 

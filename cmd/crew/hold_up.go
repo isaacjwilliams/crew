@@ -163,7 +163,7 @@ func (c *Crew) branchToPush(p *Project, t Task) branchState {
 	if err != nil || !d.crewsBranch(at) {
 		return branchState{}
 	}
-	// A restack pushes the branch before it moves the one here.
+	// The driver pushes the branch once its restack has ended.
 	if _, restacking := openRestack(at.records); restacking {
 		return branchState{}
 	}

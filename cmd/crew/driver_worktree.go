@@ -220,14 +220,14 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 	onRecord := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
 	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	there := rs.tipOnOrigin(repo)
-	// Origin's may also be behind where the restack found the branch here: then it has
-	// nothing of its own to lose. Only a base check starts with none on origin.
-	behind := here != "" && (holds(repo, rs.From, there) || there == "" && !pushesFirst(stopped.Record))
+	// Origin's may also be behind where the restack found the branch here, or be
+	// missing: then it has nothing of its own to lose.
+	behind := here != "" && (there == "" || holds(repo, rs.From, there))
 	switch {
 	case here != "" && !onRecord(here):
 		return unclear("%s here is at %s, which it doesn't name", branch, here)
 	case !onRecord(there) && !behind:
-		return unclear("origin's %s is at %s, which it doesn't name", branch, cmp.Or(there, "no commit"))
+		return unclear("origin's %s is at %s, which it doesn't name", branch, there)
 	}
 	return nil
 }

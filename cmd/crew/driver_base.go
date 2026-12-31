@@ -120,11 +120,11 @@ func (d driver) lockAndSettleRestack() error {
 	return held.Close()
 }
 
-// settleRestack settles a restack that crew was stopped in, if one is open,
-// whether a base check or an older crew's restack was making it. It keeps a rebase that was
-// made, and records the task's base for it. When none was, the branch is where it
-// was, and putOnBase makes the rebase if it's still due. The worktree is on a
-// branch again, or settleRestack fails, as when the restack waits for a person.
+// settleRestack settles a restack that crew was stopped in, if one is open. It
+// keeps a rebase that was made, and records the task's base for it. When none was,
+// the branch is where it was, and putOnBase makes the rebase if it's still due. The
+// worktree is on a branch again, or settleRestack fails, as when the restack waits
+// for a person.
 // Call it with the task's worktree lock held, and without the ledger lock.
 func (d driver) settleRestack(p *Project) error {
 	records, err := d.task.Records()
@@ -146,7 +146,9 @@ func (d driver) settleRestack(p *Project) error {
 	if !p.worktreeHere(d.task) {
 		return fail("crew was stopped in %s's restack, and can settle it only in the task's own worktree, %s: check that it's there, and that the task file names it", id, wt)
 	}
-	unfetched := d.fetch()
+	// With origin away, what crew last fetched will do: a driver pushes a rebase only
+	// once its restack has ended.
+	d.fetch()
 	// A worktree still on no branch is as the stop left it, so only the record says
 	// where the branches should be. One on a branch may hold work made since, which
 	// takeRebase checks for.
@@ -155,7 +157,7 @@ func (d driver) settleRestack(p *Project) error {
 			return err
 		}
 	}
-	rebased, pushed, err := takeRebase(d.task, wt, stopped, unfetched)
+	rebased, err := takeRebase(d.task, wt, stopped)
 	if err != nil {
 		return err
 	}
@@ -170,8 +172,7 @@ func (d driver) settleRestack(p *Project) error {
 		}
 	}
 	err = d.record("restack settled", func(add func(Payload) Record) error {
-		ended := RestackEnded{Pushed: pushed && pushesFirst(stopped.Record)}
-		return d.endRestack(stopped.Record, ended, rebased != "", add)
+		return d.endRestack(stopped.Record, rebased != "", add)
 	})
 	if err != nil {
 		return fail("couldn't record how %s's restack ended: %v", id, err)
@@ -397,7 +398,7 @@ func (d driver) recordOnBase(idx Branches, start string) error {
 	if start == t.Get("base_sha") && base == t.Base() {
 		return nil
 	}
-	rs := &Restack{Onto: start, NewBase: base, Retarget: base}
+	rs := &Restack{Onto: start, NewBase: base}
 	ls, err := t.read()
 	if err == nil {
 		err = rs.recordBase(t, ls, fmt.Sprintf("restack: the branch is on %s at %s already", base, cut(start, 12)))
@@ -428,8 +429,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	if err != nil {
 		return rebaseStop{}, fail("can't rebase %s: git rev-parse HEAD failed in %s", t.ID(), wt)
 	}
-	_, retargetTo := r.afterPush(t, off.retarget)
-	rs := r.record(t, tip, retargetTo)
+	rs := r.record(t, tip)
 	var started Record
 	err = d.write("rebase", func(add func(Payload) Record) error {
 		started = add(rs)
@@ -459,7 +459,7 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 	}
 	onNewBase := err == nil && stop.why == ""
 	ended := d.write("rebase ended", func(add func(Payload) Record) error {
-		return d.endRestack(started, RestackEnded{}, onNewBase, add)
+		return d.endRestack(started, onNewBase, add)
 	})
 	if ended != nil {
 		return rebaseStop{}, fail("couldn't record how %s's rebase ended: %v", t.ID(), ended)
@@ -468,8 +468,8 @@ func (d driver) rebaseHere(p *Project, off offBase, placement branchPlacement) (
 }
 
 // endRestack adds, with add, what goes on record as restack ends (endOfRestack).
-func (d driver) endRestack(restack Record, ended RestackEnded, onNewBase bool, add func(Payload) Record) error {
-	ends, err := d.task.endOfRestack(restack, ended, onNewBase)
+func (d driver) endRestack(restack Record, onNewBase bool, add func(Payload) Record) error {
+	ends, err := d.task.endOfRestack(restack, onNewBase)
 	for _, p := range ends {
 		add(p)
 	}
