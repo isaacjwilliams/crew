@@ -49,8 +49,8 @@ func (r rebase) inTheWay(t Task, wt string) (rebaseStop, error) {
 	return rebaseStop{}, nil
 }
 
-// A leftOffBranch is a rebase, or its push, that failed and left the worktree
-// off its branch, since crew couldn't check it out again.
+// A leftOffBranch is a failure of run that left the worktree off its branch,
+// since crew couldn't check it out again.
 type leftOffBranch struct{ error }
 
 // run makes r's rebase of t's branch, which is at tip, on a detached HEAD in the
@@ -104,8 +104,6 @@ func (r rebase) run(t Task, wt, tip string, onRebased func(rebased string) error
 		}
 		return "", rebaseStop{why: workChanged}, nil
 	}
-	// onRebased runs with the rebase checked out, so that when it pushes, the
-	// repo's pre-push hooks check the files being pushed.
 	if err := onRebased(rebased); err != nil {
 		if !back() {
 			return "", rebaseStop{}, leftOffBranch{err}

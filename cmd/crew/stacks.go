@@ -452,12 +452,11 @@ func (r rebase) holdsParentsWork(repo string) bool {
 	return err == nil && merged == tree
 }
 
-// steps tells a worker to run the rebase, then what it does next, and how to
-// push the result. then is a clause that follows "then", such as
-// `follow your restack workflow`.
-func (r rebase) steps(then string) string {
-	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`, then %s. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `%s`, exactly as written and as a command on its own.",
-		r.onto, r.baseSHA, then, r.onto, r.newBase, r.baseSHA, r.parent, r.push())
+// steps tells a worker to run the rebase, follow its instructions for stacked
+// tasks and push the result.
+func (r rebase) steps() string {
+	return fmt.Sprintf("rebase your branch with `git fetch origin && git rebase --onto %s %s`, then follow \"Stacked tasks\" in your instructions. %s is origin/%s now; %s is the last of %s's commits in your branch. Push the result with `%s`, exactly as written and as a command on its own.",
+		r.onto, r.baseSHA, r.onto, r.newBase, r.baseSHA, r.parent, r.push())
 }
 
 // push is the command that pushes the rebased branch over origin's, with the
