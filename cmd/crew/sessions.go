@@ -693,17 +693,17 @@ func (c *Crew) removeSession(as Agents, job string) bool {
 	return true
 }
 
-// A launcher starts the session a ledger file records, a task's worker or a goal's
-// goal lead, and resumes a goal lead's. launchWorker and launchGoalLead build one, and
-// are the only places a worker's or goal lead's launch flags are chosen;
-// launchSession builds the command line around them. A driven task's worker has no
-// launcher: driverAgent chooses what its calls run with.
+// A launcher starts the background session a ledger file records, and resumes a goal
+// lead's. launchGoalLead builds a goal lead's, and is the only place its launch flags are
+// chosen; launchSession builds the command line around them. A worker's calls have
+// no launcher: driverAgent chooses what they run with. launchWorker builds one for
+// a worker's background session, and crew starts none of those now.
 type launcher struct {
 	p      *Project
 	prefix string   // of the file's keys for the session: worker_name, lead_session, …
 	flags  []string // a fresh session's launch flags, but for its name, MCP config and model
-	model  string   // the model a fresh session runs on, or "" for the default
-	effort string   // the effort level a fresh session runs at, or "" for the user's own setting
+	model  string   // the model a fresh session runs on, or "" for the default; only launchWorker sets it
+	effort string   // the effort level a fresh session runs at, or "" for the user's own setting; only launchWorker sets it
 	// fingerprint is a hash of crew's and the project's part of what a fresh
 	// session loads now: its flags, with its settings as countedSettings has
 	// them, and its agent files.
@@ -761,8 +761,8 @@ type launch struct {
 // record notes the session in d, the ledger file it was launched for: its job
 // and session, and for a fresh session, the fingerprint of what it loaded and
 // the model and effort it runs with. A file whose sessions never had a model or
-// effort, a goal's say, gets no key for it. It's the only place a session's keys
-// are set.
+// effort, a goal's say, gets no key for it. Nothing reads those two keys now, and
+// writing them goes with launchWorker. It's the only place a session's keys are set.
 func (l launch) record(d Doc) {
 	d.Set(l.by.prefix+"_job", l.job)
 	d.Set(l.by.prefix+"_session", l.session)
@@ -801,6 +801,9 @@ var (
 // view once it has started. Both refresh the project's MCP config first
 // (refreshMCPConfig), and close the recorded session's process (closeSession).
 func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
+	// Only a task can have a restack open, and no command starts a task's session
+	// here now, so this goes with launchWorker. What starts a task's work makes the
+	// check itself: crew dispatch, and the driver before each call (mayCall).
 	if err := c.refuseWhileRestacking(d); err != nil {
 		return launch{}, err
 	}
@@ -1107,9 +1110,12 @@ func (c *Crew) goalLeadSettings(p *Project) (launchSettings, error) {
 	return c.leanSessionSettings(lead, "goal-lead", p), nil
 }
 
-// launchWorker is the launcher of project p's workers that run on model at
-// effort, or on the defaults when they're "". It fails when their settings do
-// (workerSettings).
+// launchWorker is the launcher of a background session for a worker of project p,
+// on model at effort, or on the defaults when they're "". It fails when the
+// worker's settings do (workerSettings).
+//
+// No command uses it: a driver runs a worker's calls. Only the Go tests do, and
+// crew-e2e.sh's start_worker.go. It goes with the rest of the old worker path.
 func (c *Crew) launchWorker(p *Project, model, effort string) (launcher, error) {
 	settings, err := c.workerSettings(p)
 	if err != nil {

@@ -223,6 +223,10 @@ func (c *Crew) readPRs(projects []string) prReads {
 // unsentRounds names the review rounds the task's worker hasn't been sent yet:
 // "round 3", or "rounds 2 to 4" when several piled up while it was busy, or "" when
 // there are none. For a task with a driver, those are the rounds no step has taken up.
+//
+// A task in flight has no driver only until crew migrate puts it on a step. Its rounds
+// are counted from last_round_sent, which crew no longer writes, and that goes with
+// the old worker path.
 func unsentRounds(t Task) string {
 	from, to := atoiOr0(t.Get("last_round_sent"))+1, atoiOr0(t.Get("review_rounds"))
 	if t.stepStatus().driven {

@@ -4,9 +4,9 @@ package main
 // its own, so no crew under test has it.
 //
 // start-worker puts a task in flight in a worktree the suite made: it starts a
-// fresh worker there, as crew starts any, and records the worktree, its base, the
-// worker and the status, as crew dispatch does. The prompt and the Log line are
-// its own.
+// worker's background session there, and records the worktree, its base, the worker
+// and the status. crew dispatch did that before a driver ran each task, and starts
+// no such session now. The prompt and the Log line are its own.
 //
 // crew start-worker TASK WORKTREE BASE_SHA
 func init() {

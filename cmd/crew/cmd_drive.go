@@ -89,7 +89,7 @@ func callReader() agent.Agent { return claudecode.New(claudecode.Config{}) }
 
 // driverAgent is Claude Code for the calls of project p's drivers. They have no time
 // limit, and outlive the driver that started them. Every role but the observer's
-// runs with the settings a worker has (launchWorker), so the guard and the deny
+// runs with the settings a worker has (workerSettings), so the guard and the deny
 // rules hold for it. That goes for a call with no role too.
 func (c *Crew) driverAgent(p *Project) (agent.Agent, error) {
 	settings, err := c.workerSettings(p)

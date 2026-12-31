@@ -467,9 +467,9 @@ exit 1
 	return func() { <-done }
 }}
 
-// Dispatch is held back while crew cleanup waits, so no session starts in the
-// worktree cleanup removes.
-func TestNoSessionStartsInTheWorktreeCleanupRemoves(t *testing.T) {
+// Cleanup is about to remove the worktree, so a dispatch would start work in one
+// that goes.
+func TestDispatchIsHeldBackWhileCleanupWaits(t *testing.T) {
 	for _, w := range cleanupWaits {
 		t.Run(w.name, func(t *testing.T) {
 			f := newTestCrew(t, w.tool)

@@ -632,12 +632,13 @@ func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
 // first 8 characters of its session's ID.
 const resumedJob = "g1-sessi"
 
-// relaunchLead resumes the goal lead of g, or has relaunch start it fresh, for
-// settings that changed, and returns what crew warned of too. It works in the repo,
+// relaunchLead has relaunch carry on the goal lead of g, and returns what crew
+// warned of too. With settingsChanged, the settings the lead started with aren't
+// the ones it would get now, so relaunch starts it fresh. It works in the repo,
 // not a checkout of the goal's own, and is told "carry on", after "start over" when
 // it starts fresh.
-func (f testCrew) relaunchLead(g Goal, start launcher, fresh bool) (launch, []string, error) {
-	if fresh {
+func (f testCrew) relaunchLead(g Goal, start launcher, settingsChanged bool) (launch, []string, error) {
+	if settingsChanged {
 		if err := g.Set("lead_fingerprint", "older"); err != nil {
 			return launch{}, nil, err
 		}
