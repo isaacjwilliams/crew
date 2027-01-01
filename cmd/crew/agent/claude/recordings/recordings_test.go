@@ -8,8 +8,9 @@ import (
 	"testing"
 )
 
-// everywhere is where the recordings are, from this package's directory.
-var everywhere = []string{"../testdata/*"}
+// everywhere is where the recordings are, from this package's directory:
+// agent/claude's own, and the evidence judge's.
+var everywhere = []string{"../testdata/*", "../../../testdata/judge-evidence/*"}
 
 func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
 	dir := t.TempDir()
