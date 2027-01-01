@@ -53,7 +53,7 @@ func TestHostDownStopsASessionThatStartedMeanwhile(t *testing.T) {
 	f.homeOrigin(t)
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() { <-a.exited })
-	ends := endCallGroup // testCrewIn puts it back
+	ends := endCallGroup
 	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
 		f.fakes.change(func() {
 			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
@@ -78,7 +78,7 @@ func TestHostDownKeepsTheLeaseWhenTheSessionsCantBeListedAnyMore(t *testing.T) {
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() { <-a.exited })
 	broken := brokenListings[0]
-	ends := endCallGroup // testCrewIn puts it back
+	ends := endCallGroup
 	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
 		broken.breaks(f.fakes)
 		return ends(g, grace)

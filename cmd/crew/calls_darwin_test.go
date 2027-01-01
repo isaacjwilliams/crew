@@ -7,5 +7,9 @@ import "testing"
 var groupTools []string
 
 // requireGroups lets every test on real groups run: on a Mac a group needs
-// nothing but ps and lsof.
-func requireGroups(t *testing.T) {}
+// nothing but ps and lsof. It gives t every command on PATH, for what it runs in the
+// group.
+func requireGroups(t *testing.T) {
+	t.Helper()
+	allOnPath(t)
+}

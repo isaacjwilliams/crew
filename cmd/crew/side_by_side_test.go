@@ -133,6 +133,7 @@ func TestSideBySideProfilesInOneProcess(t *testing.T) {
 // A test that hangs in a process that started late still has to end, and be named,
 // before go test gives up on the package.
 func TestSideBySideGivesALateProcessWhatsLeftOfTheLimit(t *testing.T) {
+	allOnPath(t)
 	source := `package a
 
 import (
@@ -190,6 +191,8 @@ func TestSideBySideRefusesALimitWithPartOfASecond(t *testing.T) {
 // package whose tests are testSource, and returns what it printed.
 func goTestSideBySide(t *testing.T, testSource string, flags ...string) (out string, err error) {
 	t.Helper()
+	allOnPath(t)
+	t.Setenv("HOME", goTestHome) // where go finds its caches
 	script, err := filepath.Abs("../../tests/side-by-side.sh")
 	if err != nil {
 		t.Fatal(err)

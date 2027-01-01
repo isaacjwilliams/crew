@@ -159,7 +159,6 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			return a
 		}},
 		"a call failed, having committed work": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
-			nothingLeftRunning(t)
 			a := watched(t, agenttest.EndsWith(agent.Failed{Why: "API Error: 529 Overloaded"}))
 			a.during = func() { wt.commit("the call's", "a.txt", "a") }
 			return a
@@ -305,7 +304,7 @@ func TestDriverMovesNoBranchUnderACallAnotherLeft(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			watchSoon(t)
 			task := f.taskAt(t, worker.Observing{})
 			again := make(chan struct{})

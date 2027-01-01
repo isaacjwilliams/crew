@@ -65,7 +65,6 @@ var returningBodies = map[string]func(t *testing.T) returnsBody{
 		}}
 	},
 	"a settled merge of the base": func(t *testing.T) returnsBody {
-		nothingLeftRunning(t)
 		f, task, _ := withUserTask(t)
 		conflictingBase(t, f)
 		conflictRound(t, task, 1, "main")

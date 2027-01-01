@@ -316,7 +316,6 @@ func TestDriverStartedAgainAsksAboutASplitOnce(t *testing.T) {
 	} {
 		for stop, s := range splitStops {
 			t.Run(asking+", stopped "+stop, func(t *testing.T) {
-				nothingLeftRunning(t)
 				f, task, a := c.ready(t)
 				if c.inCall {
 					a.during = func() { s.at(t, f, task) }

@@ -51,6 +51,7 @@ func (f testCrew) goalTask(t *testing.T) (Goal, Task) {
 // resumes it. It returns both.
 func (f testCrew) resumableGoalLead(t *testing.T) (Goal, launcher) {
 	t.Helper()
+	ownHome(t)
 	g := f.goalLed(t, "001-g", GoalRunning, closedLead("g1"))
 	p, err := f.loadProject("p")
 	if err != nil {
@@ -118,6 +119,7 @@ func sentToGoalLead(t *testing.T, task Task) []string {
 // comment and red CI wait on the user, so they aren't sent. Sending settles
 // none of them.
 func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	g, task := f.goalTask(t)
 	worker := func(text string) Question {
@@ -162,6 +164,7 @@ func TestGoalFollowupRecordsTheQuestionsItSent(t *testing.T) {
 // An origin that never answers holds up what a goal lead is sent only for as long as crew
 // takes to find that out: crew tick sends it before it reaches the next project.
 func TestGoalFollowupGoesOnWhenOriginNeverAnswers(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	g, task := f.goalTask(t)
 	asked := opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which port?"})
@@ -183,6 +186,7 @@ func TestGoalFollowupGoesOnWhenOriginNeverAnswers(t *testing.T) {
 // goal lead, even when it was never sent there before: only the open ones that
 // wait on the goal lead go.
 func TestGoalFollowupLeavesAHandedOnQuestionToTheUser(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	g, task := f.goalTask(t)
 	header := opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header style?"})
@@ -210,6 +214,7 @@ func TestUnroutedQuestionsLeaveOutItemsTypedByHand(t *testing.T) {
 // lead none of them, and says why. Once migrated, a question asked in the
 // window is sent, once.
 func TestGoalFollowupSendsQuestionsOnceMigrated(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	g, task := f.goalTask(t)
 	header := opened(t, task, Question{Kind: QuestionWorker, Asker: "worker", For: "goal-lead", Text: "Which header style?"})
@@ -254,6 +259,7 @@ func TestGoalFollowupSendsQuestionsOnceMigrated(t *testing.T) {
 // it before then or after: dismissing it only takes it off crew status.
 func TestGoalFollowupSendsADoneSpikeOnceDismissedOrNot(t *testing.T) {
 	for _, dismissedFirst := range []bool{false, true} {
+		ownHome(t)
 		f := newTestCrew(t, "git")
 		g, task := f.goalTask(t)
 		task.Set("kind", "spike")

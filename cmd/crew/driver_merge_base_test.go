@@ -16,7 +16,6 @@ import (
 // added since crew last fetched it. It gives back the task's worktree too.
 func mergingBase(t *testing.T) (testCrew, Task, gitRepo) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	f.pushFromElsewhere(t, "main", "base.go", "package a // the base's\n")

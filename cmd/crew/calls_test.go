@@ -42,6 +42,7 @@ func TestALimitReadsRounded(t *testing.T) {
 // A call past its limit is stopped with what it started: here a git commit
 // whose hook leaves a sleep behind, its parent gone, as a daemon would.
 func TestACallPastItsLimitIsStoppedWithWhatItStarted(t *testing.T) {
+	allOnPath(t)
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	hooks := filepath.Join(repo, "hooks")
@@ -86,6 +87,7 @@ exec sleep 600`)
 // What a stopped call starts as it's stopped, from a TERM handler say, is
 // stopped too, when what started it outlasts the grace.
 func TestWhatAStoppedCallStartsAfterTERMIsStoppedToo(t *testing.T) {
+	allOnPath(t)
 	was := stopGrace
 	stopGrace = 500 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
@@ -118,6 +120,7 @@ wait`)
 // A call whose limit gives it a grace of its own gets the KILL that long after
 // the TERM, neither sooner nor at stopGrace.
 func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
+	allOnPath(t)
 	was := stopGrace
 	stopGrace = 50 * time.Millisecond
 	t.Cleanup(func() { stopGrace = was })
@@ -147,6 +150,7 @@ func TestACallsOwnGraceIsHowLongItHasAfterTERM(t *testing.T) {
 // A fetch from a remote that never answers is stopped with the helper git
 // started to read the remote.
 func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
+	allOnPath(t)
 	repo := t.TempDir()
 	gitOut(t, repo, "init", "-q")
 	server, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -183,6 +187,7 @@ func TestAFetchPastItsLimitIsStoppedWithItsRemoteHelper(t *testing.T) {
 }
 
 func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
+	allOnPath(t)
 	out, err := outputWithin(exec.Command("sh", "-c", "echo said; echo oops >&2; exit 3"), limit{after: time.Minute})
 	var x *exec.ExitError
 	if !errors.As(err, &x) || x.ExitCode() != 3 || string(x.Stderr) != "oops\n" || string(out) != "said\n" {
@@ -194,6 +199,7 @@ func TestOutputWithinKeepsAFailuresStderr(t *testing.T) {
 // past the limit, while crew waits for that output: the call still gives its
 // own result, crew says nothing, and what it started is left running.
 func TestACallsLimitEndsWhenItExits(t *testing.T) {
+	allOnPath(t)
 	grace := stopGrace
 	stopGrace = 2 * time.Second
 	t.Cleanup(func() { stopGrace = grace })
@@ -222,6 +228,7 @@ func TestACallsLimitEndsWhenItExits(t *testing.T) {
 // A call that's to leave nothing has what it started ended once it exits by itself, and
 // still gives its own result.
 func TestACallThatLeavesNothingEndsWhatItStartedAsItExits(t *testing.T) {
+	allOnPath(t)
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	cmd := exec.Command("sh", "-c", `sleep 600 & echo $! > "$1"; exit 3`, "sh", pidsFile)
 	c, err := startWithin(cmd, limit{after: time.Hour, leavesNothing: true})
@@ -243,6 +250,7 @@ func TestACallThatLeavesNothingEndsWhatItStartedAsItExits(t *testing.T) {
 // and crew still dies of it. A terminal sends Ctrl-C and a hangup to crew's
 // process group, which a call isn't in.
 func TestASignalThatEndsCrewEndsItsCallsInFlight(t *testing.T) {
+	allOnPath(t)
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			pidsFile := filepath.Join(t.TempDir(), "pids")
@@ -290,6 +298,7 @@ func callUntilEnded(pidsFile string) {
 // background-session daemon a claude --bg launch starts in its group outlives
 // the launch.
 func TestACallStoppedAloneLeavesWhatItStarted(t *testing.T) {
+	allOnPath(t)
 	t.Run("at its limit", func(t *testing.T) {
 		pidsFile := filepath.Join(t.TempDir(), "pids")
 		terminal := watchTerminal(t)
@@ -701,6 +710,7 @@ func testGroup(t *testing.T, what string) proc.Group {
 // That neither reaches crew's own handler is
 // TestTheLiveViewKeepsCtrlCAndTERMFromCrew's to show.
 func TestASignalTheLiveViewTakesQuitsItAndEndsItsCalls(t *testing.T) {
+	allOnPath(t)
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			pidsFile := filepath.Join(t.TempDir(), "pids")
@@ -831,6 +841,7 @@ func signalAndWait(sig syscall.Signal) {
 }
 
 func TestEndEndsTheCallsInFlight(t *testing.T) {
+	allOnPath(t)
 	f := newInFlight()
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	cmd := startsASleep(pidsFile)
@@ -913,6 +924,7 @@ func TestEndRemovesTheScratchDirectoriesLeft(t *testing.T) {
 }
 
 func TestEndNamesTheCallsItEnded(t *testing.T) {
+	allOnPath(t)
 	f := newInFlight()
 	// Started in reverse order, so the names come out sorted only if end
 	// sorts them.

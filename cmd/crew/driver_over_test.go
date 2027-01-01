@@ -196,7 +196,6 @@ func TestDriverMakesTheLastMoveOfATaskWithNoCallRunning(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			elsewhere := gitRepo{t, t.TempDir()}
 			elsewhere.git("init", "-q")
 			elsewhere.commit("another repo's")
@@ -332,7 +331,6 @@ func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, c.step)
 			c.merge(f, c.agent, func() {
 				gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a")
@@ -358,7 +356,6 @@ func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 // the branch here stays where it is, whatever the call pushed.
 func TestDriverMovesNoBranchForAnOverTasksCallFromAnotherHost(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task, wt, started := f.leftElsewhere(t, worker.AddressingObserver{})
 	f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
 	end(t, task, Merged)

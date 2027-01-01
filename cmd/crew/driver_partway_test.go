@@ -191,7 +191,6 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(asks))
 			f.leaveAReturnedCall(t, task, a, false)
@@ -238,7 +237,6 @@ func TestDriverReadsACallAgainstTheStepItWasMadeIn(t *testing.T) {
 // An exhale's counts are held to what it committed under the driver that died.
 func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, worker.Exhaling{})
 	f.leaveAReturnedCall(t, task, takingTurns(t, func() string {
 		gitRepo{t, task.Worktree()}.commit("simplify")
@@ -336,8 +334,6 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 					endAtCleanup(t, a)
 					waitForGroup(t, a.started[0].Group)
 				}
-			} else {
-				nothingLeftRunning(t)
 			}
 			f.leaveACall(t, task, a, untilLeft)
 			if err := f.driveWith(task, a); err != nil {
@@ -380,7 +376,6 @@ func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, step)
 			a := watched(t, agenttest.ReturnsThenAgain(foundNone, foundOne, done), agenttest.Returns(asks))
 			f.leaveAReturnedCall(t, task, a, false)
@@ -436,7 +431,6 @@ func TestDriverMakesACallThatNeverStarted(t *testing.T) {
 	} {
 		t.Run(step.Name(), func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, step)
 			a := watched(t, agenttest.Returns(asks))
 			a.starting = func(agent.Spec) error { runtime.Goexit(); return nil }
@@ -479,7 +473,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(asks))
 			f.leaveACall(t, task, a, func() { <-a.exited })
@@ -488,7 +482,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 			if want := "with no end on record for its call " + onlyStarted(t, task) + ", since " + c.why; err == nil || !strings.HasSuffix(err.Error(), want) {
 				t.Errorf("the driver says %v, want it to end %s", err, want)
 			}
-			nothingLeftRunning(t)
+			nothingLeftRunning()
 			if err := f.driveWith(task, a); err != nil {
 				t.Fatal(err)
 			}
@@ -517,7 +511,7 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			last := "" // what the driver to stop does last
 			stopAfter := func(did string) {
 				if did == last {
@@ -597,7 +591,7 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			watchSoon(t)
 			if c.works {
 				callGroupRunning = func(proc.Group) ([]int, error) { return []int{42}, nil }
@@ -640,7 +634,7 @@ func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			running := []int{42}
 			callGroupRunning = func(proc.Group) ([]int, error) { return running, nil }
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { running = nil; return nil, nil }
@@ -667,7 +661,6 @@ func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
 // that still makes its move, so it stays open until a driver can read it.
 func TestDriverKeepsAPausedProjectsCallItCantRead(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundOne))
 	f.leaveAReturnedCall(t, task, a, false)
@@ -707,7 +700,7 @@ func TestDriverRecordsWhatAPickedUpCallSpent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			callGroupRunning = func(proc.Group) ([]int, error) { return c.runs, nil }
 			task := f.taskAt(t, step, "model: opus")
 			a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
@@ -791,7 +784,6 @@ func TestDriverTellsAPickedUpCallsSessionGoneCold(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, step)
 			started := time.Now().Add(-5 * time.Hour)
 			called := Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Session: worked, Fresh: true, Worker: true,
@@ -829,7 +821,7 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	task := f.taskAt(t, step)
 	left := add(t, task, Record{At: time.Now().Add(-3 * time.Hour), Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
 	a := watched(t, agenttest.Returns(asks))
-	nothingLeftRunning(t)
+	ownGroupCalls(t)
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { t.Error("it ends a group here"); return nil, nil }
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
@@ -901,7 +893,6 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task, wt, _ := f.leftElsewhere(t, step)
 			c.since(t, f, wt)
 			here, origins := wt.git("rev-parse", "HEAD"), f.originsBranch(t)
@@ -951,7 +942,6 @@ func TestDriverPicksUpACallFromAnotherHostWithOriginOutOfReach(t *testing.T) {
 	for name, commits := range map[string]bool{"the next call commits nothing": false, "the next call commits": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task, wt, started := f.leftElsewhere(t, worker.AddressingObserver{})
 			f.pushFromElsewhere(t, testBranch, "theirs.txt", "theirs")
 			theirs := f.originsBranch(t)

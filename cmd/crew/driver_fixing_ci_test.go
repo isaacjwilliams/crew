@@ -566,7 +566,6 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 // A call that was at work when its driver died is carried on by the step's next
 // call, which is told of the red CI again and that one was cut short.
 func TestACutShortCallOnRedCIIsCarriedOn(t *testing.T) {
-	nothingLeftRunning(t)
 	f, task, _, red := redTask(t)
 	a := watched(t, agenttest.Exits())
 	a.during = func() {

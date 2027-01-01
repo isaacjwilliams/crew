@@ -40,9 +40,9 @@ func TestLiveChecksRunAtOnce(t *testing.T) {
 // time limit, and nothing is left of any: no process, no scratch directory.
 func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	requireGroups(t)
-	path := os.Getenv("PATH")
 	f := newTestCrew(t, "git")
-	t.Setenv("PATH", path) // for systemd-run, which puts a call in its group
+	files := func() string { return gitOut(t, f.Home, "status", "--porcelain", "--ignored") }
+	before := files()
 	pidsFile := filepath.Join(t.TempDir(), "pids")
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)
@@ -82,8 +82,8 @@ func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	}
 	nothingLeftIn(t, temp)
 	nothingLeftIn(t, os.Getenv("HOME"))
-	if changed := gitOut(t, f.Home, "status", "--porcelain", "--ignored"); changed != "" {
-		t.Errorf("the crew home changed:\n%s", changed)
+	if after := files(); after != before {
+		t.Errorf("the crew home changed from:\n%s\nto:\n%s", before, after)
 	}
 }
 
@@ -96,6 +96,7 @@ var (
 
 // The live checks fail together when any one fails, and pass when none does.
 func TestLiveChecksFailWhenOneFails(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	for _, tc := range []struct {
 		name   string

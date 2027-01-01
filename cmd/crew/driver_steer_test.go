@@ -102,8 +102,10 @@ func onceRecorded(t *testing.T, kind string, then func()) {
 }
 
 // onceGroupEnded has then run, once, as soon as crew has ended a call's group.
-func onceGroupEnded(then func()) {
-	end := endCallGroup // testCrewIn puts it back
+func onceGroupEnded(t *testing.T, then func()) {
+	t.Helper()
+	ownGroupCalls(t)
+	end := endCallGroup
 	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
 		left, err := end(g, grace)
 		endCallGroup = end
@@ -239,7 +241,7 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 			task := f.taskAt(t, step)
 			outcome := agenttest.Holds()
 			if c.worksOn {
-				outcome = agenttest.ReturnsThenAgain(foundNone, foundNone, groupEnds())
+				outcome = agenttest.ReturnsThenAgain(foundNone, foundNone, groupEnds(t))
 			}
 			a := watched(t, outcome)
 			a.interrupt = c.interrupt
@@ -276,9 +278,8 @@ func TestAStopEndsACallThatDoesntExitByItself(t *testing.T) {
 // A stop ends a call once the turn it interrupted has ended, even when crew reads that
 // end together with the start of another turn, on a note the call still held.
 func TestAStopDoesntWaitForATurnOnANote(t *testing.T) {
-	nothingLeftRunning(t)
 	ended := false
-	onceGroupEnded(func() { ended = true })
+	onceGroupEnded(t, func() { ended = true })
 	a := &scripted{reads: [][]agent.Event{
 		{agent.TurnBegan{}, agent.TurnEnded{}, agent.TurnBegan{}, agent.Queued{ID: "a"}},
 		{agent.TurnEnded{Return: agent.Return{Err: agent.ErrInterrupted}}, agent.Taken{ID: "a"}, agent.TurnBegan{}},
@@ -300,9 +301,10 @@ func TestAStopDoesntWaitForATurnOnANote(t *testing.T) {
 
 // groupEnds is closed once crew has ended a call's group: the fake's subagent, which
 // is no process, works until then.
-func groupEnds() <-chan struct{} {
+func groupEnds(t *testing.T) <-chan struct{} {
+	t.Helper()
 	ended := make(chan struct{})
-	onceGroupEnded(func() { close(ended) })
+	onceGroupEnded(t, func() { close(ended) })
 	return ended
 }
 
@@ -314,7 +316,7 @@ func TestAStoppedTaskStaysStoppedWhenItsDriverDies(t *testing.T) {
 			a.interrupt = func() error { die(); return nil }
 		},
 		"once the call's processes have ended": func(_ *testing.T, _ *watchedAgent, die func()) {
-			onceGroupEnded(die)
+			onceGroupEnded(t, die)
 		},
 		"once the call's end is on record": func(t *testing.T, _ *watchedAgent, die func()) {
 			onceRecorded(t, "call_ended", die)
@@ -453,7 +455,7 @@ func TestAStopOfACallThatADriverPickedUp(t *testing.T) {
 			task := f.taskAt(t, step)
 			outcome := agenttest.Returns(foundOne)
 			if c.stillWorks {
-				outcome = agenttest.ReturnsThenAgain(foundOne, foundOne, groupEnds())
+				outcome = agenttest.ReturnsThenAgain(foundOne, foundOne, groupEnds(t))
 			}
 			a := watched(t, outcome)
 			f.leaveAReturnedCall(t, task, a, c.stillWorks)
@@ -963,8 +965,9 @@ func TestAStopIsRefusedUntilADoneCallsReturnIsTaken(t *testing.T) {
 		breaks func(t *testing.T, f testCrew, task Task) (mend func())
 		reply  func(t *testing.T, task Task) string
 	}{
-		"what it left still runs": {func(*testing.T, testCrew, Task) func() {
-			end := endCallGroup // testCrewIn puts it back
+		"what it left still runs": {func(t *testing.T, _ testCrew, _ Task) func() {
+			ownGroupCalls(t)
+			end := endCallGroup
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			return func() { endCallGroup = end }
 		}, func(t *testing.T, task Task) string {
@@ -1019,7 +1022,8 @@ func TestAStopDropsTheReturnOfACallThatStillWorks(t *testing.T) {
 	works := make(chan struct{})
 	a := watched(t, agenttest.ReturnsThenAgain(foundOne, foundOne, works), agenttest.Returns(asks))
 	f.leaveAReturnedCall(t, task, a, true)
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil } // testCrewIn puts it back
+	ownGroupCalls(t)
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
 	wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, step)+endedLeft(t, task))
 	wantMoves(t, task, moveStop)
 
@@ -1116,7 +1120,8 @@ func TestAStopNamesWhatStillRuns(t *testing.T) {
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.Exits(), agenttest.Returns(asks))
 	f.leaveACall(t, task, a, func() { <-a.exited })
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+	ownGroupCalls(t)
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 
 	why := task.ID() + " stays at stopped, with no end on record for its call " + firstCall(t, task) +
 		", since crew couldn't end all it started: processes [42] still run"
@@ -1156,11 +1161,11 @@ func TestAStopNamesWhatStillRunsOfTheRunningCall(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
+			ownGroupCalls(t)
 			watchSoon(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome)
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // nothingLeftRunning puts it back
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			var reply func() string
 			stop := func() { reply = f.orders(t, task, doStop) }
 			if c.done {
@@ -1222,7 +1227,6 @@ func (c *codexProcess) wantEnded(t *testing.T) {
 // group has ended. So it has by then, even when Codex exited by itself.
 func TestCodexsProcessGroupHasEndedOnceItsRunHasOnRecord(t *testing.T) {
 	f, task := taskToReview(t, "yes")
-	t.Setenv("PATH", goTestPath)
 	onlyOnPath(t, "git", "sh", "sleep")
 	codex := &codexProcess{fakes: f.fakes, exits: true}
 	f.tools = tools{toolset: codex}
@@ -1380,7 +1384,6 @@ func TestSteeringATaskWhoseWorktreeIsntHere(t *testing.T) {
 // then, but it's answered once.
 func TestAStopThatPicksUpACallIsAnsweredOnce(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, worker.AddressingObserver{})
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() {})

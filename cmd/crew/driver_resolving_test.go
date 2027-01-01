@@ -260,7 +260,6 @@ func TestAWrongResolutionIsRefusedUpToTheLimit(t *testing.T) {
 // crew recorded the red CI before it, each up to a hand-over and each once. The evidence
 // is gathered again once the conflict is settled.
 func TestAConflictAndRedCITogetherAreTakenUpOnceEach(t *testing.T) {
-	nothingLeftRunning(t)
 	f, task, wt := withUserTask(t)
 	f.fakes.gh.Login = "crewbot"
 	conflictingBase(t, f)
@@ -298,7 +297,6 @@ func (f testCrew) wantMovedOntoMain(t *testing.T, task Task, old string) func() 
 // settlings are the ways a task comes to such a conflict.
 var settlings = map[string]func(t *testing.T) settling{
 	"a round": func(t *testing.T) settling {
-		nothingLeftRunning(t)
 		f, task, wt := withUserTask(t)
 		conflictingBase(t, f)
 		conflictRound(t, task, 1, "main")
@@ -321,7 +319,6 @@ var settlings = map[string]func(t *testing.T) settling{
 		return settling{f, task, worker.Resolving{}, []string{"resolving", "handing-over", "gathering-evidence"}, f.wantMovedOntoMain(t, task, old)}
 	},
 	"a restack": func(t *testing.T) settling {
-		nothingLeftRunning(t)
 		f, task, _ := handedOverOnAParent(t)
 		old := task.Get("base_sha")
 		squashedDifferently(t, f)

@@ -39,6 +39,7 @@ func TestDoctorRefusesAnOptionItDoesntKnow(t *testing.T) {
 // Code's trust prompt would, so that every required setup check passes.
 func installed(t *testing.T, f testCrew) {
 	t.Helper()
+	ownHome(t)
 	onlyOnPath(t, "git", "curl")
 	home, _ := os.UserHomeDir()
 	writeFile(t, f.Crew, version+"\n", "VERSION")
@@ -64,7 +65,6 @@ func installed(t *testing.T, f testCrew) {
 	}
 	writeFile(t, f.Crew, "{}\n", "lead", ".claude", "settings.local.json")
 	writeFile(t, f.Crew, fmt.Sprintln(ledgerFormat), "projects", "p", "ledger-format")
-	writeFile(t, f.Crew, "REPO="+f.repo+"\n", "projects", "p", "local.env")
 	trust := `{"projects": {"` + f.Settings["WORK_ROOT"] + `": {"hasTrustDialogAccepted": true}}}`
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(trust), 0o644); err != nil {
 		t.Fatal(err)
@@ -187,6 +187,7 @@ func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnTheseVersions(t *testin
 		{"passed on another of each", checkedVersions{"2.1.300", "0.40.0"}, otherClaude + otherCrew + run},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ownHome(t)
 			f := newTestCrew(t, "git")
 			f.fakes.claude.Version = "2.1.333"
 			writeFile(t, f.Crew, "0.41.0\n", "VERSION")
@@ -219,6 +220,7 @@ func TestPlainDoctorRemindsOfTheLiveChecksUntilTheyPassOnTheseVersions(t *testin
 // Only a run in which every live check passed quiets the reminder: a run with
 // a failure leaves it as it was.
 func TestTheLiveChecksRememberOnlyVersionsTheyAllPassedOn(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	f.fakes.claude.Version = "2.1.333"
 	writeFile(t, f.Crew, "0.41.0\n", "VERSION")
@@ -259,6 +261,7 @@ func TestDoctorChecksTheServicesTurnedOn(t *testing.T) {
 // With the flag, doctor fails when its setup does, though every live check
 // passed.
 func TestDoctorWithAgentsFailsWhenItsSetupFails(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	printed := watchTerminal(t)
 	err := f.doctorWithAgents([]liveCheck{passingCheck})

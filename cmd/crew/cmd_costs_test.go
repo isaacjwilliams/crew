@@ -701,6 +701,7 @@ func TestTranscriptFolderCutsAndHashesWhatPassesTwoHundredCharacters(t *testing.
 // crew costs.
 func costsFixture(t *testing.T) (testCrew, []string) {
 	t.Helper()
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=git\n", "projects", "q", "project.env")
 	at := func(s string) time.Time { return costsDay(t, s) }

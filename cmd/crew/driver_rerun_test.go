@@ -81,7 +81,6 @@ type made struct {
 // usage limit that stopped the driver is lifted. It gives back the calls made.
 func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...string) []made {
 	t.Helper()
-	nothingLeftRunning(t)
 	a := watched(t)
 	calls, stopped := 0, false
 	a.starting = func(agent.Spec) error {

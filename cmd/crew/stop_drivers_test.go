@@ -249,7 +249,8 @@ func TestPauseAndUpgradeFailWhileACallWontEnd(t *testing.T) {
 			task := f.taskAt(t, step)
 			a := watched(t, agenttest.Exits())
 			f.leaveACall(t, task, a, func() { <-a.exited })
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+			ownGroupCalls(t)
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			want := task.ID() + " stays at " + step.Name() + ", with no end on record for its call " + firstCall(t, task) +
 				", since crew couldn't end all it started: processes [42] still run"
 			if err := c.command(f.Crew); err == nil || err.Error() != want {
@@ -474,7 +475,8 @@ func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
 			ends := endCallGroup
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+			ownGroupCalls(t)
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 
 			said := watchTerminal(t)
 			err := c.command(f.Crew)

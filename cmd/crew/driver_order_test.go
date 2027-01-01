@@ -279,7 +279,6 @@ var madeUp = regexp.MustCompile(`\b([0-9a-f]{40}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0
 // made meanwhile has the time it was made.
 func (c clockCase) run(t *testing.T, ahead time.Duration) string {
 	t.Helper()
-	nothingLeftRunning(t)
 	a := watched(t, c.calls...)
 	f, task := c.ready(t, a)
 	dateAhead(t, task, ahead, currentStep)

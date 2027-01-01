@@ -100,7 +100,7 @@ func TestANoteSentIntoACall(t *testing.T) {
 			first, taken := agenttest.Holds(), 0
 			ended, next := callDied, told(step, cutShortTold)
 			if c.takesIn {
-				first, taken = agenttest.ReturnsThenAgain(asks, `{"result":{}}`, groupEnds()), 1
+				first, taken = agenttest.ReturnsThenAgain(asks, `{"result":{}}`, groupEnds(t)), 1
 				ended, next = callRefused, refusalTold(noResult)
 			}
 			a := watched(t, first, agenttest.Returns(asks))
@@ -168,7 +168,6 @@ func TestACallTakesInOneOfTwoNotes(t *testing.T) {
 func TestATakenNoteThatCantGoOnRecord(t *testing.T) {
 	step := worker.AddressingObserver{}
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
 	f.steerNow(task, a, doNote, testNote)
@@ -211,7 +210,6 @@ func TestANoteInThePromptOfACallLeftByItsDriver(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.first, agenttest.Returns(asks))
 			f.steerNow(task, a, doNote, testNote)
@@ -293,7 +291,7 @@ func TestAReleaseAfterACallThatTookANoteIn(t *testing.T) {
 			allowGroups(t)
 			recordSteps(t)
 			task := f.taskAt(t, step)
-			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)))
 			a.during = func() {
 				runInGroup(t, a.started[0].Group)
 				f.orders(t, task, doNote, testNote)
@@ -392,7 +390,6 @@ func TestANoteWhileASideCallRuns(t *testing.T) {
 			swapReading(f, func(s worker.JudgingResolution) reading {
 				return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{moveNeedsReview, s.NeedsReview(r)} })
 			})
-			nothingLeftRunning(t)
 			task := f.task(t)
 			head := worker.Commit(gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD"))
 			f.enter(t, task, worker.ResolvingRestack{Conflict: worker.Conflict{Was: head}})
@@ -533,7 +530,6 @@ func TestANoteWhileOnlyCodexRuns(t *testing.T) {
 func TestANoteNowKeepsTheReturnADeadDriverLeft(t *testing.T) {
 	step := worker.AddressingObserver{}
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	recordSteps(t)
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
@@ -565,7 +561,7 @@ func TestANoteNowStopsTheWorkersCall(t *testing.T) {
 			steps := recordSteps(t)
 			task := f.taskAt(t, step)
 			// A driver waits for a call another left only once that has returned.
-			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()), agenttest.Returns(asks))
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)), agenttest.Returns(asks))
 			if c.left {
 				f.leaveAReturnedCall(t, task, a, true)
 				runInGroup(t, a.started[0].Group)
@@ -638,7 +634,6 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			recordSteps(t)
 			task, a := f.taskAt(t, c.at), watched(t)
 			drive := func(returns string) {
@@ -729,7 +724,7 @@ func TestANoteThatsRefused(t *testing.T) {
 			task := f.taskAt(t, c.at)
 			a := watched(t)
 			if c.open {
-				a.Then(agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
+				a.Then(agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)))
 				f.leaveAReturnedCall(t, task, a, true)
 				runInGroup(t, a.started[0].Group)
 			}

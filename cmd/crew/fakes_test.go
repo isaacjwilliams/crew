@@ -32,8 +32,9 @@ import (
 // testCrew is a home that runs the crew, with a git repo of its own, and
 // project p cloned at repo: its origin is a bare repo holding main and the
 // task's branch, agent/task, and its worktrees go under work. Fakes stand in
-// for claude, gh and wt, and PATH holds git alone, so a command crew runs
-// without the fakes fails the test.
+// for claude, gh and wt. PATH holds git alone (cutOffFromTheMachine), so a
+// command crew runs without the fakes fails the test. A testCrew sets nothing
+// that other tests share, so a test that has one can run in parallel.
 type testCrew struct {
 	*Crew
 	origin, repo, work string
@@ -61,20 +62,9 @@ func newTestCrewIn(t *testing.T, dir, tool string) testCrew {
 }
 
 // testCrewIn is the testCrew whose files are under dir, or will be, with fakes
-// and an environment of its own.
+// of its own.
 func testCrewIn(t *testing.T, dir string) testCrew {
 	t.Helper()
-	onlyOnPath(t, "git")
-	nothingLeftRunning(t) // git alone can't say what a call left
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("CREW_TEST_DIR", dir)
-	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
-		t.Setenv(k, "t")
-	}
-	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
-		t.Setenv(k, "t@t")
-	}
 	fakes := newFakes(t)
 	return testCrew{
 		Crew:   &Crew{Home: filepath.Join(dir, "home"), Host: "here", tools: tools{toolset: fakes}},
@@ -95,20 +85,21 @@ func (f testCrew) readSettings(t *testing.T) {
 
 // startingFiles holds the home, origin and the clone of it that every testCrew
 // starts with, in a directory for each worktree tool, made by the first test
-// that needs them. TestMain removes them.
-var startingFiles = map[string]string{}
+// that needs them.
+var startingFiles = struct {
+	sync.Mutex
+	dirs map[string]string
+}{dirs: map[string]string{}}
 
 // copyStartingFiles copies the startingFiles for tool to f's own. Making them
 // takes a dozen git processes, and starting processes is what's slow on a Mac.
 func copyStartingFiles(t *testing.T, f testCrew, tool string) {
 	t.Helper()
-	if startingFiles[tool] == "" {
-		startingFiles[tool] = makeStartingFiles(t, tool)
-	}
-	from, to := startingFiles[tool], filepath.Dir(f.Home)
+	from, to := startingFilesFor(t, tool), filepath.Dir(f.Home)
 	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\n", "projects", "p", "local.env")
 	// The clone names its origin by path.
 	config := filepath.Join(f.repo, ".git", "config")
 	b, err := os.ReadFile(config)
@@ -120,11 +111,22 @@ func copyStartingFiles(t *testing.T, f testCrew, tool string) {
 	}
 }
 
+// startingFilesFor is the directory that holds the startingFiles for tool.
+func startingFilesFor(t *testing.T, tool string) string {
+	t.Helper()
+	startingFiles.Lock()
+	defer startingFiles.Unlock()
+	if startingFiles.dirs[tool] == "" {
+		startingFiles.dirs[tool] = makeStartingFiles(t, tool)
+	}
+	return startingFiles.dirs[tool]
+}
+
 // makeStartingFiles makes the startingFiles for tool, and returns the directory
 // they're in.
 func makeStartingFiles(t *testing.T, tool string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "crew-starting-files")
+	dir, err := os.MkdirTemp(sharedDir, "starting-files")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,8 +138,9 @@ func makeStartingFiles(t *testing.T, tool string) string {
 	writeFile(t, c, string(defaults), "config", "defaults.env")
 	writeFile(t, c, "{}\n", "config", "worker-settings.json")
 	writeFile(t, c, "here\n", "host")
-	// testCrewIn sets CREW_TEST_DIR to each test's own directory.
-	writeFile(t, c, "REPO=$CREW_TEST_DIR/repo\nWORK_ROOT=$CREW_TEST_DIR/work\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
+	// Each copy gets a local.env, which says where its own repo is (copyStartingFiles).
+	writeFile(t, c, "projects/*/local.env\n", ".gitignore")
+	writeFile(t, c, "DEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
 	// With no template there are no sample hooks to copy.
 	runIn(t, c.Home, "git", "init", "-q", "--template=")
 	runIn(t, c.Home, "git", "add", "-A")
@@ -156,15 +159,22 @@ func makeStartingFiles(t *testing.T, tool string) string {
 	return dir
 }
 
-// goTestPath is the PATH go test ran with.
-var goTestPath = os.Getenv("PATH")
+// The PATH and HOME go test ran with, before TestMain set the tests' own.
+var goTestPath, goTestHome = os.Getenv("PATH"), os.Getenv("HOME")
+
+// allOnPath gives t every command that go test itself could find, for a test
+// that runs real ones besides git.
+func allOnPath(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", goTestPath)
+}
 
 // onlyOnPath leaves cmds the only commands on PATH, so crew finds no claude,
 // gh or wt but the fakes. It finds them on the PATH go test ran with, so a
 // test may keep more commands than a helper it calls did.
 func onlyOnPath(t *testing.T, cmds ...string) {
 	t.Helper()
-	t.Setenv("PATH", goTestPath)
+	allOnPath(t)
 	bin := t.TempDir()
 	for _, cmd := range cmds {
 		path, err := exec.LookPath(cmd)
@@ -176,6 +186,14 @@ func onlyOnPath(t *testing.T, cmds ...string) {
 		}
 	}
 	t.Setenv("PATH", bin)
+}
+
+// ownHome gives t a HOME and a directory of Claude Code's of its own, which it
+// can write in: those every other test shares stay empty.
+func ownHome(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 }
 
 // callLog is the command lines run in a test, by crew or by the test itself:

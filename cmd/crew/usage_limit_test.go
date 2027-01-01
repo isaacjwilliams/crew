@@ -114,10 +114,10 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			first := f.taskAt(t, worker.AddressingObserver{})
 			second := f.taskIn(t, "p", "002-second", worker.Observing{})
 			writeFile(t, f.Crew, contents(t, Doc{Path: f.path("projects", "p", "project.env")}), "projects", "q", "project.env")
+			writeFile(t, f.Crew, contents(t, Doc{Path: f.path("projects", "p", "local.env")}), "projects", "q", "local.env")
 			elsewhere := f.taskIn(t, "q", "003-elsewhere", worker.Observing{})
 
 			firstAgent := watched(t, agenttest.EndsWith(limit.UsageLimit), agenttest.EndsWith(limit.UsageLimit), agenttest.Returns(asks))

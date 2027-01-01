@@ -16,7 +16,6 @@ import (
 // baseCheckedTask is handedOverOnAParent's task, with its PR open or none opened yet.
 func baseCheckedTask(t *testing.T, withPR bool) (testCrew, Task) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f, task, _ := handedOverOnAParent(t)
 	if !withPR {
 		f.fakes.gh.PRs = nil

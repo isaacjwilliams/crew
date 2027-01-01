@@ -623,7 +623,6 @@ func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := addressingTask(t, nil, everyKind[0])
-			nothingLeftRunning(t)
 			before := len(recordsAfter(t, task, 0))
 			var other string
 			commits := func() { other = wt.commit("Try a lock", "lock.go", "package a\n") }
@@ -675,7 +674,6 @@ func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
 // stopped, with no call of its own.
 func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
 	f, task, wt := addressingTask(t, nil, everyKind[0])
-	nothingLeftRunning(t)
 	f.stopsAtReviewing()
 	before := len(recordsAfter(t, task, 0))
 	a := takingTurns(t, func() string {

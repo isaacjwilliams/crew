@@ -14,9 +14,11 @@ var groupTools = []string{"systemd-run", "systemctl"}
 // reached, as on a CI runner whose user has no systemd of their own. It runs
 // systemd-run itself rather than a group's Command, so a broken Command fails
 // the tests instead of skipping them. Where a login would have said where the
-// user's systemd is and nothing has, it looks where a login puts it.
+// user's systemd is and nothing has, it looks where a login puts it. It gives
+// t every command on PATH, for the group and what t runs in it.
 func requireGroups(t *testing.T) {
 	t.Helper()
+	allOnPath(t)
 	probe := exec.Command("systemd-run", "--user", "--scope", "--collect", "--quiet", "--expand-environment=no", "--", "true")
 	if os.Getenv("XDG_RUNTIME_DIR") == "" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
 		probe.Env = append(os.Environ(), fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))

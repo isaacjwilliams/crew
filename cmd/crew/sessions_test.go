@@ -41,11 +41,8 @@ func TestTurnEndedReadsTheSessionTranscript(t *testing.T) {
 // transcript under CLAUDE_CONFIG_DIR.
 func listingCrew(t *testing.T, jobs []fakeJob, transcripts map[string]string) *Crew {
 	t.Helper()
-	onlyOnPath(t, "git")
-	config := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	dir := filepath.Join(config, "projects", "-home-me-work")
+	ownHome(t)
+	dir := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-home-me-work")
 	os.MkdirAll(dir, 0o755)
 	for session, content := range transcripts {
 		os.WriteFile(filepath.Join(dir, session+".jsonl"), []byte(content), 0o644)
@@ -127,7 +124,6 @@ func checkClaudesEnv(t *testing.T, c *Crew, env []string) {
 // Stopping jobs waits about 10 seconds in all for their processes to close,
 // then gives up on those still open.
 func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {
-	onlyOnPath(t, "git")
 	fakes := newFakes(t)
 	fakes.claude.Jobs = []fakeJob{
 		{ID: "stops", State: "done", Status: "idle", SessionID: "stops-s", Open: true},
@@ -468,7 +464,6 @@ func TestAgentFilesAreTheAgentsOwnEverySubagentsAndItsProcedures(t *testing.T) {
 	}
 	writeFile(t, c, "# Goals", "procedures/goals.md")
 	writeFile(t, c, "# Splitting", "procedures/shared/splitting.md")
-	t.Setenv("HOME", t.TempDir())
 	installed := installedAgents()
 	shared := c.path("procedures/shared/splitting.md")
 	want := []string{installed + "/goal-lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared}

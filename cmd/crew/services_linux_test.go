@@ -20,10 +20,11 @@ func failedTickRun(result string, status int) string {
 		result, status, systemdTime(3*time.Minute))
 }
 
-// installTickTimer puts the tick's timer where crew install does, in the
-// test's HOME, so status asks systemd of it.
+// installTickTimer puts the tick's timer where crew install does, in a HOME of
+// t's own, so status asks systemd of it.
 func installTickTimer(t *testing.T) {
 	t.Helper()
+	ownHome(t)
 	timer := unitFile(tickTimerUnit)
 	if err := os.MkdirAll(filepath.Dir(timer), 0o755); err != nil {
 		t.Fatal(err)

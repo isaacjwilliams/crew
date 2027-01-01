@@ -535,7 +535,6 @@ func TestAStopWhileThePiecesAreTakenAsksTheLeadOnce(t *testing.T) {
 	}
 	for stop, at := range stops {
 		t.Run(stop, func(t *testing.T) {
-			nothingLeftRunning(t)
 			f, task, _, _ := splitProposed(t, "yes")
 			f.comments(t, task, 6, "Take them.", inAMinute())
 			a := takingTurns(t, func() string {

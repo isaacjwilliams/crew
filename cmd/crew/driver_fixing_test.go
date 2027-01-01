@@ -229,7 +229,6 @@ func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 // finds the first's commits on the branch, and may return them as the fix.
 func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
 	f, task, wt := fixingTask(t, false)
-	nothingLeftRunning(t)
 	before := len(recordsAfter(t, task, 0))
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() {

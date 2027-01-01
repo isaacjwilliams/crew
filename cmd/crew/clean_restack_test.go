@@ -33,7 +33,7 @@ const (
 func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	t.Helper()
 	startingStack.once.Do(func() {
-		dir, err := os.MkdirTemp("", "crew-starting-stack")
+		dir, err := os.MkdirTemp(sharedDir, "starting-stack")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,8 +64,7 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 }
 
 // startingStack is what handedOverOnAParent starts each test with: the files
-// under dir/kept, and the PR, which is nil until they're made. TestMain removes
-// dir.
+// under dir/kept, and the PR, which is nil until they're made.
 var startingStack struct {
 	once sync.Once
 	dir  string

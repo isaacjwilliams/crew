@@ -23,7 +23,6 @@ import (
 // own that origin has. Codex reviews it too when codex is "yes".
 func taskToReview(t *testing.T, codex string) (testCrew, Task) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f := newTestCrew(t, "git")
 	f.fakes.onSleep = time.Sleep // the reviewers take turns at the ledger lock
 	f.setting(t, "CODEX_REVIEW="+codex)
@@ -687,7 +686,8 @@ func TestNoReviewerStartsWhileItsProjectIsPaused(t *testing.T) {
 func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
 	f, task := taskToReview(t, "no")
 	ended := 0
-	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) { // taskToReview puts it back
+	ownGroupCalls(t)
+	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) {
 		ended++
 		if g.Dir != reviewCopy(task, reviewerClaude) || !exists(g.Dir) || len(callEnds(t, task)) > 0 {
 			t.Errorf("crew ended what ran in %s, want the reviewer's, with its copy there and no report on record", g.Dir)
@@ -703,7 +703,8 @@ func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
 // stays.
 func TestAReviewersCopyStaysWhileItMayStillRun(t *testing.T) {
 	f, task := taskToReview(t, "no")
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, errors.New("no answer") } // taskToReview puts it back
+	ownGroupCalls(t)
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, errors.New("no answer") }
 	if _, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), ""); err == nil || !exists(reviewCopy(task, reviewerClaude)) {
 		t.Errorf("the review = %v, want it to fail and leave the reviewer's copy", err)
 	}

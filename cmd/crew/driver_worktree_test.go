@@ -165,7 +165,6 @@ func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := c.task(t, f)
 			if c.unpushed {
 				gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
@@ -672,7 +671,6 @@ func TestDriverLeavesAWorktreeThatsHereAsItIs(t *testing.T) {
 // the branch, so the worktree comes back before the return is taken.
 func TestDriverMakesTheWorktreeBeforeItTakesAReturnAnotherLeft(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.enter(t, implemented(t, f.task(t)), worker.Exhaling{})
 	f.leaveAReturnedCall(t, task, takingTurns(t, func() string {
 		gitRepo{t, f.worktree()}.commit("simplify")

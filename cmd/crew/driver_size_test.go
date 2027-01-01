@@ -272,7 +272,6 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 			},
 		} {
 			t.Run(name+", "+fetcher, func(t *testing.T) {
-				nothingLeftRunning(t)
 				f, task, _ := handedOverOnAParent(t)
 				f.setting(t, "MAX_PR_LINES=2")
 				wantOwnSize(t, task)
@@ -308,7 +307,6 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 // With the parent's branch gone and no base_sha, nothing says where the task's
 // own work starts.
 func TestDriverCountsNoSizeWithNothingToSayWhereTheWorkStarts(t *testing.T) {
-	nothingLeftRunning(t)
 	f, task, _ := handedOverOnAParent(t)
 	parentSquashMerged(t, f)
 	gitRepo{t, f.repo}.git("fetch", "-q", "--prune", "origin")

@@ -143,8 +143,6 @@ func TestWaitingOnUserWording(t *testing.T) {
 // memory suggestion. The goal's task in flight has a call running.
 func statusLedger(t *testing.T) *Crew {
 	t.Helper()
-	onlyOnPath(t, "git")
-	t.Setenv("HOME", t.TempDir())
 	fakes := newFakes(t)
 	fakes.gh.Down = true
 	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3", "GOAL_MAX_IN_FLIGHT": "2"}, tools: tools{toolset: fakes}}

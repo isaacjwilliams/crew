@@ -536,7 +536,6 @@ func TestACommitMadeDuringACleanReviewIsReviewed(t *testing.T) {
 // they release it.
 func TestACommitIsReviewedAfterAStop(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, worker.GatheringEvidence{})
 	a := watched(t, agenttest.Exits(), agenttest.EndsWith(limitOver))
 	f.leaveACall(t, task, a, func() { gitRepo{t, task.Worktree()}.commit("a fix", "b.go", "package a\n") })

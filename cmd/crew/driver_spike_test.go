@@ -103,7 +103,6 @@ func TestDriverRefusesASpikesReturn(t *testing.T) {
 // the background after its turn, goes on until it returns for the last time.
 func TestDriverLetsASpikesCallRunPastItsTimeBox(t *testing.T) {
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.spikeAt(t)
 	if err := task.AppendToSection("## Plan", "Page through the API. Time box: one hour."); err != nil {
 		t.Fatal(err)

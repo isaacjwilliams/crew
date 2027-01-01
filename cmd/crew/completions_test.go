@@ -13,6 +13,7 @@ import (
 // so no ID comes from a real ledger. It skips the test where fish isn't installed.
 func fishCompletes(t *testing.T, line string) []string {
 	t.Helper()
+	allOnPath(t)
 	fish, err := exec.LookPath("fish")
 	if err != nil {
 		t.Skip("fish isn't installed")

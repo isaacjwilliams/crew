@@ -350,7 +350,6 @@ func TestTheLeadHearsOfUnreadCommitsNoSummaryNames(t *testing.T) {
 func TestARebaseLeavesTheUnreadCommitsNamedBySubject(t *testing.T) {
 	s := noteSettings[crewsWithSummary]
 	f, task, _ := handedOverOnAParent(t)
-	nothingLeftRunning(t)
 	f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
 	f.tells(t, s.settings)
 	f.setting(t, "CODEX_REVIEW=no")
@@ -400,7 +399,6 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 	})
 	t.Run("settled by a rebase", func(t *testing.T) {
 		f, task, _ := handedOverOnAParent(t)
-		nothingLeftRunning(t)
 		f.fakes.onSleep = time.Sleep // the reviewer's call waits its turn at the ledger lock
 		f.tells(t, s.settings)
 		f.setting(t, "CODEX_REVIEW=no")

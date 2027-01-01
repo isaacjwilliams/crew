@@ -70,7 +70,6 @@ func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
 			t.Errorf("when %s, summary = %q, want nothing", tc.name, got)
 		}
 	}
-	onlyOnPath(t, "git")
 	c := &Crew{Home: t.TempDir()}
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
 		t.Errorf("without claude installed, summary = %q, want nothing", got)

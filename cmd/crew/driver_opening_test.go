@@ -22,7 +22,6 @@ import (
 func openingTask(t *testing.T) (testCrew, Task) {
 	t.Helper()
 	f, task, sha := evidenceCrew(t)
-	nothingLeftRunning(t)
 	f.set(t, task, "risk", "medium", "pr_mode", "draft")
 	f.enter(t, task, worker.OpeningPR{})
 	f.recordAllButTheBody(t, task, sha)
@@ -155,7 +154,6 @@ func TestDriverOpensAStackedPROnItsBase(t *testing.T) {
 func openingStacked(t *testing.T) (testCrew, Task) {
 	t.Helper()
 	f, task, _ := handedOverOnAParent(t)
-	nothingLeftRunning(t)
 	f.stopsAtReviewing()
 	f.fakes.gh.PRs = nil
 	f.set(t, task, "pr", "", "pr_base", "", "pr_state", "", "status", "working", "auto_review", "")
@@ -626,7 +624,6 @@ func TestPRBodyHasTheTemplatesHeadings(t *testing.T) {
 // for the next one, which writes it. No PR opens, and no new review starts.
 func TestAnOpenPRsMissingTextIsRecorded(t *testing.T) {
 	f, task, sha := prTask(t)
-	nothingLeftRunning(t)
 	f.set(t, task, "auto_review", "")
 	f.enter(t, task, worker.HandingOver{})
 	f.recordAllButTheBody(t, task, sha)

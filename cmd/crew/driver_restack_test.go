@@ -314,7 +314,6 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 		for moved, move := range c.moves {
 			t.Run(blocker+", "+moved, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
-				nothingLeftRunning(t)
 				old, wt := task.Get("base_sha"), gitRepo{t, f.worktree()}
 				_, base := move(t, f)
 				restackBlockers[blocker].stop(t, f, base)

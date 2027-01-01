@@ -60,7 +60,6 @@ func withARound(t *testing.T) (testCrew, Task) {
 
 // withALeftCall is a task whose driver died after its call returned.
 func withALeftCall(t *testing.T) (testCrew, Task) {
-	nothingLeftRunning(t)
 	f, task := atStep(worker.Observing{})(t)
 	f.leaveAReturnedCall(t, task, watched(t, agenttest.Returns(foundNone)), false)
 	return f, task

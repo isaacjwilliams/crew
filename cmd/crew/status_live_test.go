@@ -1273,7 +1273,6 @@ func TestLiveStatusMarksWithoutColour(t *testing.T) {
 // A folded project's line is marked exactly when something in it waits on the
 // user: a row the text counts, or memory suggestions alone. Its words stay the text's.
 func TestLiveStatusMarksAFoldedProjectThatWaitsOnTheUser(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "3"}}
 	writeFile(t, c, "here\n", "host")
 	for _, p := range []string{"home", "pr", "question", "memory", "spike", "quiet"} {
@@ -3722,6 +3721,7 @@ func TestLiveStatusLeavesTheBrowserToAGhThatNeverAnswers(t *testing.T) {
 // for a process it leaves behind holding its output, as a browser gh starts
 // may. When the program fails, what it wrote on stderr is the error, whole.
 func TestRunOffScreenKeepsAProgramOffTheScreen(t *testing.T) {
+	allOnPath(t)
 	said := watchTerminal(t)
 	start := time.Now()
 	err := runOffScreen(tools{}, exec.Command("sh", "-c", "echo Opening the PR; echo in your browser >&2; sleep 5 &"), limit{after: time.Minute})

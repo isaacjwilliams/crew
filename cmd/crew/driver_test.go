@@ -493,7 +493,6 @@ func hold(t *testing.T, a *agenttest.Fake, session string) {
 // refused, cut short, or ask, each in turn: each later one resumes the session,
 // told only why crew refused the one before, or all of it after one cut short.
 func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
-	nothingLeftRunning(t)
 	first := len(testPrompt(worker.AddressingObserver{}.Name()))
 	refused := len(refusalTold(noResult))
 	again := len(told(worker.AddressingObserver{}, refusalTold(noResult), cutShortTold))
@@ -655,7 +654,6 @@ func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome
 	t.Helper()
 	from, _ := git(f.Home, "rev-parse", "HEAD")
 	before := len(recordsAfter(t, task, 0))
-	nothingLeftRunning(t)
 	a := watched(t, outcome)
 	a.starting = onlyOneStarts(a)
 	f.driveWith(task, a)
@@ -919,7 +917,6 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
 			a.exit = c.exit
@@ -1028,12 +1025,19 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 	}
 }
 
-// nothingLeftRunning has the driver find nothing running in a call's group,
-// with no systemd to ask.
-func nothingLeftRunning(t *testing.T) {
-	ends, running := endCallGroup, callGroupRunning
+// nothingLeftRunning has every driver find nothing running in a call's group, with no
+// systemd to ask. TestMain calls it, so that's what a test's driver finds unless the
+// test sets something else (ownGroupCalls, allowGroups).
+func nothingLeftRunning() {
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
 	callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil }
+}
+
+// ownGroupCalls lets t set endCallGroup and callGroupRunning: they're put back once it
+// ends. They're the whole process's, so t can't run in parallel.
+func ownGroupCalls(t *testing.T) {
+	t.Helper()
+	ends, running := endCallGroup, callGroupRunning
 	t.Cleanup(func() { endCallGroup, callGroupRunning = ends, running })
 }
 
@@ -1085,15 +1089,15 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 	}
 }
 
-// allowGroups lets a test with a testCrew, whose PATH holds git alone, run real
-// groups, and the fake agent's commands in them. It skips the test where they
+// allowGroups lets a test, whose PATH holds git alone, run real groups, and the
+// fake agent's commands in them. It skips the test where they
 // can't run.
 func allowGroups(t *testing.T) {
 	t.Helper()
-	t.Setenv("PATH", goTestPath)
 	requireGroups(t)
 	onlyOnPath(t, append([]string{"git", "sh", "perl", "sleep"}, groupTools...)...)
-	endCallGroup, callGroupRunning = proc.Group.End, proc.Group.Running // testCrewIn puts them back
+	ownGroupCalls(t)
+	endCallGroup, callGroupRunning = proc.Group.End, proc.Group.Running
 }
 
 // A call's end stays off the record while crew can't be sure nothing it

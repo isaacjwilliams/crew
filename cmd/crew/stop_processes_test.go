@@ -14,6 +14,7 @@ import (
 // processes are selected, and the timing of TERM and KILL, are tested in package
 // proc and in the e2e suite.
 func TestStopProcessesInSaysWhatItStopsAndKills(t *testing.T) {
+	allOnPath(t)
 	defaultGrace := termGrace
 	termGrace = 300 * time.Millisecond
 	t.Cleanup(func() { termGrace = defaultGrace })

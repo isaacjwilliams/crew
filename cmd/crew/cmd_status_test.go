@@ -277,7 +277,6 @@ func TestReportLines(t *testing.T) {
 // workers as listed, with two stacked tasks' branches not read yet.
 func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
 	repo := stackRepo(t, "agent/merged-parent", "agent/open-parent", "agent/108", "agent/207", "agent/206", "release", "agent/old")
 	c := &Crew{Home: t.TempDir(), Host: "here", Settings: Settings{"MAX_WORKERS": "9", "GOAL_MAX_IN_FLIGHT": "3", "AUTO_REVIEWS": "2", "DEFAULT_BRANCH": "main"}}
 	writeFile(t, c, "here\n", "host")

@@ -44,7 +44,6 @@ func ranReviews(t *testing.T, task Task, wt gitRepo, ran int) {
 // up to limit reviews, by Claude alone.
 func unreviewedTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
 	f.recordAll(t, task, sha)
