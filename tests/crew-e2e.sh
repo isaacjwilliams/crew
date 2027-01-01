@@ -183,7 +183,7 @@ evidence_commit() { crew show "$1" | sed -n -E 's/^### 1\..*\(on ([0-9a-f]+)\)$/
 # its PR body, the first time, then crew hand-over. A refusal fails the
 # suite, since the checks after it would run against a task that isn't pr-open.
 resumes() { grep -c -- "--resume" "$HOME/claude-calls.log"; }
-launches() { grep -c -- " --bg" "$HOME/claude-calls.log"; }
+launches() { grep -cE -- " --bg | --agent implementer " "$HOME/claude-calls.log"; }   # goal leads' sessions and workers' calls
 hand_over() {  # task: records evidence and, unless it has one, an automated review, since hand-over needs both
   local f wt; f=$(crew path "$1"); wt=$(crew get "$1" worktree)
   # The review hand_over records reads the branch's own commits, so a branch with none gets one first.
@@ -207,12 +207,8 @@ given_settings() {
            .hooks.PostToolUse |= map(select(.hooks[0].command | endswith(" pause --hook") | not))
            | if .hooks.PostToolUse == [] then del(.hooks.PostToolUse) else . end end' "$HOME/claude-settings.last"; }
 
-# A task in flight, and its worker, made here and not by crew dispatch: for every check that needs one but isn't
-# of dispatch itself, by hand or by the tick. So a change to dispatch touches only its own checks. A worker's
-# flags and fingerprint are crew's to work out, so a crew built with testdata/start_worker.go in it starts and
-# records the worker.
-jq -n --arg to "$REPO_DIR/cmd/crew/start_worker.go" --arg from "$TESTS_DIR/testdata/start_worker.go" '{Replace: {($to): $from}}' >"$SB/overlay.json"
-(cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -overlay "$SB/overlay.json" -o "$SB/crew-start-worker" ./cmd/crew) || exit 2
+# A task in flight, made here and not by crew dispatch: for every check that needs one but isn't of dispatch
+# itself, by hand or by the tick. So a change to dispatch touches only its own checks.
 drivers() { pgrep -f "crew-[^ ]* drive $1\$"; }   # task-file: the pids of its driver
 # at_work TASK-FILE: waits until the task's driver has given its first call the prompt. crew dispatch doesn't.
 at_work() { wait_for "grep -q '^prompt [A-Z][a-z]* $(basename "$1" .md):' '$HOME/claude-calls.log'"; }
@@ -228,22 +224,21 @@ off_the_machine() {
   wait_for "[[ -z \$(drivers '$1') ]]"
 }
 # in_flight TASK: puts the task in flight, whatever its status: its worktree on a new branch from its base on
-# origin, a worker, and the working status. It replaces the worktree, branch and driver that a check of crew
-# dispatch left the task.
+# origin, and the working status. It replaces the worktree, branch and driver that a check of crew dispatch left
+# the task. The task has no step on record, so no tick starts a driver for it until at_step gives it one.
 in_flight() {
-  local f p repo wt base branch job; f=$(crew path "$1"); p=$(crew get "$1" project); repo=$(crew config REPO --project "$p")
+  local f p repo wt base branch; f=$(crew path "$1"); p=$(crew get "$1" project); repo=$(crew config REPO --project "$p")
   off_the_machine "$f"
-  wt=$HOME/agent-work/$p/$(basename "$f" .md); base=$(crew get "$1" base); branch=$(crew get "$1" branch); job=$(crew get "$1" worker_job)
-  [[ -z $job ]] || env -u CLAUDECODE claude rm "$job"   # the stub would take the variable for one crew leaked
+  wt=$HOME/agent-work/$p/$(basename "$f" .md); base=$(crew get "$1" base); branch=$(crew get "$1" branch)
   [[ ! -d $wt ]] || git -C "$repo" worktree remove --force "$wt"
   git -C "$repo" push -q origin ":$branch" 2>/dev/null   # the driver pushes the branch as it starts
   git -C "$repo" fetch -q origin "$base"
   git -C "$repo" worktree add -q --no-track -B "$branch" "$wt" "origin/$base"
-  CREW_HOME=$L "$SB/crew-start-worker" start-worker "$f" "$wt" "$(git -C "$wt" rev-parse HEAD)"
+  crew set "$f" worktree "$wt"; crew set "$f" base_sha "$(git -C "$wt" rev-parse HEAD)"; crew set "$f" status working
 }
 steps() { jq -r '.stepped.step // empty' "${1%.md}.records.jsonl" | paste -sd' '; }   # task-file: the steps its records say it went through, in order
 # at_step TASK STEP: puts a task made by in_flight at the step, as if crew had dispatched and driven it there, so it has
-# a driver. off_the_machine makes it a --bg worker's task again.
+# a driver. off_the_machine takes the step out again.
 at_step() { record_as "$1" "crew drive" stepped "{\"step\": \"$2\", \"move\": \"HandedOver\"}"; }
 # restacks TASK: runs crew restack on the task, and waits until the driver it started, if any, stops. $out and $st are
 # what the command printed and its exit code.
@@ -476,7 +471,7 @@ crew set 1 risk low
 check "ready accepts a brief with a Goal, Acceptance criteria and a Size, and no Structure or Plan" 'crew ready 1 >/dev/null && [[ $(crew get 1 status) == ready ]]'
 sed -i '/^## Plan$/a 1. Add a filters field.' "$F1"
 check "dispatch refuses a ready task whose brief still says how to meet its objective, --force or not" \
-  '[[ $(crew dispatch 1 2>&1) == *"brief still says how to meet its objective, under Plan"* && $(crew dispatch 1 --force 2>&1) == *"under Plan"* && $(crew get 1 status) == ready && -z $(crew get 1 worker_job) ]]'
+  '[[ $(crew dispatch 1 2>&1) == *"brief still says how to meet its objective, under Plan"* && $(crew dispatch 1 --force 2>&1) == *"under Plan"* && $(crew get 1 status) == ready ]]'
 sed -i '/^1\. Add a filters field\.$/d' "$F1"
 check "find: no match exits non-zero" '! crew find nomatch 2>/dev/null'
 check "find: ambiguous exits non-zero" '! crew find saved 2>/dev/null'
@@ -486,7 +481,7 @@ check "a worker's settings set the lead's fingerprint empty, so a daemon a lead 
 WT=$(crew get 1 worktree)
 check "worktree is on the task branch" '[[ $(git -C "$WT" branch --show-current) == agent/saved-search-filters ]]'
 check "the task is on its first step, by crew dispatch, whose call its driver records and the task file doesn't" \
-  '[[ $(jq -r "select(.stepped) | .by + \" \" + .stepped.step" "${F1%.md}.records.jsonl") == "crew dispatch implementing" && $(recorded "$F1" called) == 1 && -z $(crew get 1 worker_job)$(crew get 1 worker_session) && $(crew get 1 status) == working ]]'
+  '[[ $(jq -r "select(.stepped) | .by + \" \" + .stepped.step" "${F1%.md}.records.jsonl") == "crew dispatch implementing" && $(recorded "$F1" called) == 1 && $(crew get 1 status) == working ]]'
 check "its driver works on once crew dispatch has exited, and crew status counts its call as a worker running" \
   '[[ $(drivers "$F1" | wc -l) == 1 && $(crew status) == "workers running: 1/"* ]]'
 check "the call's record has the fingerprint of what the worker loaded" '[[ $(jq -r ".called.fingerprint // empty" "${F1%.md}.records.jsonl") =~ ^[0-9a-f]{12}$ ]]'
@@ -642,7 +637,6 @@ check "hand-over hands a high-risk task over once its security review and its au
 merge_note() { crew status | grep "^  001-saved-search-filters "; }
 checks() { echo "[{\"__typename\": \"CheckRun\", \"name\": \"test\", $1}]" >"$HOME/gh-pr-checks"; }   # the PR's one check run
 passing='"status": "COMPLETED", "conclusion": "SUCCESS"'
-cp "$HOME/agents.json" "$HOME/agents.before"; setstate "done" null   # the worker is idle
 echo OPEN >"$HOME/gh-pr-state"; echo main >"$HOME/gh-pr-base-12"; checks "$passing"
 check "status says can merge for an open PR that merges cleanly, with its checks passing and its automated review recorded" \
   '[[ $(merge_note) == *" #12  "*"  can merge  high: read the diff; security review ran" ]]'
@@ -672,8 +666,8 @@ echo UNKNOWN >"$HOME/gh-pr-mergeable"; crew sync >/dev/null 2>&1; rm "$HOME/gh-p
 touch "$HOME/gh-pr-view-fails"; b=$(merge_note); rm "$HOME/gh-pr-view-fails"
 check "when GitHub can't be read, status goes by the last sync and says so, and one that found GitHub still checking for conflicts doesn't say can merge" \
   '[[ $(crew get 1 mergeable) == unknown && $a == *" can merge (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
-# Back as it was: the worker busy, the last sync found the PR clear, and GitHub has it merged.
-mv "$HOME/agents.before" "$HOME/agents.json"; sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
+# Back as it was: the last sync found the PR clear, and GitHub has it merged.
+sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
 returned=0
 for st in needs-input working; do
   crew set 1 status "$st"; crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open ]] && returned=$((returned + 1))
@@ -709,10 +703,10 @@ check "collaborators' comments go under Open questions, unchecked, for the user"
 check "comments from people without write access, and from bots, are never pulled" '! grep -q "Drive-by idea\|Coverage report" "$F1"'
 check "each collaborator's comment is a question record: asked by them, waiting on the user" '[[ $(questions "$F1") == "collaborator @bob user open"$'"'"'\n'"'"'"collaborator @bob user open" ]]'
 # A task's model and effort.
-check "no launch so far, for a task without a model, passes --model" '! grep -q -- "--model" "$HOME/claude-calls.log" && [[ -z $(crew get 1 worker_model) ]]'
+check "no launch so far, for a task without a model, passes --model" '! grep -q -- "--model" "$HOME/claude-calls.log"'
 check "set refuses a model that isn't opus, sonnet or haiku, naming them" \
   '[[ $(crew set 1 model gpt-5 2>&1) == *"model must be opus, sonnet or haiku, not '"'"'gpt-5'"'"'"* && -z $(crew get 1 model) ]]'
-check "no launch so far, for a task without an effort, passes --effort" '! grep -q -- "--effort" "$HOME/claude-calls.log" && [[ -z $(crew get 1 worker_effort) ]]'
+check "no launch so far, for a task without an effort, passes --effort" '! grep -q -- "--effort" "$HOME/claude-calls.log"'
 check "set refuses an effort that isn't one of Claude Code's levels, naming them" \
   '[[ $(crew set 1 effort extreme 2>&1) == *"effort must be low, medium, high, xhigh or max, not '"'"'extreme'"'"'"* && -z $(crew get 1 effort) ]]'
 row1() { crew status | grep "^  001-saved-search-filters "; }
@@ -731,9 +725,6 @@ check "status shows neither a model nor automated review on the row of a task th
 crew set 1 model sonnet; crew set 1 auto_review no
 check "status shows the model, and that automated review is off, on the row of a task that sets them" '[[ $(row1) == *"  sonnet  "*"  automated review off"* ]]'
 crew set 1 model ""; crew set 1 auto_review ""; crew set 1 risk high
-setstate working 4242
-check "a session claude agents lists as working isn't counted as a worker running when its task has no call open" '[[ $(crew status) == *"workers running: 0/"* ]]'
-setstate blocked null
 line='<img src="https://raw.githubusercontent.com/isaacjwilliams/crew/main/assets/crew-logo.png" height="16" align="absmiddle" alt=""> Posted by Claude through [crew](https://github.com/isaacjwilliams/crew)'
 check "reply goes to the thread root" 'crew reply 1 113 "done" >/dev/null && grep -q "pulls/12/comments/111/replies" "$HOME/gh-calls.log"'
 check "a thread reply begins with the attribution line and carries the crew marker" '[[ $(cat "$HOME/gh-last-body") == "$line"$'"'"'\n\ndone\n\n<!-- crew -->'"'"' ]]'
@@ -859,7 +850,6 @@ check "react doesn't depend on REPLY_TO_THREADS" 'crew react 1 eyes 111 >/dev/nu
 fill "$F2"; sed -i 's/^depends_on:$/depends_on: 001/' "$F2"; crew ready 2 >/dev/null
 check "dispatch waits for an unmerged dependency" '! crew dispatch 2 2>/dev/null'
 check "sync marks merged PRs" 'crew sync >/dev/null && [[ $(crew get 1 status) == merged ]]'
-setstate "done" null
 check "dependency satisfied after merge" 'crew dispatch 2 >/dev/null'
 in_flight 2
 # setsid: a process without a terminal, like a worker's background shell.
@@ -879,10 +869,9 @@ echo 'WORKTREE_TOOL="worktrunk"' >>"$PD/project.env"
 check "config shows WORKTREE_TOOL" 'crew config WORKTREE_TOOL | grep -qx worktrunk'
 F4=$(crew new "Instance per worktree"); fill "$F4"; crew ready 4 >/dev/null
 WT4="$HOME/agent-work/$(basename "$PD")/$(basename "$F4" .md)"
-setstate "done" null
 touch "$HOME/wt-unapproved"
 out=$(crew dispatch 4 2>&1)
-check "unapproved wt hooks stop the dispatch" '[[ $out == *"wt config approvals add"* && ! -d $WT4 && $(crew get 4 status) == ready && -z $(crew get 4 worker_job) ]]'
+check "unapproved wt hooks stop the dispatch" '[[ $out == *"wt config approvals add"* && ! -d $WT4 && $(crew get 4 status) == ready ]]'
 rm -f "$HOME/wt-unapproved"; touch "$HOME/wt-elsewhere"
 check "a branch wt puts elsewhere stops the dispatch" '! crew dispatch 4 >/dev/null 2>&1 && [[ $(crew get 4 status) == ready ]]'
 rm -f "$HOME/wt-elsewhere"; touch "$HOME/wt-hook-fail"
@@ -907,22 +896,13 @@ check "the pre-start hook ran" '[[ -f $WT4/.instance.yml ]] && grep -qx "pre-sta
 check "hook output goes to the log, not the terminal" '[[ $out != *"Running pre-start"* ]] && grep -q "Running pre-start" "$L/logs/worktree-$(basename "$PD")-$(basename "$F4" .md).log"'
 check "crew never approves hooks on the user's behalf" '! grep -q -- "--yes" "$HOME/wt-calls.log"'
 check "the ledger isn't locked while hooks run" 'grep -qx ledger-unlocked "$HOME/wt-hooks.log"'
-in_flight 4; crew set 4 status abandoned >/dev/null; J4=$(crew get 4 worker_job)
-setstate working 4242; touch "$HOME/stop-noop"
-out=$(crew cleanup 4 2>&1)
-check "cleanup leaves the worktree of a worker it can't stop" '[[ $out == *"worker $J4 is still running"* && -d $WT4 && -n $(crew get 4 worktree) ]] && jq -e --arg id "$J4" "any(.[]; .id==\$id)" "$HOME/agents.json" >/dev/null'
-rm -f "$HOME/stop-noop"
-cat >"$HOME/wt-hook-cmd" <<EOF
-echo "worker rows: \$(jq '[.[] | select(.id == "$J4")] | length' "\$HOME/agents.json")"
-EOF
-check "cleanup removes a worktrunk worktree with wt remove" 'crew cleanup 4 >/dev/null && [[ ! -d $WT4 ]] && grep -F -- "remove --no-delete-branch --foreground $WT4" "$HOME/wt-calls.log" >/dev/null'
-check "cleanup stops a running worker and removes it before the worktree" 'grep -qx "claude stop $J4" "$HOME/claude-calls.log" && grep -qx "claude rm $J4" "$HOME/claude-calls.log" && grep -qx "worker rows: 0" "$HOME/wt-hooks.log"'
 rm -f "$HOME/wt-hook-cmd"
+in_flight 4; crew set 4 status abandoned >/dev/null
+check "cleanup removes a worktrunk worktree with wt remove" 'crew cleanup 4 >/dev/null && [[ ! -d $WT4 ]] && grep -F -- "remove --no-delete-branch --foreground $WT4" "$HOME/wt-calls.log" >/dev/null'
 check "the pre-remove hook ran" 'grep -qx "pre-remove $WT4" "$HOME/wt-hooks.log"'
 check "cleanup leaves branch deletion to crew" 'git show-ref --verify --quiet refs/heads/agent/instance-per-worktree'
 echo 'WORKTREE_TOOL="jj"' >>"$PD/project.env"
 F5=$(crew new "Per-project settings"); fill "$F5"; crew ready 5 >/dev/null
-setstate "done" null
 check "an unknown WORKTREE_TOOL stops the dispatch" '! crew dispatch 5 2>&1 | grep -q dispatched && [[ $(crew get 5 status) == ready ]]'
 sed -i '/^WORKTREE_TOOL=/d' "$PD/project.env"
 echo 'WORKER_AUTOCOMPACT_WINDOW="lots"' >>"$PD/project.env"
@@ -982,12 +962,12 @@ work() {  # worktree file — what a worker does: commit and push its branch
 }
 echo OPEN >"$HOME/gh-pr-state"
 F9=$(crew new "Season model" --branch season-model); fill "$F9"; crew ready 9 >/dev/null
-setstate "done" null; crew dispatch 9 >/dev/null
+crew dispatch 9 >/dev/null
 check "an unstacked task records the commit it started from" '[[ $(crew get 9 base_sha) == "$(git rev-parse origin/main)" ]]'
 in_flight 9; WT9=$(crew get 9 worktree)
 F10=$(crew new "Season admin" --branch season-admin --on 9); fill "$F10"; crew ready 10 >/dev/null
 check "--on bases the task on its parent's branch and keeps the dependency" '[[ $(crew get 10 base) == agent/season-model && $(crew get 10 depends_on) == 009-season-model ]]'
-setstate "done" null; out=$(crew dispatch 10 2>&1)
+out=$(crew dispatch 10 2>&1)
 check "a stacked task waits until its parent has handed over" '[[ $out == *"hasn'"'"'t handed over yet"* && $(crew get 10 status) == ready && -z $(crew get 10 worktree) ]]'
 work "$WT9" model.txt; crew set 9 pr https://github.com/isaac/webapp/pull/21; hand_over 9
 check "a handed-over, unmerged parent is enough to dispatch" 'crew dispatch 10 >/dev/null 2>&1'
@@ -1016,7 +996,7 @@ work "$WT9" model2.txt; T9b=$(tip season-model)
 out=$(crew sync)
 check "sync reports a child whose parent's branch moved, without restacking it" '[[ $out == *"010-season-admin: needs a restack, 009-season-model moved"* && $(crew get 10 base_sha) == "$T9" && $(git rev-parse "$(tip season-admin)~1") == "$T9" ]]'
 check "status shows the restack that's needed, once on the row" '[[ $(crew status | grep -c "needs restack: 009-season-model moved") == 1 ]]'
-setstate "done" null; n=$(launches); at_step 10 answering; restacks 10
+n=$(launches); at_step 10 answering; restacks 10
 check "restack waits until the task is pr-open, and starts nothing" \
   '((st == 4)) && [[ $out == *"010-season-admin is addressing-feedback; a restack waits until it'"'"'s pr-open"* && $(steps "$F10") == answering ]]'
 at_step 10 with-user; restacks 10
@@ -1075,7 +1055,7 @@ crew set 10 risk low; crew set 10 pre_pr_review no; crew set 10 pr_mode none; ou
 check "a raise of a task that makes no PR, after it hands over, says nothing of the pre-PR passes" \
   '[[ $out == *"010-season-admin: risk → high: touches admin.txt"* && $(tail -1 "$F10") != *"pre-PR passes"* ]]'
 sed -i '/^SENSITIVE_PATHS=/d' "$PE"; crew set 10 risk low; crew set 10 auto_review ""
-setstate "done" null; at_step 10 with-user; at_step 11 with-user; restacks 11
+at_step 10 with-user; at_step 11 with-user; restacks 11
 check "restack goes bottom-up" '((st == 1)) && [[ $out == *"010-season-admin needs a restack of its own first"* && $(steps "$F11") == with-user ]]'
 echo agent/season-model >"$HOME/gh-pr-base-22"; n=$(launches); restacks 10; M=$(git rev-parse origin/main)
 check "after a merge, restack puts the branch on the default branch, points the PR there and records the new base" \
@@ -1096,7 +1076,7 @@ check "restack cuts at the parent's old tip after the parent was rebased, so the
 check "--on refuses a merged task" '! crew new "Too late" --on 9 2>/dev/null'
 F12=$(crew new "Season export" --branch season-export --on 11); fill "$F12"; crew ready 12 >/dev/null
 crew set 11 status merged
-setstate "done" null; crew dispatch 12 >/dev/null
+crew dispatch 12 >/dev/null
 check "a task whose parent merged before dispatch starts from the parent's base" '[[ $(crew get 12 base) == agent/season-admin && $(git -C "$(crew get 12 worktree)" rev-parse HEAD) == "$T10b" ]]'
 rm -f "$HOME/gh-pr-state"
 
@@ -1148,9 +1128,9 @@ crew set 13 model sonnet; crew dispatch 13 >/dev/null; at_work "$F13"
 check "dispatch starts a sonnet task's worker on Sonnet" '[[ $(grep -- "--agent implementer" "$HOME/claude-calls.log" | tail -1) == *" --model sonnet "* && $(jq -r ".called.model // empty" "${F13%.md}.records.jsonl") == sonnet ]]'
 in_flight 13
 crew set 13 pr https://github.com/isaac/webapp/pull/12; hand_over 13
-setstate "done" null; n=$(launches)
+n=$(launches)
 out=$(crew tick)
-check "tick records a new round, and sends a --bg worker nothing, though it's idle" '[[ $out == *"013-tick-routing: review round 1 recorded"* && $out != *"sent to"* && $out == *"2 comment(s) from collaborators, for you"* && $(crew get 13 last_round_sent) == 0 && $(launches) == "$n" && $(crew get 13 status) == pr-open ]]'
+check "tick records a new round, and leaves collaborators' comments for the user" '[[ $out == *"013-tick-routing: review round 1 recorded"* && $out == *"2 comment(s) from collaborators, for you"* && $(crew get 13 status) == pr-open ]]'
 calls=$(grep -c "pulls/12/reviews" "$HOME/gh-calls.log")
 out=$(crew tick)
 check "a tick with nothing to do prints nothing and resumes no one" '[[ -z $out && $(launches) == "$n" && $(crew get 13 status) == pr-open ]]'
@@ -1174,7 +1154,7 @@ echo CLOSED >"$HOME/gh-pr-state"; crew sync >/dev/null 2>&1; rounds13=$(crew get
 check "crew review refuses a task in flight whose PR was closed unmerged" '[[ $(crew get 13 pr_state) == closed && $(crew get 13 status) == pr-open ]] && ! crew review 13 2>/dev/null && [[ $(crew get 13 review_rounds) == "$rounds13" ]]'
 echo OPEN >"$HOME/gh-pr-state"; crew sync >/dev/null 2>&1
 crew review 13 2>/dev/null
-check "crew review appends a round holding only the request, and sends a --bg worker nothing" '[[ $(round "$F13" 3) == "- [ ] Automated review requested (crew review)" && $(resumes) == "$n" ]]'
+check "crew review appends a round holding only the request" '[[ $(round "$F13" 3) == "- [ ] Automated review requested (crew review)" ]]'
 crew set 13 auto_review no
 check "crew review records the request though the task's automated review is off" 'crew review 13 2>/dev/null && [[ $(round "$F13" 4) == "- [ ] Automated review requested (crew review)" ]]'
 crew set 13 auto_review ""
@@ -1187,7 +1167,7 @@ ci() {  # head name:conclusion…: the PR's head commit and its check runs; a co
   done | jq -cs . >"$HOME/gh-pr-checks"
 }
 answer_all "$F13"   # the user has answered them
-setstate "done" null; crew set 13 status working; n=$(resumes)
+crew set 13 status working; n=$(resumes)
 ci aaaa1111ffff test:FAILURE lint:SUCCESS docs:SKIPPED
 out=$(crew tick 2>/dev/null)
 check "red CI before the worker hands its PR over is recorded by sync, and left to the worker" '[[ $(crew get 13 ci_state) == failing && $(crew get 13 review_rounds) == 4 && $out != *CI* && $(resumes) == "$n" ]] && ! grep -q "CI failed on" "$F13"'
@@ -1219,7 +1199,7 @@ echo CLOSED >"$HOME/gh-pr-state"
 out=$(crew tick 2>/dev/null); byhand=$(crew ci-fix 13)
 check "red CI on a PR closed without merging is left alone, by tick and by hand" '[[ -z $out && $byhand == *"PR #12 is closed"* && $(crew get 13 pr_state) == closed && $(crew get 13 status) == pr-open && $(crew get 13 review_rounds) == 5 ]]'
 echo OPEN >"$HOME/gh-pr-state"
-crew tick >/dev/null 2>&1; setstate "done" null; ci cccc3333ffff test:FAILURE lint:FAILURE
+crew tick >/dev/null 2>&1; ci cccc3333ffff test:FAILURE lint:FAILURE
 out=$(crew tick 2>/dev/null)
 check "past MAX_CI_FIXES CI rounds, red CI on a new head is a question for you, not a round" '[[ $out == *"013-tick-routing: CI still red after 2 CI rounds the branch caused, for you"* && $(crew get 13 review_rounds) == 6 ]] && [[ $(section "$F13" "## Open questions") == *"- [ ] CI is still red on cccc333 after 2 CI rounds the branch caused (MAX_CI_FIXES=2): test, lint. Look at it yourself, or tell the worker to try again."* ]]'
 check "it is a question record: crew's, on that head, waiting on the user" '[[ $(questions "$F13" | grep "^red-ci ") == "red-ci crew user cccc333 open" ]]'
@@ -1229,7 +1209,6 @@ check "that question is asked once, though its head stays red" '[[ -z $out && $(
 out=$(crew ci-fix 13); code=$?
 check "crew ci-fix by hand says why it does nothing, and exits 3" '[[ $out == *"the red CI on cccc333 is reported already"* && $code == 3 ]]'
 rm -rf "$HOME/gh-pr-head" "$HOME/gh-pr-checks"
-setstate "done" null
 # A PR that conflicts with its base: crew tick records a round once the worker has handed the
 # PR over (pr-open), once for each commit of the base on origin, and never for a stacked task.
 base_moves() {  # another PR merges into main on origin; prints main's new short SHA
@@ -1261,12 +1240,11 @@ check "a stacked task's conflict is left to a restack, by tick and by hand" '[[ 
 crew set 13 base main; echo main >"$HOME/gh-pr-base-12"; echo CLOSED >"$HOME/gh-pr-state"
 out=$(crew tick 2>/dev/null); byhand=$(crew catch-up 13)
 check "a conflict on a PR closed without merging is left alone" '[[ $out != *onflict* && $byhand == "nothing to do: PR #12 is closed" && $(crew get 13 review_rounds) == $((r + 1)) ]]'
-echo OPEN >"$HOME/gh-pr-state"; setstate "done" null; n=$(resumes)
+echo OPEN >"$HOME/gh-pr-state"; n=$(resumes)
 out=$(crew tick 2>/dev/null)
 check "a new commit on the base that still conflicts gets a round of its own" '[[ $out == *"013-tick-routing: catch-up round $((r + 2)) recorded: conflicts with main"* && $(round "$F13" $((r + 2))) == "- [ ] Conflicts with main at $B2" && $(resumes) == "$n" ]]'
 rm "$HOME/gh-pr-mergeable" "$HOME/gh-pr-base-12"; crew sync >/dev/null 2>&1
 check "sync clears mergeable once the PR merges cleanly again" '[[ -z $(crew get 13 mergeable) ]]'
-setstate "done" null
 out=$(flock "$L/.crew-tick.lock" crew tick)
 check "a second tick doesn't run while one is running" '[[ $out == "another crew tick is running" ]]'
 check "launched sessions never inherit crew's lock fds" '! grep -q "LEAK LOCK FD" "$HOME/claude-calls.log"'
@@ -1275,18 +1253,8 @@ out=$(crew tick 2>&1 >/dev/null)
 check "tick skips a project with no clone here, rather than using the previous project's" '[[ $out == *"couldn'\''t sync zz-other: no clone of zz-other on this machine"* ]]'
 rm -r "$L/projects/zz-other"
 
-# A worker whose turn ended while its task still says it's being worked on: crew tick leaves a
-# --bg worker alone, and no command nudges one. Task 13's review rounds warn on every tick, so
-# these checks read only what tick prints.
-STUB=$HOME/.claude/projects/stub
 answer13() { answer_all "$F13"; }
-asked13() { section "$F13" "## Open questions" | grep '^- \[ \]'; }
-stall() {  # task state pid [status]: the task's worker so, its last turn ended 20 minutes ago
-  local t=$1 s; shift; setstate "$@"; s=$(crew get "$t" worker_session); transcript "$s"; touch -d '20 minutes ago' "$STUB/$s.jsonl"; }
-answer13; crew set 13 status working; stall 13 "done" null; n=$(launches)
-out=$(crew tick 2>/dev/null)
-check "tick sends a worker whose turn ended mid-task nothing, and asks no one about it" \
-  '[[ -z $out && $(launches) == "$n" && -z $(asked13) && $(crew get 13 status) == working ]]'
+answer13; crew set 13 status working; n=$(launches)
 check "crew has no nudge command, nor one to settle what a nudge asked" \
   '[[ $(crew nudge 13 2>&1) == *"unknown command '"'"'nudge'"'"'"* && $(crew settle 13 2>&1) == *"unknown command '"'"'settle'"'"'"* && $(launches) == "$n" ]]'
 crew ask 13 "Which way? A or B." >/dev/null
@@ -1309,11 +1277,9 @@ F14=$(new_in_flight "Tick parent" --branch tick-parent); WT14=$(crew get 14 work
 work "$WT14" p1.txt; crew set 14 pr https://github.com/isaac/webapp/pull/31; hand_over 14
 F15=$(new_in_flight "Tick child" --branch tick-child --on 14); WT15=$(crew get 15 worktree)
 work "$WT15" c1.txt; crew set 15 pr https://github.com/isaac/webapp/pull/32; hand_over 15
-work "$WT14" p2.txt; setstate "done" null; n=$(launches)
-out=$(crew tick 2>&1)
-check "tick restacks no --bg worker's task when its parent moves" '[[ $out != *015-tick-child* && $(launches) == "$n" ]]'
+work "$WT14" p2.txt; n=$(launches)
 at_step 15 with-user; restacks 15
-check "crew restack restacks a driven one, with no session" \
+check "crew restack restacks a task whose parent moved, with no session" \
   '[[ $(steps "$F15") == "with-user restacking handing-over with-user" && $(git rev-parse "origin/agent/tick-child~1") == "$(tip tick-parent)" && $(launches) == "$n" ]]'
 # 14 is abandoned, and its branch stays where it was.
 crew set 14 status abandoned >/dev/null; s15=$(steps "$F15"); restacks 15
@@ -1330,7 +1296,7 @@ echo agent/tick-parent >"$HOME/gh-pr-base-32"
 out=$(crew sync)
 check "sync records the branch each PR targets on GitHub" '[[ $(crew get 15 pr_base) == agent/tick-parent ]]'
 check "a PR isn't reported for a retarget while its task's base isn't on origin" '[[ $out != *"PR targets"* ]]'
-setstate "done" null; in_flight "$FR"; (cd "$(crew get "$FR" worktree)" && git push -q -u origin HEAD 2>/dev/null)
+in_flight "$FR"; (cd "$(crew get "$FR" worktree)" && git push -q -u origin HEAD 2>/dev/null)
 # FR's PR holds no commits of its own, so its review's range starts and ends at the parent's tip.
 crew set "$FR" pr https://github.com/isaac/webapp/pull/33; review_at "$FR" "$(date '+%Y-%m-%d %H:%M')" 1 0 "$(tip tick-parent)..$(tip tick-replacement)"; hand_over "$FR"
 echo agent/tick-old >"$HOME/gh-pr-base-31"
@@ -1338,10 +1304,8 @@ out=$(crew sync)
 check "sync reports each PR that targets a branch other than its task's base, stacked or not" \
   '[[ $out == *"015-tick-child: PR targets agent/tick-parent, not agent/tick-replacement (run '"'"'crew restack 015-tick-child'"'"')"* && $out == *"014-tick-parent: PR targets agent/tick-old, not main"* && $out != *"needs a restack"* ]]'
 check "status shows it" '[[ $(crew status) == *"PR targets agent/tick-parent, not agent/tick-replacement"* ]]'
-crew tick >/dev/null 2>&1
-check "tick retargets no --bg worker's PR" '[[ $(cat "$HOME/gh-pr-base-32") == agent/tick-parent && $(cat "$HOME/gh-pr-base-31") == agent/tick-old ]]'
 # GitHub refuses the first retarget; the next one makes it.
-setstate working 4242; n=$(launches); at_step 15 with-user; at_step 14 with-user
+n=$(launches); at_step 15 with-user; at_step 14 with-user
 touch "$HOME/gh-pr-retarget-fails"; restacks 15
 check "a retarget GitHub refuses waits, and the task's drive.log says why" \
   '[[ $(steps "$F15") == "with-user retargeting" && $(cat "$HOME/gh-pr-base-32") == agent/tick-parent && $(cat "$L/runs/$(basename "$PD")/015-tick-child/drive.log") == *"GraphQL: Resource not accessible by integration (updatePullRequest)"* ]]'
@@ -1362,19 +1326,17 @@ rm -f "$HOME"/gh-pr-base-*
 
 # 14 and 16 move while 16's review round is still being answered: 16's restack waits for it to be
 # pr-open, and 15's waits for 16's.
-work "$WT14" p3.txt; work "$(crew get "$FR" worktree)" r2.txt; setstate "done" null; at_step "$FR" answering; at_step 15 with-user; restacks "$FR"
+work "$WT14" p3.txt; work "$(crew get "$FR" worktree)" r2.txt; at_step "$FR" answering; at_step 15 with-user; restacks "$FR"
 check "a restack waits until its task is pr-open" \
   '((st == 4)) && [[ $out == *"016-tick-replacement is addressing-feedback; a restack waits until it'"'"'s pr-open"* && $(steps "$FR") == answering ]]'
 restacks 15
 check "and a child's until its parent's" '((st == 1)) && [[ $out == *"agent/tick-replacement needs a restack of its own first"* && $(steps "$F15") == with-user ]]'
 off_the_machine "$FR"; off_the_machine "$F15"
-echo MERGED >"$HOME/gh-pr-state"; setstate "done" null; touch "$HOME/rm-fail"
+echo MERGED >"$HOME/gh-pr-state"
 out=$(crew tick 2>&1)
 check "tick cleans up merged tasks" '[[ $out == *"014-tick-parent: merged; worktree cleaned up"* && ! -d $WT14 && $(crew get 14 status) == merged ]]'
-check "a worker that won't leave agent view is reported, not a reason to keep the worktree" '[[ $out == *"couldn'"'"'t remove job $(crew get 14 worker_job) from agent view"* ]]'
 head=$(git -C "$L" rev-parse @); out=$(crew restack 14 2>&1); st=$?
 check "crew restack refuses a merged task before bringing back its worktree" '((st == 1)) && [[ $out == *"014-tick-parent is merged"* && ! -d $WT14 && -z $(crew get 14 worktree) && $(git -C "$L" rev-parse @) == "$head" ]]'
-rm -f "$HOME/rm-fail"
 rm -f "$HOME/gh-pr-state"
 
 # Failover: a task whose worktree isn't on this machine, as on one the task moved to.
@@ -1423,31 +1385,12 @@ check "sync fetches a new base that a PR doesn't target yet, for a task that isn
 # Moved onto a branch cut before it started, as when a task leaves an abandoned parent for main,
 # its branch still holds commits that aren't on the new base: no retarget alone.
 (cd "$SB/other-clone" && git push -q origin origin/main~1:refs/heads/release/old)
-crew set "$FB" base release/old; crew sync >/dev/null; setstate "done" null; n=$(resumes)
+crew set "$FB" base release/old; crew sync >/dev/null; n=$(resumes)
 out=$(crew tick 2>&1)
 check "tick makes no retarget alone for an unstacked task whose branch doesn't start on its new base" '[[ $out != *"$(basename "$FB" .md): PR retargeted"* && $out != *"$(basename "$FB" .md): restack sent"* && $(cat "$HOME/gh-pr-base-34") == main && $(resumes) == "$n" ]]'
 at_step "$FB" with-user; restacks "$FB"
 check "and crew restack refuses it, saying why" '((st == 1)) && [[ $out == *"not restacking $(basename "$FB" .md): PR targets main, not release/old, but the branch holds commits"* && $(steps "$FB") == with-user ]]'
 rm -f "$HOME/gh-pr-base-34"; crew set "$FB" status abandoned >/dev/null
-# A --bg worker's task whose worker and worktree stayed on another machine: crew tick starts nothing for it here.
-moved_away() {  # file: its job unknown here, its worktree gone, as on the machine it moved to
-  local j; j=$(crew get "$1" worker_job)
-  jq --arg id "$j" 'map(select(.id != $id))' "$HOME/agents.json" >"$HOME/a" && mv "$HOME/a" "$HOME/agents.json"
-  rm -rf "$(crew get "$1" worktree)"; git -C "$SB/webapp" worktree prune
-}
-fresh_launches() { grep -c -- "--agent implementer" "$HOME/claude-calls.log"; }
-F18=$(new_in_flight "Working when it moved" --branch working-moved)
-WT18=$(crew get "$F18" worktree); work "$WT18" w.txt; moved_away "$F18"; setstate "done" null; n=$(fresh_launches)
-out=$(crew tick 2>&1)
-check "tick starts no worker for a --bg worker's task that moved here" '[[ $(fresh_launches) == "$n" && ! -d $WT18 ]]'
-crew set "$F18" status abandoned >/dev/null
-F19=$(new_in_flight "Open PR when it moved" --branch pr-moved)
-WT19=$(crew get "$F19" worktree); work "$WT19" p.txt
-crew set "$F19" pr https://github.com/isaac/webapp/pull/12; hand_over "$F19"; crew set "$F19" feedback_since 2099-01-01T00:00:00Z
-moved_away "$F19"; setstate "done" null; n=$(fresh_launches)
-out=$(crew tick 2>&1)
-check "nor for one with an open PR" '[[ $out != *"$(basename "$F19" .md)"* && ! -d $WT19 && $(fresh_launches) == "$n" ]]'
-crew set "$F19" status abandoned >/dev/null
 rm -f "$HOME/gh-pr-state"
 
 # First runs whose parent moves: crew hand-over refuses a stacked task's first hand-over off its
@@ -1471,7 +1414,7 @@ WTP=$(crew get "$FP" worktree); work "$WTP" p1.txt; crew set "$FP" pr https://gi
 
 # The parent moves while the child's worker is idle before its hand-over, with a file it hasn't committed.
 FA=$(crew new "Idle when its parent moved" --branch idle-child --on "$(tid "$FP")"); fill "$FA"; crew ready "$FA" >/dev/null
-crew set "$FA" model opus; setstate "done" null; in_flight "$FA"; WTA=$(crew get "$FA" worktree); sA=$(crew get "$FA" worker_session)
+crew set "$FA" model opus; in_flight "$FA"; WTA=$(crew get "$FA" worktree)
 first_run "$FA" 62; echo draft >"$WTA/notes.txt"
 work "$WTP" p2.txt; out=$(crew sync)
 check "sync says a child's worker rebases before its first hand-over" '[[ $out == *"$(tid "$FA"): needs a restack, $(tid "$FP") moved (its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how)"* ]]'
@@ -1484,9 +1427,9 @@ check "after the rebase, hand-over refuses the automated review that read the pa
 review "$FA" 2; out=$(crew hand-over "$FA" 2>&1); st=$?
 check "and hands over once a review has read the rebased branch: on the parent's tip, with only the child's commits" \
   '((st == 0)) && [[ $(crew get "$FA" status) == pr-open && $(git rev-parse origin/agent/idle-child) == $(tip idle-child) && $(git log --format=%s "$(own "$(tip first-parent)" idle-child)" -1) == "add $(tid "$FA").txt" && $(own "$(tip first-parent)" idle-child | wc -l) == 1 ]]'
-check "the first run carried on in its own session: no restack, no question, and its uncommitted file is still in its worktree" \
-  '[[ $(crew get "$FA" worker_session) == "$sA" && $(git -C "$WTA" status --porcelain) == "?? notes.txt" ]] && ! section "$FA" "## Open questions" | grep -q "^- \["'
-setstate "done" null; out=$(crew tick 2>&1)
+check "the first run asked nothing, and its uncommitted file is still in its worktree" \
+  '[[ $(git -C "$WTA" status --porcelain) == "?? notes.txt" ]] && ! section "$FA" "## Open questions" | grep -q "^- \["'
+out=$(crew tick 2>&1)
 check "and once it's handed over on the parent's tip, tick has no restack to send it" '[[ $out != *"$(tid "$FA"):"*restack* ]]'
 crew set "$FA" status abandoned >/dev/null
 
@@ -1495,20 +1438,20 @@ FB=$(new_in_flight "Busy when its parent moved" --branch busy-child --on "$(tid 
 FE=$(new_in_flight "Asking when its parent moved" --branch asking-child --on "$(tid "$FP")")
 first_run "$FB" 63; first_run "$FE" 66
 crew ask "$FE" "Which way? A or B." >/dev/null; crew set "$FE" status needs-input
-work "$WTP" p3.txt; setstate working 4242 busy; n=$(launches)
+work "$WTP" p3.txt; n=$(launches)
 refused=0
 for _ in 1 2; do [[ $(crew hand-over "$FB" 2>&1) == *"your branch has to move before its first hand-over"* && $(crew get "$FB" status) == working ]] && refused=$((refused + 1)); done
 check "a worker that hands over again without acting on the move is refused again, and the task stays off pr-open" '((refused == 2)) && ! git merge-base --is-ancestor "$(tip first-parent)" "$(tip busy-child)"'
 out=$(crew hand-over "$FB" 2>&1); run_given "$(crew get "$FB" worktree)" "$out"
 check "a hand-over refused for a stale review hands over after a new one" \
   '[[ $(crew hand-over "$FB" 2>&1) == *"automated review 1 $STALE"* ]] && review "$FB" 2 && crew hand-over "$FB" >/dev/null && [[ $(crew get "$FB" status) == pr-open && $(own "$(tip first-parent)" busy-child | wc -l) == 1 && $(launches) == "$n" ]]'
-setstate "done" null; at_step "$FE" implementing; restacks "$FE"; off_the_machine "$FE"
+at_step "$FE" implementing; restacks "$FE"; off_the_machine "$FE"
 check "a first run gets no restack by hand, which says who rebases it" \
   '((st == 4)) && [[ $out == *"$(tid "$FE") hasn'"'"'t been handed over: its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how"* ]]'
-answer_all "$FE" "A."; n=$(fresh_launches); crew set "$FE" status working
+answer_all "$FE" "A."; n=$(launches); crew set "$FE" status working
 out=$(crew hand-over "$FE" 2>&1); run_given "$(crew get "$FE" worktree)" "$out"; review "$FE" 2
 check "once answered, it reaches pr-open on the parent's tip with only its own commit, and no new worker" \
-  'crew hand-over "$FE" >/dev/null && [[ $(crew get "$FE" status) == pr-open && $(own "$(tip first-parent)" asking-child | wc -l) == 1 && $(fresh_launches) == "$n" ]]'
+  'crew hand-over "$FE" >/dev/null && [[ $(crew get "$FE" status) == pr-open && $(own "$(tip first-parent)" asking-child | wc -l) == 1 && $(launches) == "$n" ]]'
 crew set "$FB" status abandoned >/dev/null; crew set "$FE" status abandoned >/dev/null
 
 # The parent is rewritten, and then gets a new commit, with no crew sync in between.
@@ -1611,7 +1554,7 @@ crew cleanup "$FP" >/dev/null; rm -f "$HOME/gh-pr-state" "$HOME/gh-pr-state-61" 
 # Goals: a goal lead plans every item; crew tick dispatches the ready tasks, passes
 # the goal lead its input, and closes the goal once every task is done.
 gget() { sed -n "s/^$2: //p" "$1" | head -n 1; }  # goal-file key
-echo OPEN >"$HOME/gh-pr-state"; setstate "done" null
+echo OPEN >"$HOME/gh-pr-state"
 GF=$(crew goal new "Ship the season page"); G=001-ship-the-season-page
 check "goal new creates a draft goal" '[[ $GF == "$PD/goals/$G.md" && $(gget "$GF" status) == draft && $(crew goal path 1) == "$GF" ]]'
 check "goal new leaves max_in_flight to GOAL_MAX_IN_FLIGHT unless told" '[[ -z $(gget "$GF" max_in_flight) ]]'
@@ -1655,7 +1598,7 @@ sed -i '/^MAX_WORKERS=0$/d' "$L/config/crew.env"
 sed -i '/^## Plan$/a 1. Style the header.' "$GT1"
 out=$(crew tick 2>&1)
 check "tick dispatches no goal task whose brief still says how to meet its objective, and says why as dispatch does" \
-  '[[ $out == *"$T1: dispatch failed:"*"brief still says how to meet its objective, under Plan"* && $(crew get "$GT1" status) == ready && -z $(crew get "$GT1" worker_job) ]]'
+  '[[ $out == *"$T1: dispatch failed:"*"brief still says how to meet its objective, under Plan"* && $(crew get "$GT1" status) == ready ]]'
 sed -i '/^1\. Style the header\.$/d' "$GT1"
 out=$(crew tick 2>&1)
 check "tick dispatches a running goal's ready task, and no other ready task" '[[ $out == *"$T1: dispatched for goal $G"* && $(crew get "$GT1" status) == working && $(crew get "$NG" status) == ready ]]'
@@ -1674,9 +1617,9 @@ crew set "$GT1" feedback_since 2099-01-01T00:00:00Z
 crew set "$GT1" pr https://github.com/isaac/webapp/pull/12; cp "$HOME/gh-pr-state" "$HOME/gh-pr-state.saved"; echo OPEN >"$HOME/gh-pr-state"
 comment 141 bob COLLABORATOR "Why this header?" >"$HOME/gh-more-comments"; crew set "$GT1" feedback_since 2026-09-25T21:35:00Z; crew feedback "$GT1" >/dev/null
 echo MAX_CI_FIXES=1 >>"$PE"; sed -i 's/^status: .*/status: pr-open/' "$GT1"
-ci aaaa1111ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null; crew set "$GT1" last_round_sent "$(crew get "$GT1" review_rounds)"   # the worker had it
+ci aaaa1111ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null; record_as "$GT1" "crew drive" stepped '{"step": "with-user", "move": "HandedOver", "round": 1}'   # a step took it up
 ci bbbb2222ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null
-st=$(crew status 2>/dev/null); asked=$(section "$GT1" "## Open questions" | grep -c '^- \[ \]')
+st=$(crew status 2>/dev/null); asked=$(section "$GT1" "## Open questions" | grep -c '^- \[ \]'); off_the_machine "$GT1"
 check "while the goal task is pr-open, status's merge check counts the questions crew opened on it" \
   '((asked >= 2)) && [[ $(grep -- "$T1" <<<"$st") == *"not yet: "*"$asked open question(s)"* ]]'
 sed -i 's/^status: .*/status: needs-input/' "$GT1"; sed -i '/^MAX_CI_FIXES=1$/d' "$PE"; mv "$HOME/gh-pr-state.saved" "$HOME/gh-pr-state"
@@ -1728,7 +1671,7 @@ setstate "done" null
 crew goal note 1 "Use style F for the footer" >/dev/null 2>&1
 check "a note to a goal lead whose process has closed resumes its session" \
   '[[ $(last_launch) == "claude --resume $gs "*"New input for goal $G"* && $(gget "$GF" lead_session) == "$gs" && $(resumes) == $((n + 4)) ]]'
-rm -f "$STUB/$gs.jsonl"
+rm -f "$HOME/.claude/projects/stub/$gs.jsonl"
 rm -rf "$CO"; setstate "done" null   # as on a machine the goal moved to
 crew goal note 1 "Keep the header small" >/dev/null 2>&1
 check "a goal followup brings back a goal lead's checkout that isn't here" '[[ -d $CO && $(git -C "$CO" rev-parse HEAD) == $(git -C "$SB/webapp" rev-parse origin/main) && $(last_launch) == "claude --resume "*"New input for goal $G"* ]]'
@@ -2296,7 +2239,6 @@ crew commit "old memory suggestions" >/dev/null
 prstate=$(cat "$HOME/gh-pr-state" 2>/dev/null); echo OPEN >"$HOME/gh-pr-state"
 QP=$(pr_task "Questions from the PR"); QPI=$(basename "$QP" .md); hand_over "$QP"
 for head in aaaa1111ffff bbbb2222ffff; do ci "$head" test:FAILURE; crew ci-fix "$QP" >/dev/null; done
-crew set "$QP" last_round_sent "$(crew get "$QP" review_rounds)"   # the worker had both rounds
 # Until crew migrate, crew can't read a status history either, so WD, which tick
 # would dispatch on its go-ahead, waits too.
 WD=$(ready_task "Held back by the migration"); WDI=$(basename "$WD" .md); crew set "$WD" go_ahead "$(num "$QP") pr-open"
@@ -2888,7 +2830,7 @@ check "crew pause takes over a pause crew upgrade made, so it outlasts the upgra
 # Nothing starts a session for a paused project.
 GPT=$(crew new "Paused goal task" --goal "$GPF" --project "$PJ"); fill "$GPT"; crew ready "$GPT" >/dev/null
 GDF=$(crew goal new "Not started" --project "$PJ"); sed -i '/^## Goal$/a "Later."' "$GDF"; crew commit >/dev/null
-PS=$(crew new "Stacked while paused" --project "$PJ" --on "$TPI"); crew set "$PS" worker_job s7ack3d0; at_step "$PS" with-user; fake_hand_over "$PS"
+PS=$(crew new "Stacked while paused" --project "$PJ" --on "$TPI"); at_step "$PS" with-user; fake_hand_over "$PS"
 PM=$(crew new "Merged parent" --project "$PJ")
 PSM=$(crew new "Stacked on a merged task" --project "$PJ" --on "$(basename "$PM" .md)"); fill "$PSM"; crew ready "$PSM" >/dev/null
 crew set "$PM" status merged; psm_base=$(crew get "$PSM" base)
@@ -2913,10 +2855,10 @@ check "while paused, crew review records the round and starts nothing" \
   '((st == 0)) && [[ $(crew get "$PI" review_rounds) == $((rounds + 1)) && $(launches) == "$n" ]]'
 out=$(crew gardener --project "$PJ" 2>&1)
 check "crew gardener skips a paused project" '[[ $out == "$PJ: paused; skipped" && $(launches) == "$n" ]]'
-setstate "done" null; n=$(launches)
+setstate "done" null; n=$(calls)
 out=$(crew tick 2>&1)
 check "while paused, crew tick sends the project's goal leads nothing and dispatches none of its tasks, saying why, but serves another project" \
-  '[[ $out == *"$(basename "$Q2" .md): dispatched on its go-ahead"* && $out == *"goal $TGP: input waits: $PJ is paused"* && $out == *"$(basename "$GPT" .md): dispatch waits: $PJ is paused"* && $(launches) == "$n" && $(crew get "$GPT" status) == ready && -n $(gget "$GPF" interrupted) ]]'
+  '[[ $out == *"$(basename "$Q2" .md): dispatched on its go-ahead"* && $out == *"goal $TGP: input waits: $PJ is paused"* && $out == *"$(basename "$GPT" .md): dispatch waits: $PJ is paused"* && $(since "$n") != *" --bg "* && $(crew get "$GPT" status) == ready && -n $(gget "$GPF" interrupted) ]]'
 out=$(prompt held)
 check "a lead hears what a paused project's work waits for" \
   '[[ $out == *"$HELD"*"$NL- $PJ: goal $TGP: input waits: $PJ is paused"* && $out == *"$NL- $PJ: $(basename "$GPT" .md): dispatch waits: $PJ is paused"* ]]'
@@ -3164,11 +3106,6 @@ rm "$SW1/uncommitted.txt"; setstate "done" null; prompt stays-fixed SessionStart
 out=$(crew tick 2>&1)
 check "once the changes are gone, tick cleans the worktree up and says so, to the leads too" \
   '[[ $out == *"$(basename "$SC1" .md): merged; worktree cleaned up"* && ! -d $SW1 && -z $(crew get "$SC1" worktree) && $(prompt stays-fixed) == *"$(basename "$SC1" .md): merged; worktree cleaned up"* ]]'
-SC2=$(new_in_flight "Stays running" --branch stays-running --project "$PJ")
-SJ2=$(crew get "$SC2" worker_job); crew set "$SC2" status merged >/dev/null
-setstate working 4242; touch "$HOME/stop-noop"
-stays_case "$SC2" "a merged task whose worker won't stop" "worker $SJ2 is still running (stop it in claude agents)"
-rm -f "$HOME/stop-noop"; setstate "done" null
 echo 'WORKTREE_TOOL="worktrunk"' >>"$PD/project.env"
 SC3=$(new_in_flight "Stays locked" --branch stays-locked --project "$PJ")
 SW3=$(crew get "$SC3" worktree); git -C "$SB/webapp" worktree lock "$SW3"; crew set "$SC3" status merged >/dev/null
@@ -3241,15 +3178,13 @@ check "dispatch goes ahead once that dependency merges" 'crew dispatch "$DT" >/d
 
 # End to end: each change of status this run made through crew's commands is a record, in the order
 # its task's Log gives them. The tasks crew new didn't write have Logs written by hand. (crew check-base
-# noting a parent's merge is a Go test's.)
+# noting a parent's merge is a Go test's.) A dispatch records a step instead, which its status follows from.
 logged_statuses() { section "$1" "## Log" | sed -n -E 's/^- [0-9-]+ [0-9:]+ — status → ([a-z-]+)$/\1/p'; }
 astray=$(for f in $(grep -l " — created as a" "$PD"/tasks/*.md); do [[ $(logged_statuses "$f") == "$(status_history "$f" | cut -d" " -f1)" ]] || basename "$f"; done)
 bys=$(cat "$PD"/tasks/*.records.jsonl | jq -r 'select(.status) | .by' 2>/dev/null | sort -u | paste -sd,)
-check "every task's status records follow the status lines in its Log, made by each command that changes a status" \
-  '[[ -z $astray && $bys == "crew dispatch,crew hand-over,crew ready,crew set,crew sync" ]]'
-in_flight "$DT"; sh=$(crew show "$DT")
-check "show gives the task's status history, oldest change first, just before its Log" \
-  '[[ $sh == *"$NL## Status history$NL- ready ("*" by crew ready)$NL- working ("*" by crew dispatch)$NL$NL## Log$NL"* ]]'
+check "every task's status records follow the status lines in its Log, made by each command that sets a status" \
+  '[[ -z $astray && $bys == "crew hand-over,crew ready,crew set,crew sync" ]]'
+in_flight "$DT"   # so no later tick works on it
 
 # End to end: a spike whose one call asks a question. crew dispatch, and then crew tick, starts its
 # driver in a process that outlives it, and why a driver failed is in the task's drive.log.
@@ -3359,9 +3294,9 @@ work "$WCP" p.txt; crew set "$CP" pr https://github.com/isaac/webapp/pull/81; ha
 CC=$(new_in_flight "Conflicting child" --branch conflict-child --on "$(tid "$CP")")
 work "$(crew get "$CC" worktree)" both.txt; crew set "$CC" pr https://github.com/isaac/webapp/pull/82; hand_over "$CC"
 (cd "$WCP" && echo y >both.txt && git add both.txt && git commit -qm "add both.txt too" && git push -q origin HEAD)
-at_step "$CC" with-user; n=$(launches); out=$(crew restack "$CC" 2>&1); st=$?; wait_for '(($(recorded "$CC" called)))'
-check "crew restack returns while the call it led to, for a rebase that conflicts, still runs, and starts no --bg worker" \
-  '((st == 0)) && [[ $(steps "$CC") == "with-user restacking resolving-restack" && $(drivers "$CC" | wc -l) == 1 && $(recorded "$CC" call_ended) == 0 && $(launches) == "$n" ]]'
+at_step "$CC" with-user; out=$(crew restack "$CC" 2>&1); st=$?; wait_for '(($(recorded "$CC" called)))'
+check "crew restack returns while the call it led to, for a rebase that conflicts, still runs" \
+  '((st == 0)) && [[ $(steps "$CC") == "with-user restacking resolving-restack" && $(drivers "$CC" | wc -l) == 1 && $(recorded "$CC" call_ended) == 0 ]]'
 off_the_machine "$CC"; rm "$HOME/gh-pr-state"
 
 summary crew-e2e
