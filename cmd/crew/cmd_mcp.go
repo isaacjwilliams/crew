@@ -83,12 +83,12 @@ func (c *Crew) syncMCP() bool {
 			_, err = c.writeProjectMCP(proj, s)
 		}
 		if err != nil {
-			report(err)
+			c.warn("%v", err)
 			ok = false
 		}
 	}
 	if err := c.writeLeadMCP(); err != nil {
-		report(err)
+		c.warn("%v", err)
 		ok = false
 	}
 	return ok
