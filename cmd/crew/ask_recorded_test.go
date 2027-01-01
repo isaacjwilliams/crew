@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
@@ -27,9 +28,12 @@ func askRecorded(t *testing.T, dir string, ask func(c *Crew) error, remake bool)
 	t.Helper()
 	held, stale := recordings.ToJudge(dir)
 	if stale.Why == "" {
-		sent, err := replayQuestion(t, held[0], ask)
-		if stale.Why = recordings.FirstDifference(held, []recordings.Call{sent}); stale.Why == "" {
-			return err
+		sent, askErr := replayQuestion(t, held[0], ask)
+		stale.Why = recordings.FirstDifference(held, []recordings.Call{sent})
+		// askErr counts only when the recording is current: a stale one answers
+		// another question than ask's.
+		if stale.Why == "" {
+			return askErr
 		}
 	}
 	record := func() error { return recordQuestion(t, dir, ask) }
@@ -88,8 +92,9 @@ type recordingTools struct {
 	stdin  bytes.Buffer
 }
 
-// startInGroup starts a command of its own like cmd, since cmd would close the
-// pipe crew writes to, which is read here, as soon as it started.
+// startInGroup starts a copy of cmd, which copies what crew writes on its way to
+// claude. cmd.Stdin is the read end of cmd.StdinPipe, and starting cmd itself
+// would close it here, before anything could be read from it.
 func (r *recordingTools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (running, error) {
 	r.args = slices.Clone(proc.Unwrap(cmd.Args))
 	// crew removes the output once it has its answer, but not this link to it.
@@ -99,7 +104,7 @@ func (r *recordingTools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (run
 	call := g.Command(r.args[0], r.args[1:]...)
 	call.Env, call.Stdout, call.Stderr = cmd.Env, cmd.Stdout, cmd.Stderr
 	call.Stdin = io.TeeReader(cmd.Stdin, &r.stdin)
-	call.WaitDelay = readEvery // should claude exit with its input still open
+	call.WaitDelay = time.Second // should claude exit with its input still open
 	return r.realTools.startInGroup(call, g, l)
 }
 

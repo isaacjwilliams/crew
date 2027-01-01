@@ -195,7 +195,9 @@ var accountField = regexp.MustCompile(`,"(` + strings.Join(accountFields, "|") +
 var userTemp = regexp.MustCompile(`/claude-[0-9]+/`)
 
 // ownPlugin is a plugin the person has installed, in an init line's list. Claude
-// Code lists them even for a call told to load none.
+// Code lists them even for a call told to load none. It takes the comma before
+// the entry, or the one after it when the entry is first, so the list stays valid
+// JSON.
 var ownPlugin = func() *regexp.Regexp {
 	plugin := `\{"name":"[^"]*","path":"[^"]*/plugins/cache/[^"]*"[^{}]*\}`
 	return regexp.MustCompile("," + plugin + "|" + plugin + ",?")

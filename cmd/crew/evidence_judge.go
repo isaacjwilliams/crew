@@ -22,9 +22,9 @@ const shortestReason = 20
 
 // What a workChange's diff compares, in a sentence for the judge.
 const (
-	diffOnSameBase    = "The branch is on the same base at A and at B."
-	diffWithBaseMoves = "The branch's base moved between A and B, and the diff holds what the base changed too."
-	diffOfOwnChanges  = "The branch's base moved between A and B. The diff holds only what the branch itself changed, and leaves out what its base did."
+	diffOnSameBase           = "The branch is on the same base at A and at B."
+	diffIncludingBaseChanges = "The branch's base moved between A and B, and the diff holds what the base changed too."
+	diffWithoutBaseChanges   = "The branch's base moved between A and B. The diff holds only what the branch itself changed, and leaves out what its base did."
 )
 
 // workChange is how a branch's own work changed from one of its commits to a
@@ -50,9 +50,9 @@ func (w branchWork) changeSince(repo string, then branchWork) (workChange, error
 	from, diffIs := replayed.tree, diffOnSameBase
 	switch {
 	case replayed.conflicted:
-		from, diffIs = then.tip, diffWithBaseMoves
+		from, diffIs = then.tip, diffIncludingBaseChanges
 	case then.since != w.since:
-		diffIs = diffOfOwnChanges
+		diffIs = diffWithoutBaseChanges
 	}
 	diff, err := git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", from, w.tip)
 	if err != nil {

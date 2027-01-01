@@ -13,7 +13,7 @@ import (
 // (prompts/judge-evidence.md) is about, and the decision the rule asks for.
 type judgeCase struct {
 	name      string // its test's, and its recording's directory
-	rule      string // when the judge is to decide want
+	rule      string // the prompt's rule, worded to follow "the judge is to say SKIP" or "RERUN"
 	want      string // SKIP or RERUN
 	criterion string
 	evidence  string
@@ -22,8 +22,13 @@ type judgeCase struct {
 }
 
 // judgeCases has a case for each rule. All of them are made up, for a shop that
-// doesn't exist. In each the branch stays on its base, so the judge's decision
-// with either sentence for a base that moved is recorded by none.
+// doesn't exist. No case moves the branch's base, so nothing records a decision
+// with diffIncludingBaseChanges or diffWithoutBaseChanges.
+//
+// A case checks the decision, not that its rule is what causes it. On 2026-12-31
+// each was also asked once with its rule's words cut from the prompt, and only
+// tested-code-refactored and only-a-count-changes got another decision. The
+// other cases can't tell when their rule is lost.
 var judgeCases = []judgeCase{{
 	name:      "tested-code-refactored",
 	rule:      "when the diff changes code a named test runs through, even if it looks like a refactor",
