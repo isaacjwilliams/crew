@@ -198,7 +198,11 @@ func (d driver) judgeOne(ctx context.Context, c dueCheck, now branchWork) (keep 
 	if err != nil {
 		return false, "", err
 	}
-	return d.judgeEvidence(ctx, e.Wording, e.Shows, change)
+	temp, err := makeTempDir(d.task)
+	if err != nil {
+		return false, "", err
+	}
+	return d.judgeEvidence(ctx, temp, e.Wording, e.Shows, change)
 }
 
 // checksDueTold lists the checks a gathering call has to run, each with why.

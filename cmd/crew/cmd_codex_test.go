@@ -145,7 +145,7 @@ func TestReviewCodexHomeHoldsTheUsersGlobalInstructions(t *testing.T) {
 			}
 			addFiles(t, real, files)
 
-			home, err := newReviewCodexHome()
+			home, err := newReviewCodexHome("")
 			if err != nil {
 				t.Fatal(err)
 			}

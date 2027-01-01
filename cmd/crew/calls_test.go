@@ -889,11 +889,11 @@ func TestEndEndsACallInAGroupThatEndsWithCrew(t *testing.T) {
 func TestEndRemovesTheScratchDirectoriesLeft(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	f := newInFlight()
-	removed, remove, err := f.scratchDir()
+	removed, remove, err := f.scratchDir("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	left, _, err := f.scratchDir()
+	left, _, err := f.scratchDir("")
 	if err != nil {
 		t.Fatal(err)
 	}

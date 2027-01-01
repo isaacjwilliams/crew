@@ -107,7 +107,9 @@ func codexRunsHeld(records []Record, takenID string) []worker.CodexRun {
 // it gave none. refused is why crew can't record the report it did give
 // (checkReport).
 func (d driver) runCodexOn(ctx context.Context, given reviewerBrief, call codexCall, records []Record) (ended worker.CodexRun, report *worker.Report, refused error) {
-	err := errors.Join(given.freshCopy(), os.WriteFile(call.prompt, []byte(given.prompt), 0o644), os.WriteFile(call.schema, worker.CodexSchema(), 0o644))
+	temp, err := makeTempDir(d.task)
+	call.temp = temp
+	err = errors.Join(err, given.freshCopy(), os.WriteFile(call.prompt, []byte(given.prompt), 0o644), os.WriteFile(call.schema, worker.CodexSchema(), 0o644))
 	var ran codexRun
 	if err == nil {
 		ran, err = d.tools.runCodex(ctx, call)

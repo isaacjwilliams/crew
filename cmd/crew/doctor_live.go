@@ -232,7 +232,7 @@ func (d *doctor) runLive(checks []liveCheck, within time.Duration) {
 // in one, and removes it. The repo is in one of the scratch directories of
 // crew's calls, which crew removes on its way out even when a signal ends it.
 func (l liveCheck) inScratchRepo(ctx context.Context) error {
-	dir, remove, err := calls.scratchDir()
+	dir, remove, err := calls.scratchDir("")
 	if err != nil {
 		return err
 	}

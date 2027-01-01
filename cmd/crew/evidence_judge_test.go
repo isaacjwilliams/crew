@@ -26,7 +26,7 @@ func TestTheJudgeOnlyReadsWhatItsGiven(t *testing.T) {
 	claude := &f.fakes.claude
 	claude.StreamSays = judgement("SKIP", "It only\nrewords the guide.")
 	change := workChange{commits: "1a2b3c4 Reword the guide", diff: "+Pages are sorted.\n", diffIs: "What the diff compares."}
-	keep, reason, err := f.judgeEvidence(context.Background(), "It pages.", "go test -run Page: ok", change)
+	keep, reason, err := f.judgeEvidence(context.Background(), "", "It pages.", "go test -run Page: ok", change)
 	if !keep || reason != "It only rewords the guide." || err != nil {
 		t.Errorf("the judge's answer reads as %v, %q, %v", keep, reason, err)
 	}
@@ -58,7 +58,7 @@ func TestAJudgementNeedsItsReason(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			f.fakes.claude.StreamSays = c.says
-			keep, _, err := f.judgeEvidence(context.Background(), "It pages.", "ok", workChange{})
+			keep, _, err := f.judgeEvidence(context.Background(), "", "It pages.", "ok", workChange{})
 			if keep || err == nil || err.Error() != c.want {
 				t.Errorf("judgeEvidence = %v, %v, want no judgement: %s", keep, err, c.want)
 			}
@@ -70,7 +70,7 @@ func TestAJudgementNeedsItsReason(t *testing.T) {
 // put to the judge.
 func TestTheJudgeIsntAskedAboutPartOfAChange(t *testing.T) {
 	f := newTestCrew(t, "git")
-	_, _, err := f.judgeEvidence(context.Background(), "It pages.", "ok", workChange{diff: strings.Repeat("+", judgedDiffLimit+1)})
+	_, _, err := f.judgeEvidence(context.Background(), "", "It pages.", "ok", workChange{diff: strings.Repeat("+", judgedDiffLimit+1)})
 	if want := "the diff is 400001 bytes long, and the judge is given at most 400000"; err == nil || err.Error() != want {
 		t.Errorf("judgeEvidence = %v, want %q", err, want)
 	}

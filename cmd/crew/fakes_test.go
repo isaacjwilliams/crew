@@ -1564,6 +1564,8 @@ type codexReceived struct {
 	Prompt string // on its stdin
 	Root   string // where it reads
 	Schema string // what its final message is held to, or "" for nothing
+	Temp   string // its TMPDIR
+	Home   string // its CODEX_HOME
 }
 
 // run is every codex command but the one that starts a review.
@@ -1608,6 +1610,14 @@ func (x *fakeCodex) start(cmd *exec.Cmd) (running, error) {
 	}
 	prompt, _ := io.ReadAll(cmd.Stdin)
 	received := codexReceived{Prompt: string(prompt), Root: flagValue(cmd.Args, "-C")}
+	for _, e := range cmd.Environ() {
+		switch name, value, _ := strings.Cut(e, "="); name {
+		case "TMPDIR":
+			received.Temp = value
+		case "CODEX_HOME":
+			received.Home = value
+		}
+	}
 	if file := flagValue(cmd.Args, "--output-schema"); file != "" {
 		schema, err := os.ReadFile(file)
 		if err != nil {

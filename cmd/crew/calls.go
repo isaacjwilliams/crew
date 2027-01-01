@@ -472,13 +472,14 @@ func (f *inFlight) done(c *call) {
 	delete(f.calls, c)
 }
 
-// scratchDir makes a temporary directory for the files of a call that ends
-// with crew, and gives back what removes it. A signal that ends crew runs no
-// deferred remove, so end removes the directories left.
-func (f *inFlight) scratchDir() (dir string, remove func(), err error) {
+// scratchDir makes a temporary directory in temp, or in the system's temp directory
+// when that's "", for the files of a call that ends with crew. It gives back what
+// removes it. A signal that ends crew runs no deferred remove, so end removes the
+// directories left.
+func (f *inFlight) scratchDir(temp string) (dir string, remove func(), err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	dir, err = os.MkdirTemp("", "crew-call-")
+	dir, err = os.MkdirTemp(temp, "crew-call-")
 	if err != nil {
 		return "", nil, err
 	}
