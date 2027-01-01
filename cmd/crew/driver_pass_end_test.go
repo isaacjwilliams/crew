@@ -451,7 +451,9 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 		"a summary, its text too long":       {summaryOn, tooLong, strings.Repeat("界", 65536), "characters long, and GitHub takes 65536."},
 		"a reply, its text too long":         {repliesOnly, tooLong, strings.Repeat("界", 65536), "characters long, and GitHub takes 65536."},
 		"a reply, its comment deleted": {repliesOnly, func(f testCrew) {
-			f.fakes.gh.Comments = slices.Delete(f.fakes.gh.Comments, 1, 2)
+			f.fakes.change(func() { // crew may still be reacting to the comments
+				f.fakes.gh.Comments = slices.Delete(f.fakes.gh.Comments, 1, 2)
+			})
 		}, "A typo", "crew gave up on replying to comment 8: the comment is no longer on the PR."},
 	} {
 		t.Run(name, func(t *testing.T) {

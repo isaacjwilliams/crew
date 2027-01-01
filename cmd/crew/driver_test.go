@@ -28,15 +28,15 @@ type watchedAgent struct {
 	*agenttest.Fake
 	t         *testing.T
 	started   []agent.Spec
-	starting  func(agent.Spec) error // before each call starts; its error is Start's
-	during    func()                 // once, while a call runs, before a read
-	exited    chan struct{}          // closed once the newest call has exited
-	call      agent.Call             // the newest call
-	readAs    agent.Spec             // what the newest read was given
-	reads     atomic.Int64           // how many reads there have been
-	readErr   error                  // why crew can't read any call
-	exit      func(error) error      // what each call's Wait gives, from what the fake's gave
-	interrupt func() error           // in place of each call's Interrupt
+	starting  func(agent.Spec) error     // before each call starts; its error is Start's
+	during    func()                     // once, while a call runs, before a read
+	exited    chan struct{}              // closed once the newest call has exited
+	call      agent.Call                 // the newest call
+	readAs    atomic.Pointer[agent.Spec] // what the newest read was given
+	reads     atomic.Int64               // how many reads there have been
+	readErr   error                      // why crew can't read any call
+	exit      func(error) error          // what each call's Wait gives, from what the fake's gave
+	interrupt func() error               // in place of each call's Interrupt
 	running   bool
 	left      bool // the newest call's driver died while it ran (leavesNextCall)
 	sent      int  // how many messages crew has sent into the newest call
@@ -86,7 +86,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		a.during = nil
 		during()
 	}
-	a.readAs = spec
+	a.readAs.Store(&spec)
 	a.reads.Add(1)
 	events, next, err := a.Fake.Read(spec, offset)
 	if a.readErr != nil {

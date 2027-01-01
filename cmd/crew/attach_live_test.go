@@ -255,8 +255,8 @@ func TestTheLiveViewReadsACallAgainstItsStepsSchema(t *testing.T) {
 	f.startCall(t, task, "s", time.Now())
 	a := watched(t)
 	newAttachView(f.Crew, task, a)
-	if want := (worker.Implementing{}).Call().Schema; !bytes.Equal(a.readAs.Schema, want) {
-		t.Errorf("the call's output was read against the schema %q, want implementing's", a.readAs.Schema)
+	if want := (worker.Implementing{}).Call().Schema; !bytes.Equal(a.readAs.Load().Schema, want) {
+		t.Errorf("the call's output was read against the schema %q, want implementing's", a.readAs.Load().Schema)
 	}
 }
 

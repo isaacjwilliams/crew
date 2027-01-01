@@ -194,10 +194,10 @@ func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(asks))
 			f.leaveAReturnedCall(t, task, a, false)
-			a.readAs = agent.Spec{}
+			a.readAs.Store(&agent.Spec{})
 			a.starting = func(agent.Spec) error {
-				if len(a.started) == 1 && !bytes.Equal(a.readAs.Schema, a.started[0].Schema) {
-					t.Errorf("the call's return was read against the schema %q, not its own", a.readAs.Schema)
+				if len(a.started) == 1 && !bytes.Equal(a.readAs.Load().Schema, a.started[0].Schema) {
+					t.Errorf("the call's return was read against the schema %q, not its own", a.readAs.Load().Schema)
 				}
 				return nil
 			}
