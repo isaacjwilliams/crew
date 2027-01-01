@@ -434,7 +434,7 @@ func TestDispatchStartsNothingWhileARestackIsOpen(t *testing.T) {
 	task := f.task(t)
 	restackOpen(t, task)
 
-	refuses(t, f, task, "crew is making 001-task's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack 001-task --finish' finishes one crew was stopped in",
+	refuses(t, f, task, "crew is making 001-task's restack, or was stopped in it, so it started nothing; try again once the restack is through: 'crew restack 001-task --finish' finishes one crew was stopped in",
 		"dispatch", testTask, "--force")
 }
 

@@ -218,10 +218,9 @@ func TestRestackStartsNoDriverBesideAnother(t *testing.T) {
 	f.wantNoRestack(t, task, "a driver of 001-task is running, so crew started no other", 1)
 }
 
-func TestRestackStartsNoDriverForATaskWithNoStepOnRecord(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	parentGetsCommits(t, f)
-	f.wantNoRestack(t, task, "001-task has no step on record, so it has no driver", 1)
+func TestRestackSaysToDispatchATaskThatHasntBeen(t *testing.T) {
+	f := newTestCrew(t, "git")
+	refuses(t, f, f.readyTask(t), "001-task hasn't been dispatched, so there's nothing to restack; dispatch it first", "restack", testTask)
 }
 
 // --again used to send a rebase a second time.

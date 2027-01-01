@@ -127,7 +127,7 @@ func (d driver) finishCutShort(p *Project) error {
 func (d driver) restackNow(p *Project) error {
 	t := d.task
 	if !t.stepStatus().driven {
-		return fail("%s has no step on record, so it has no driver", t.ID())
+		return fail("%s hasn't been dispatched, so there's nothing to restack; dispatch it first", t.ID())
 	}
 	at, err := d.current()
 	if err != nil {

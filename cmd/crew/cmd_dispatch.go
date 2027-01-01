@@ -228,7 +228,7 @@ func (c *Crew) begin(t Task) error {
 // would be on a detached HEAD.
 func (c *Crew) refuseWhileRestacking(t Task) error {
 	if t.restacking() {
-		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s --finish' finishes one crew was stopped in", t.ID(), c.taskArg(t))
+		return fail("crew is making %s's restack, or was stopped in it, so it started nothing; try again once the restack is through: 'crew restack %s --finish' finishes one crew was stopped in", t.ID(), c.taskArg(t))
 	}
 	return nil
 }
