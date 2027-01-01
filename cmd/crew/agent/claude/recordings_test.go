@@ -21,7 +21,8 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A recording is a recorded call, as this package reads one.
+// A recording is one recorded call (recordings.Call), with the methods this
+// package's tests read its output by.
 type recording struct{ recordings.Call }
 
 // readable is calls, each as a recording.

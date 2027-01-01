@@ -2,7 +2,8 @@
 // tests to replay in claude's place: what crew sent each call, and what the call
 // wrote. A test that replays one first checks that it's current: that it holds
 // what crew sends today. With -record, real Claude Code makes those that aren't
-// (Current).
+// (Current). A recording holds the calls of one case: what a test runs and
+// records together. Only test files import this package: it adds that flag.
 package recordings
 
 import (

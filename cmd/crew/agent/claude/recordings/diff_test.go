@@ -12,7 +12,7 @@ import (
 // to any argument, the session's and the scratch directory's included, is
 // seen.
 func TestDiffersSeesAChangeToAnyArgument(t *testing.T) {
-	for dir, recorded := range Every(t, everywhere) {
+	for dir, recorded := range Every(t, claudeRecordings) {
 		for i, r := range recorded {
 			for j := range r.Args {
 				changed := r.Sent
@@ -29,7 +29,7 @@ func TestDiffersSeesAChangeToAnyArgument(t *testing.T) {
 // What differs sets aside hides no other change to stdin: a change to any of
 // its lines is seen, and so is a dropped final newline.
 func TestDiffersSeesAChangeToAnyStdinLine(t *testing.T) {
-	for dir, recorded := range Every(t, everywhere) {
+	for dir, recorded := range Every(t, claudeRecordings) {
 		for i, r := range recorded {
 			unended := r.Sent
 			unended.Stdin = bytes.TrimSuffix(r.Stdin, []byte("\n"))

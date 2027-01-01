@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// everywhere is where the recordings are, from this package's directory.
-const everywhere = "../testdata/*"
+// claudeRecordings are agent/claude's, from this package's directory. The tests
+// here check only those: another package's recordings have to be added to them.
+const claudeRecordings = "../testdata/*"
 
 func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
 	dir := t.TempDir()
@@ -28,7 +29,7 @@ func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
 	*Record = true
 	read := false
 	t.Run("check", func(t *testing.T) {
-		Every(t, everywhere)
+		Every(t, claudeRecordings)
 		read = true
 	})
 	if read {
@@ -39,7 +40,7 @@ func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
 // No recording holds what public takes out of a call's output: the account's
 // usage and details, and the UID in Claude Code's temp directory.
 func TestRecordingsArePublic(t *testing.T) {
-	for dir, recorded := range Every(t, everywhere) {
+	for dir, recorded := range Every(t, claudeRecordings) {
 		for i, r := range recorded {
 			output, err := os.ReadFile(r.Output)
 			if err != nil {

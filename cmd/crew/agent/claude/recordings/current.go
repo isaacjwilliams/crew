@@ -15,11 +15,11 @@ import (
 var Record = flag.Bool("record", false, "record, with real Claude Code, each case whose recording is missing or out of date")
 
 // Current is the recordings in dir. stale says why they aren't current. When
-// they aren't and remake is set, record makes them again, with none of the
-// environment's CLAUDE* variables but the account's (withoutSession). Without
-// remake, the error says why, and names the command that records them: t's
-// test in pkg, a path from the repo's root, with -record.
-func Current(t *testing.T, pkg, dir string, stale Staleness, record func() error, remake bool) ([]Call, error) {
+// they aren't and remake is set, makeRecording makes them again, replacing dir,
+// with none of the environment's CLAUDE* variables but the account's
+// (withoutSession). Without remake, the error says why, and names the command
+// that records them: t's test in pkg, a path from the repo's root, with -record.
+func Current(t *testing.T, pkg, dir string, stale Staleness, makeRecording func() error, remake bool) ([]Call, error) {
 	if stale.Why != "" {
 		if !remake {
 			advice := "If that's intended, record it again"
@@ -29,7 +29,7 @@ func Current(t *testing.T, pkg, dir string, stale Staleness, record func() error
 			return nil, fmt.Errorf("%s: %s\n%s, from the repo's root, with:\n  go test %s -run '^%s$' -record", dir, stale.Why, advice, pkg, t.Name())
 		}
 		withoutSession(t)
-		if err := record(); err != nil {
+		if err := makeRecording(); err != nil {
 			return nil, fmt.Errorf("recording %s: %w", dir, err)
 		}
 	}
