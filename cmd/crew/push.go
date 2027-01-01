@@ -33,7 +33,9 @@ func (c *Crew) commit(msg string) {
 var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
 
 // failedAfterCommit is commitLedger's error when git made the commit, then failed: a
-// post-commit hook ran too long, say.
+// post-commit hook ran too long, say. That commit starts no push of its own, so it
+// goes with the next one. commit warns of it as of any other failure; a driver
+// takes the commit as made (commitWrite).
 type failedAfterCommit struct{ error }
 
 // commitLedger commits the ledger, and nothing else in the home, then starts a
@@ -41,7 +43,8 @@ type failedAfterCommit struct{ error }
 // its error says why there's none. It commits only when the home is its own
 // repo: in a home inside another repo, it would commit to that one. When git
 // refuses the commit, it unstages the ledger, so a commit made by hand in the
-// home takes nothing crew couldn't commit.
+// home takes nothing crew couldn't commit. Call it with the ledger lock held: no other
+// crew command commits meanwhile, so a HEAD that moves is this commit.
 //
 // Nearly every call has something to commit, so it asks git whether anything
 // changed only once the commit fails. git runs the home's pre-commit hook before it
@@ -75,9 +78,8 @@ func (c *Crew) commitLedger(msg string) error {
 		c.pushSoon()
 		return nil
 	}
-	// crew's commands commit here only under the ledger lock, so a HEAD that moved
-	// is this commit.
-	if now, _ := ownRepoHead(c.Home); now != head {
+	// Read again only for HEAD. One that can't be read doesn't show that git committed.
+	if now, unread := ownRepoHead(c.Home); unread == nil && now != head {
 		return failedAfterCommit{err}
 	}
 	if gitOnLedger("diff", "--cached", "--quiet") == nil {

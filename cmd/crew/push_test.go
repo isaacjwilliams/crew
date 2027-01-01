@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -192,6 +193,18 @@ func TestCommitWarnsWhenGitFailsAfterItCommits(t *testing.T) {
 	}
 	if want := []string{"ledger commit failed (continuing)"}; !slices.Equal(f.warnings, want) {
 		t.Errorf("warned %q, want %q", f.warnings, want)
+	}
+}
+
+// A git that failed, in a home whose HEAD can't be read after it, isn't taken to have
+// committed.
+func TestCommitLedgerTakesNoCommitAsMadeWhenItCantReadHEAD(t *testing.T) {
+	f := uncommittableHome(t, func(t *testing.T, f testCrew) {
+		gitHook(t, f.Home, "pre-commit", "echo '[broken' >.git/config; exit 1")
+	})
+	err := f.commitLedger("change the memory")
+	if _, made := errors.AsType[failedAfterCommit](err); err == nil || made {
+		t.Errorf("commitLedger = %v (commit taken as made: %v), want only that git failed", err, made)
 	}
 }
 
