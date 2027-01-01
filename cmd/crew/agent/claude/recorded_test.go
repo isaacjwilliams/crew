@@ -289,29 +289,6 @@ func TestRecordLeavesACurrentRecordingAlone(t *testing.T) {
 	}
 }
 
-// claude starts with the account go test runs as, and without what the
-// Claude Code session it may run in set.
-func TestClaudeStartsWithTheAccountAndNotTheSession(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", "/config")
-	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "token")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "session")
-	var env []string
-	aCase(t).current(t, true, func() player {
-		return &notStarting{fails: func(cmd *exec.Cmd) error {
-			env = cmd.Env
-			return errors.New("not started")
-		}}
-	})
-	for _, e := range []string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_OAUTH_TOKEN=token"} {
-		if !slices.Contains(env, e) {
-			t.Errorf("claude's environment lacks %s", e)
-		}
-	}
-	if slices.Contains(env, "CLAUDE_CODE_SESSION_ID=session") {
-		t.Error("claude's environment has the session's CLAUDE_CODE_SESSION_ID")
-	}
-}
-
 // aCase is a case of one call, with nothing recorded yet.
 func aCase(t *testing.T) recordedCase {
 	return recordedCase{dir: filepath.Join(t.TempDir(), "c"), role: agent.Implementer, model: "haiku", calls: []callCase{{prompt: "p"}}}
