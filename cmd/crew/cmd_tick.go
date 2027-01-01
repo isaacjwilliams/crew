@@ -11,11 +11,13 @@ package main
 // prints one line per thing it did, and one per thing it held back and why, and
 // keeps them as news for the leads (news.go), all but a driver's start.
 //
-// Every step is a crew command run as a process of its own, so one that refuses
-// skips that step and not the rest. A tick waits for each but two: a driver, which can
-// run for hours, and a push of evidence, whose repo may never answer. The stand-down and
-// the lease check are gates, not steps: they decide whether the tick does anything, so
-// they run here.
+// Every step is a crew command's work, and one that refuses, fails or crashes skips
+// that step and not the rest. The steps that sync, rebuild the mcp files and record what
+// a PR's comments, CI and base say are operations the tick calls itself (callStep), and
+// what it says of each is what the operation returned. Each of the others runs as a
+// process of its own (step). A tick waits for each step but two: a driver, which can run
+// for hours, and a push of evidence, whose repo may never answer. The stand-down and the
+// lease check are gates, not steps: they decide whether the tick does anything.
 
 import (
 	"cmp"
@@ -25,8 +27,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -97,24 +101,18 @@ func cmdTick(c *Crew, args []string) error {
 	}
 	// A sync that fails, on a project it can't load or fetch, holds back none of
 	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
-	// with sync's refusal, its last line, which names those projects
-	// (splitRefusal), so the service that ran it shows the tick as failing, and
-	// why (tickService). Sync's lines are shown as they come, that one too, so
-	// a tick stopped at its limit mid-sync still shows them.
-	syncScope := []string{"--all"}
-	if scope != "" { // sync takes --all or --project, not --project ""
-		syncScope = []string{"--project", scope}
-	}
-	var syncSaid strings.Builder
-	synced := c.step(io.MultiWriter(os.Stderr, &syncSaid), append([]string{"sync", "--quiet"}, syncScope...)...) == 0
-	syncFailed := ""
-	if !synced {
-		_, syncFailed = splitRefusal(syncSaid.String())
-	}
-	// So an edit to a project's mcp.json reaches the leads within a tick. It reports
-	// its own problems, which stop nothing else. It stays for every project on a
+	// with sync's refusal as its last line, which names those projects, so the
+	// service that ran it shows the tick as failing, and why (tickService).
+	syncFailed := c.callStep("crew sync", func(c *Crew) error {
+		return (&syncRun{Crew: c}).sync(scope)
+	})
+	// So an edit to a project's mcp.json reaches the leads within a tick. It warns
+	// of its own problems, which stop nothing else. It stays for every project on a
 	// scoped tick: it only rebuilds the home's own mcp files.
-	c.step(nil, "mcp", "sync")
+	c.callStep("crew mcp sync", func(c *Crew) error {
+		c.syncMCP()
+		return nil
+	})
 	c.tickEvidence(scope)
 	c.tickProjects(scope, noGitHub == nil, news)
 	news.save()
@@ -124,8 +122,8 @@ func cmdTick(c *Crew, args []string) error {
 	if gitOK(c.Home, "remote", "get-url", "origin") && !c.pushNow(os.Stderr) {
 		warn("couldn't push the ledger to origin; the next tick tries again")
 	}
-	if !synced {
-		return fail("%s", cmp.Or(syncFailed, "crew sync failed"))
+	if syncFailed != nil {
+		return syncFailed
 	}
 	return noGitHub
 }
@@ -159,7 +157,7 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 		// will be none.
 		for _, t := range tasks {
 			if gitHubAnswers {
-				c.tickRecords(p, idx, t, news)
+				c.tickRecords(p, t, news)
 			}
 			c.tickBaseWait(p, idx, t, news)
 			if !t.Status().Delivered() || listErr != nil {
@@ -207,6 +205,33 @@ func (c *Crew) tickEvidence(scope string) {
 	}
 }
 
+// callStep runs op, an operation (operation.go), as a step of the tick in the tick's
+// own process. name is the crew command whose work it is. op gets a Crew of its own, so
+// it takes the ledger lock as another crew command would, and the lock is free once it
+// returns. Its warnings are shown as they come, and its error once it ends. A panic
+// ends only the step: it's an error that says the step crashed.
+func (c *Crew) callStep(name string, op func(*Crew) error) (err error) {
+	stepCalled.Store(&name)
+	defer stepCalled.Store(nil)
+	step := c.withOwnLock()
+	step.inTick = true
+	defer step.unlock()
+	defer func() {
+		if crash := recover(); crash != nil {
+			os.Stderr.Write(debug.Stack())
+			err = fail("%s crashed: %v", name, crash)
+		}
+		if err != nil {
+			report(err)
+		}
+	}()
+	return op(step)
+}
+
+// stepCalled names the step callStep is running, for watchTick to say which one the
+// tick's limit stopped, or is nil.
+var stepCalled atomic.Pointer[string]
+
 // step runs a crew command in a process of its own and returns its exit code. Its
 // output is thrown away; its errors are shown, or go to errs when it's set.
 func (c *Crew) step(errs io.Writer, args ...string) int {
@@ -238,21 +263,27 @@ var runStep = func(errs io.Writer, args ...string) int {
 	return 0
 }
 
-// tickLimit is how long a tick may run (watchTick). A step starts after its
-// tick, so the tick's limit comes first and watchTick stops the step: what the
-// step's limit adds is how. The step takes the TERM to end its own calls, each
-// by its own limit's rules. They run in sessions of their own, so a launch's
-// daemon outlives the step, as does a driver. Ending them takes a step up to
-// stopGrace, so it has twice that before KILL.
+// tickLimit is how long a tick may run (watchTick), and the limit of each step that
+// runs as a process. Such a step starts after its tick, so the tick's limit comes
+// first and watchTick stops the step: what the step's limit adds is how. The step
+// takes the TERM to end its own calls, each by its own limit's rules. They run in
+// sessions of their own, so a launch's daemon outlives the step, as does a driver.
+// Ending them takes a step up to stopGrace, so it has twice that before KILL.
 var tickLimit = limit{after: 30 * time.Minute, grace: 2 * stopGrace}
 
 // watchTick stops crew tick once it has run for tickLimit, so the next tick
-// starts on schedule: it ends the steps and calls in flight, says which, and
-// exits 1. stop ends the watch.
+// starts on schedule: it ends the steps and calls in flight, says which step it
+// was in and which calls, and exits 1. stop ends the watch.
 func watchTick() (stop func()) {
 	t := time.AfterFunc(tickLimit.after, func() {
+		var names []string
+		// Read before its calls end, which could end the step.
+		if step := stepCalled.Load(); step != nil {
+			names = append(names, "'"+*step+"'")
+		}
+		names = append(names, calls.end()...)
 		with := ""
-		if names := calls.end(); len(names) > 0 {
+		if len(names) > 0 {
 			with = ", with " + strings.Join(names, ", ")
 		}
 		warn("crew tick ran past its %s limit, so crew stopped it%s", tickLimit, with)
@@ -295,52 +326,49 @@ func splitRefusal(stderr string) (rest, why string) {
 
 // tickRecords is the share of a tick that only records, for a task in flight,
 // paused or not: its PR's new comments, red CI and conflicts. It reads no sessions. Each
-// command it runs asks GitHub, so it waits for a tick that GitHub answers.
-func (c *Crew) tickRecords(p *Project, idx Branches, t Task, news *tickNews) {
-	id, st := t.ID(), t.Status()
-	if !st.InFlight() {
+// of its steps asks GitHub, so it waits for a tick that GitHub answers.
+func (c *Crew) tickRecords(p *Project, t Task, news *tickNews) {
+	if !t.Status().InFlight() {
 		return
 	}
+	id, name := t.ID(), p.Name+"/"+t.ID()
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
 	if t.PR() != "" && (c.commentsReadDue(t) || t.hasUnwrittenRounds()) {
-		// crew feedback reports what it recorded only in the task file, so compare
-		// before and after.
-		rounds, asked := t.Get("review_rounds"), openCount(t)
-		if c.step(nil, "feedback", t.Path) == 0 {
-			if now := t.Get("review_rounds"); now != rounds {
-				news.did(p.Name, "%s: review round %s recorded", id, now)
-			}
-			if n := openCount(t); n != asked {
-				news.did(p.Name, "%s: %d comment(s) from collaborators, for you", id, n-asked)
-			}
+		var found newFeedback
+		err := c.callStep("crew feedback "+name, func(c *Crew) (err error) {
+			found, err = c.feedback(p, t, "", "crew feedback", "")
+			return err
+		})
+		if n := len(found.rounds); err == nil && n > 0 {
+			news.did(p.Name, "%s: review round %d recorded", id, found.rounds[n-1].Round().Number)
+		}
+		if n := len(found.questions); err == nil && n > 0 {
+			news.did(p.Name, "%s: %d comment(s) from collaborators, for you", id, n)
 		}
 	}
-	// crew sync's ci_state is only a filter: crew ci-fix reads the checks again,
-	// and decides. It exits 0 when it recorded a round or a question.
-	if st == PROpen && t.Get("ci_state") == string(ciFailing) {
-		// The news says what crew ci-fix recorded: a question for the user, or a
-		// round that sends the red CI to the worker. It exits 0 only once it has
-		// read the records and added to them, so the reads here fail only when
-		// it does nothing (before crew migrate, say), and there's no news.
-		before, _ := t.Records()
-		asked, sent := openCount(t), len(redCIRounds(before))
-		if c.step(nil, "ci-fix", t.Path) == 0 {
-			after, _ := t.Records()
-			switch rounds := redCIRounds(after); {
-			case openCount(t) != asked:
-				news.did(p.Name, "%s: CI still red after %d CI rounds the branch caused, for you", id, ciFixes(after))
-			case len(rounds) > sent:
-				newest := rounds[len(rounds)-1]
-				news.did(p.Name, "%s: CI round %d recorded: red on %s", id, newest.Number, newest.RedCI.Head)
-			}
+	if t.ciFixDue() {
+		var reported redCIReport
+		err := c.callStep("crew ci-fix "+name, func(c *Crew) (err error) {
+			reported, err = c.ciFix(p, t)
+			return err
+		})
+		switch round := reported.round; {
+		case err != nil:
+		case round == nil:
+			news.did(p.Name, "%s: CI still red after %d CI rounds the branch caused, for you", id, reported.fixes)
+		default:
+			news.did(p.Name, "%s: CI round %d recorded: red on %s", id, round.Number, round.RedCI.Head)
 		}
 	}
-	// Likewise mergeable: crew catch-up reads the PR again, and decides. It exits
-	// 0 when it recorded a round. A stacked task's conflicts are a restack's.
-	if _, stacked := idx.parentOf(t); st == PROpen && t.Get("mergeable") == conflicting && !stacked {
-		if c.step(nil, "catch-up", t.Path) == 0 {
-			news.did(p.Name, "%s: catch-up round %s recorded: conflicts with %s", id, t.Get("review_rounds"), t.Base())
+	if t.catchUpDue() {
+		var round *Round
+		err := c.callStep("crew catch-up "+name, func(c *Crew) (err error) {
+			round, err = c.catchUp(p, t)
+			return err
+		})
+		if err == nil {
+			news.did(p.Name, "%s: catch-up round %d recorded: conflicts with %s", id, round.Number, round.Conflict.Base)
 		}
 	}
 }
@@ -354,14 +382,6 @@ func (c *Crew) tickDelivered(p *Project, idx Branches, t Task, news *tickNews) {
 		c.tickCleanup(p, t, news)
 	}
 	c.tickDriver(p, idx, t)
-}
-
-// openCount is how many questions on the task are open, for tick to say what a
-// step it ran opened: none when crew can't read them, since a step can't open
-// one then either.
-func openCount(t Task) int {
-	open, _ := t.OpenQuestions()
-	return len(open)
 }
 
 // dispatchReady dispatches the ready tasks tick dispatches (tickDispatches),

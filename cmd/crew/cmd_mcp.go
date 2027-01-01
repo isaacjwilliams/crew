@@ -278,7 +278,7 @@ func writeMCPFile(f string, servers *object) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), f)
+		err = rename(tmp.Name(), f)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())

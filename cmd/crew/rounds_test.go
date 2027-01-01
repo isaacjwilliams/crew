@@ -227,18 +227,21 @@ func (h *roundsHistory) stopAt(t *testing.T, write int, args ...string) (error, 
 	return h.stopWhen(t, func(n int, _ string) bool { return write > 0 && n >= write }, args...)
 }
 
-// tick runs crew tick, and the steps it runs that write rounds.
+// tick runs crew tick, whose steps in processes of their own do nothing: none
+// of them writes rounds.
 func (h *roundsHistory) tick(t *testing.T) {
 	t.Helper()
-	steps := recordSteps(t)
-	if said, err := h.run(t, "tick"); err != nil {
-		t.Fatalf("crew tick: %v\n%s", err, said)
+	recordSteps(t)
+	err := cmdTick(h.Crew, nil)
+	h.unlock()
+	if err != nil {
+		t.Fatalf("crew tick: %v", err)
 	}
-	for _, step := range steps() {
-		if args := strings.Fields(step); slices.Contains([]string{"feedback", "ci-fix", "catch-up"}, args[0]) {
-			h.run(t, args...)
-		}
-	}
+}
+
+// updated has GitHub say the PR was updated just now.
+func (h *roundsHistory) updated() {
+	h.pr.Updated = time.Now().UTC().Format("2006-01-02T15:04:05Z")
 }
 
 // landedOnce fails the test unless the task's rounds each have one record, under
@@ -315,7 +318,7 @@ func TestAStoppedRoundLandsOnce(t *testing.T) {
 						// crew feedback has read the PR since its last change.
 						read := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 						h.synced(t, "feedback_since", read)
-						h.synced(t, "pr_updated", read)
+						h.updated()
 						time.Sleep(time.Minute)
 						holds := stopped.news(t, h, 1)
 						err, _ := h.stopAt(t, write, stopped.command, testTask)
@@ -504,9 +507,7 @@ func TestRoundsHeldBackUntilMigrateLandOnce(t *testing.T) {
 			t.Fatalf("before crew migrate, review_rounds is %s and the rounds are\n%s", h.task.Get("review_rounds"), got)
 		}
 
-		if err := cmdMigrate(h.Crew, nil); err != nil {
-			t.Fatal(err)
-		}
+		h.mustRun(t, "migrate")
 		time.Sleep(time.Minute)
 		h.tick(t)
 		h.mustRun(t, "review", testTask)

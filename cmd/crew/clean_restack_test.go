@@ -509,9 +509,10 @@ func (f testCrew) another() *Crew {
 	return &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: f.tools}
 }
 
-// tick runs crew tick as it runs, but with each step's command run in this
-// process (runStep), on a Crew of its own, so a step takes the ledger lock as
-// a crew process would. It gives back what the steps said when they failed.
+// tick runs crew tick as it runs, but with the command of each step that has a
+// process of its own run in this one (runStep), on a Crew of its own, so it takes
+// the ledger lock as a crew process would. It gives back what those steps said when
+// they failed.
 func (f testCrew) tick(t *testing.T) string {
 	t.Helper()
 	failed, err := f.tickEnded(t)
@@ -521,7 +522,7 @@ func (f testCrew) tick(t *testing.T) string {
 	return failed
 }
 
-// tickEnded is tick for a tick that may fail: it gives back what the steps
+// tickEnded is tick for a tick that may fail: it gives back what those steps
 // said when they failed, and the tick's own error. As with a crew process, a
 // step's stdout is thrown away, and its stderr goes where the tick asked.
 func (f testCrew) tickEnded(t *testing.T) (string, error) {

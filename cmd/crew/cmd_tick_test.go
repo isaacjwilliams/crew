@@ -152,7 +152,9 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 			if err := g.Set("unsent_notes", "1"); err != nil {
 				t.Fatal(err)
 			}
-			round := f.task(t, "goal: 001-g", "status: pr-open", "pr: https://github.com/o/r/pull/7", "review_rounds: 1")
+			f.task(t, "goal: 001-g", "status: pr-open", "pr: "+testPR)
+			f.fakes.gh.PRs = []fakePR{prOpen()}
+			f.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way.")}
 			reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir(), "worker_session: w2-session")
 			ready := reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready", "goal: 001-g")
 			b.breaks(f.fakes)
@@ -163,8 +165,11 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 			if err != nil {
 				t.Fatalf("tick: %v\n%s", err, out)
 			}
-			if got, want := steps(), []string{"sync --quiet --all", "mcp sync", "feedback " + round.Path, "dispatch " + ready.Path + " --tick"}; !slices.Equal(got, want) {
+			if got, want := steps(), []string{"dispatch " + ready.Path + " --tick"}; !slices.Equal(got, want) {
 				t.Errorf("tick ran the steps %q, want %q", got, want)
+			}
+			if !strings.Contains(out, "001-task: review round 1 recorded\n") {
+				t.Errorf("tick said\n%s\nwant it to have recorded the new comment", out)
 			}
 			held := "crew tick sent goal leads nothing, cleaned up no worktree and closed no goal, since crew " + b.says
 			if !strings.Contains(out, held+"\n") {
@@ -206,20 +211,18 @@ func TestTickStopsAListingThatNeverAnswers(t *testing.T) {
 	}
 }
 
-// A tick past its limit is stopped with its steps, and each step with its
-// calls and what they started, so the next tick starts on schedule. A launch's
-// call is stopped alone: the daemon it started runs on, and so does the
-// daemon's worker. What the sync it stopped had said, its last line included,
-// is in what the tick said, which the service's journal keeps.
+// A tick past its limit is stopped with the step it runs as a process, and that step
+// with its calls and what they started, so the next tick starts on schedule. A launch's
+// call is stopped alone: the daemon it started runs on, and so does the daemon's worker.
 func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	f := newTestCrew(t, "git")
+	merged := reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir())
+	cleanup := "cleanup " + merged.Path
 	steps := recordSteps(t)
 	dir := t.TempDir()
 	stepPids, launchPids := filepath.Join(dir, "step"), filepath.Join(dir, "launch")
-	// The sync step's call says two lines, then starts a child that ignores
-	// TERM, and never ends.
-	syncSaid := "crew: p: 001-task merged\ncrew: q: fetching origin\n"
-	stepDoes(t, "printf '"+syncSaid+"' >&2; (trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
+	// The cleanup's call starts a child that ignores TERM, and never ends.
+	stepDoes(t, "(trap '' TERM; exec "+sleepPath+" 600) & echo $PPID $$ $! > "+stepPids+"; wait")
 	// Meanwhile a launch's call starts the daemon, which starts a worker.
 	t.Setenv("CREW_TEST_STEP_LAUNCHES", "/bin/sh -c '"+sleepPath+" 600 & echo $PPID $$ $! > "+launchPids+"; wait' & wait")
 
@@ -259,10 +262,8 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	}
 	stopped := contents(t, Doc{Path: said.Name()})
 	t.Logf("the stopped tick said:\n%s", stopped)
-	for _, want := range []string{syncSaid, "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync --quiet --all'\n"} {
-		if !strings.Contains(stopped, want) {
-			t.Errorf("the stopped tick said\n%s\nwant it to say %q", stopped, want)
-		}
+	if want := "crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew cleanup "; !strings.Contains(stopped, want) {
+		t.Errorf("the stopped tick said\n%s\nwant it to say %q", stopped, want)
 	}
 	for _, pid := range []int{step[0], step[1], step[2], launch[0]} {
 		if processRuns(pid) {
@@ -282,14 +283,59 @@ func TestATickPastItsLimitIsStoppedWithItsSteps(t *testing.T) {
 	if err != nil || strings.Contains(out, "another crew tick is running") {
 		t.Fatalf("the next tick: %v\n%s", err, out)
 	}
-	if got := steps(); len(got) < 2 || got[0] != "sync --quiet --all" || !slices.Contains(got[1:], "sync --quiet --all") {
-		t.Errorf("the ticks ran the steps %q, want the stopped one's sync and the next one's", got)
+	if got, want := steps(), []string{cleanup, cleanup}; !slices.Equal(got, want) {
+		t.Errorf("the ticks ran the steps %q, want the stopped one's cleanup and the next one's", got)
+	}
+}
+
+// A tick past its limit in a step it calls itself ends the step's call, and says
+// which step it was in. What the step had said by then, as its service's journal
+// keeps it, is shown already.
+func TestATickPastItsLimitSaysWhichStepItCalled(t *testing.T) {
+	f := newTestCrew(t, "git")
+	// Sync says it can't read project a's PR, then gh never answers about p's.
+	env, err := os.ReadFile(f.path("projects", "p", "project.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.Crew, string(env), "projects", "a", "project.env")
+	const unknownPR = "https://github.com/o/r/pull/7"
+	reportTask(t, f.Crew, "a", "001-other", false, "project: a", "status: pr-open", "base: main", "pr: "+unknownPR)
+	f.task(t, "status: pr-open", "pr: "+testPR)
+	onlyOnPath(t, "git", "sleep") // sleep for gh's stand-in
+
+	tick := exec.Command(os.Args[0])
+	tick.Env = append(os.Environ(), "CREW_TEST_TICK="+f.Home, "CREW_TEST_TICK_LIMIT=3s",
+		"CREW_TEST_TICK_HANGS=gh pr view "+testPR, "CREW_TEST_TICK_STAND_INS="+f.fakes.standIns)
+	said, err := tick.CombinedOutput()
+
+	if code := tick.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("the stopped tick exited %d (%v), want 1", code, err)
+	}
+	for _, want := range []string{
+		"crew: 001-other: couldn't read " + unknownPR + "\n",
+		"crew: crew tick ran past its 3s limit, so crew stopped it, with 'crew sync', 'gh pr view " + testPR,
+	} {
+		if !strings.Contains(string(said), want) {
+			t.Errorf("the stopped tick said\n%s\nwant it to say %q", said, want)
+		}
+	}
+	standIns := f.fakes.standInPids()
+	if len(standIns) != 1 {
+		t.Errorf("crew left gh unanswered %d times, want once", len(standIns))
+	}
+	for _, pid := range slices.Concat(standIns...) {
+		if processRuns(pid) {
+			t.Errorf("gh's process %d still runs after the tick was stopped", pid)
+		}
 	}
 }
 
 // tickAsCrew is what this binary does as a crew tick that a test runs as a
 // process of its own, so it can be stopped as crew is: it ticks the crew home
-// with tickLimit set to limit, on fakes, and exits.
+// with tickLimit set to limit, on fakes, and exits. CREW_TEST_TICK_HANGS, when
+// it's set, is a command that never answers, whose stand-in writes its pids to
+// the file CREW_TEST_TICK_STAND_INS names.
 func tickAsCrew(home, limit string) {
 	endOnSignals()
 	d, err := time.ParseDuration(limit)
@@ -303,7 +349,11 @@ func tickAsCrew(home, limit string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	c := &Crew{Home: home, Host: "here", Settings: s, tools: tools{toolset: &fakes{gh: fakeGH{Login: "me"}}}}
+	fakes := &fakes{gh: fakeGH{Login: "me"}, standIns: os.Getenv("CREW_TEST_TICK_STAND_INS")}
+	if hangs := os.Getenv("CREW_TEST_TICK_HANGS"); hangs != "" {
+		fakes.hang(strings.Fields(hangs)...)
+	}
+	c := &Crew{Home: home, Host: "here", Settings: s, tools: tools{toolset: fakes}}
 	exit(exitCode(cmdTick(c, nil)))
 }
 
@@ -496,9 +546,9 @@ func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 
 // A tick whose sync fails holds back none of its other work: when sync can't
 // fetch a project for its task in flight, the tick still cleans up the
-// project's merged task, then fails with sync's last line, which the
+// project's merged task, then fails with sync's reason, which the
 // service's journal keeps as why (tickService).
-func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
+func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsReason(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t, "status: pr-open", "pr: "+testPR)
 	merged := filepath.Join(f.work, "p", "002-merged")
@@ -724,12 +774,11 @@ func TestTickLeavesATaskWhoseStatusItCantTell(t *testing.T) {
 }
 
 // prReadOnce is a task's open PR with a comment of the user's recorded, whose
-// updatedAt, as crew sync recorded it, is older than that read. It runs on
-// synctest's clock.
+// updatedAt is older than that read. It runs on synctest's clock.
 func prReadOnce(t *testing.T) *roundsHistory {
 	t.Helper()
 	h := newRoundsHistory(t)
-	h.synced(t, "pr_updated", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+	h.updated()
 	time.Sleep(time.Minute)
 	h.fakes.gh.Comments = []fakeComment{userComment(1, "First.")}
 	h.tick(t)
@@ -754,7 +803,7 @@ func TestTickRecordsACommentAtOnceWhenItsPRsUpdatedAtMoves(t *testing.T) {
 		h := prReadOnce(t)
 		time.Sleep(3 * time.Minute)
 		h.fakes.gh.Comments = append(h.fakes.gh.Comments, userComment(2, "Second."))
-		h.synced(t, "pr_updated", time.Now().UTC().Format("2006-01-02T15:04:05Z"))
+		h.updated()
 
 		h.tick(t)
 
@@ -841,16 +890,11 @@ func TestTickReadsAgain19TicksAfterAReadThatStartedLate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := prReadOnce(t)
 		time.Sleep(commentsReadEvery)
-		steps := recordSteps(t)
 		due := time.Now()
-		if said, err := h.run(t, "tick"); err != nil {
-			t.Fatalf("crew tick: %v\n%s", err, said)
-		}
-		time.Sleep(time.Second)
-		for _, step := range steps() {
-			if args := strings.Fields(step); args[0] == "feedback" {
-				h.run(t, args...)
-			}
+		// crew sync's read of the PR comes before the read of its comments.
+		h.whileRuns([]string{"gh", "pr", "view"}, func() { time.Sleep(time.Second) })
+		if n := commentReads(t, h, func() { h.tick(t) }); n != 1 {
+			t.Fatalf("the tick an hour on read the comments %d times, want once", n)
 		}
 		time.Sleep(time.Until(due.Add(19 * 3 * time.Minute)))
 

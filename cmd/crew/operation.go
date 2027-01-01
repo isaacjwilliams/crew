@@ -1,15 +1,15 @@
 package main
 
-// An operation is a crew command that code inside a long-lived crew process,
-// such as crew status's live view, can call directly. Its cmd… function parses
-// the command line and calls it; the operation does the work and returns what
-// happened as a value, with a refusal as its error. On the way, it tells the
-// user things only through its Crew: c.warn for what doesn't stop it, c.printf
-// for what it did. For a command run from a shell, those go to the terminal. A
-// function on its path that has no Crew (a Project method, say) takes the
-// writer c.out() gives. In-process, the call runner doesn't say which call it
-// stopped at its limit (quietStops), so the operation says it, in a warning or
-// its error, wherever the user needs to know.
+// An operation is a crew command that other crew code calls directly: code
+// inside a long-lived crew process, such as crew status's live view, or crew
+// tick. Its cmd… function parses the command line and calls it; the operation
+// does the work and returns what happened as a value, with a refusal as its
+// error. On the way, it tells the user things only through its Crew: c.warn for
+// what doesn't stop it, c.printf for what it did. For a command run from a
+// shell, those go to the terminal. A function on its path that has no Crew (a
+// Project method, say) takes the writer c.out() gives. In-process, the call
+// runner doesn't say which call it stopped at its limit (quietStops), so the
+// operation says it, in a warning or its error, wherever the user needs to know.
 //
 // runInProcess runs an operation on a Crew of its own, which writes nothing to
 // the terminal, keeps its warnings for the caller, and reads the shared settings
@@ -17,11 +17,16 @@ package main
 // operations running at once wait for each other, as two processes do, and it
 // lets go of the lock when the operation returns.
 //
-// steer is an operation: crew attach's keys call it. A command joins when the live
-// view needs it, the same way: its path reports through c.warn and c.printf, and it
-// returns a value. Anything that can only be known by trying goes in that value or
-// in an error of its own type, which its caller tells apart with errors.As, never by
-// reading the message.
+// crew tick calls operations as its steps, with callStep. Its warnings and the
+// calls stopped at their limits go to the tick's stderr as they come, and its
+// steps go by the settings the tick read as it started.
+//
+// These are operations: steer, which crew attach's keys call, and crew sync, mcp
+// sync, feedback, ci-fix and catch-up, which the tick calls. A command joins when
+// the live view or the tick needs it, the same way: its path reports through
+// c.warn and c.printf, and it returns a value. Anything that can only be known by
+// trying goes in that value or in an error of its own type, which its caller
+// tells apart with errors.As, never by reading the message.
 
 import (
 	"fmt"
@@ -57,10 +62,10 @@ func (c *Crew) warn(format string, a ...any) {
 	warn(format, a...)
 }
 
-// out is where an operation says what it did: stdout, or nowhere in-process,
-// where its result says it instead.
+// out is where an operation says what it did: stdout, or nowhere in-process and
+// in a tick, where its result says it instead.
 func (c *Crew) out() io.Writer {
-	if c.inProcess {
+	if c.inProcess || c.inTick {
 		return io.Discard
 	}
 	return os.Stdout

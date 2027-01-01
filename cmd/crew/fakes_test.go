@@ -1048,6 +1048,7 @@ type fakePR struct {
 	Head           string   // the head commit's SHA
 	Failed         []string // the checks that finished red on the head
 	MergeCommit    string   // the commit it was merged as
+	Updated        string   // its updatedAt, or "" for a time that stays the same
 }
 
 func (g *fakeGH) run(args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
@@ -1207,7 +1208,7 @@ func (g *fakeGH) createPR(head, base, title, dir string, stdin io.Reader, stdout
 // fields is the JSON `gh pr view --json <names>` prints: those fields only.
 func (pr fakePR) fields(names []string) map[string]any {
 	all := map[string]any{
-		"state": pr.State, "isDraft": pr.Draft, "reviewDecision": pr.ReviewDecision, "updatedAt": "2026-09-25T21:31:00Z",
+		"state": pr.State, "isDraft": pr.Draft, "reviewDecision": pr.ReviewDecision, "updatedAt": cmp.Or(pr.Updated, "2026-09-25T21:31:00Z"),
 		"baseRefName": pr.Base, "statusCheckRollup": pr.checks(), "mergeable": pr.Mergeable, "mergeStateStatus": "CLEAN",
 		"headRefOid": pr.Head, "mergeCommit": nil,
 	}

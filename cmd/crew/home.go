@@ -60,6 +60,11 @@ type Crew struct {
 	// its warnings for the caller.
 	inProcess bool
 	warnings  []string
+
+	// inTick is set on the Crew a step of crew tick runs on in the tick's process
+	// (callStep): what it did isn't printed, since the tick says it, and its
+	// warnings go to stderr as they come.
+	inTick bool
 }
 
 func newCrew() (*Crew, error) {

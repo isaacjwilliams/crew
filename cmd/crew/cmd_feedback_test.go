@@ -375,3 +375,9 @@ func TestFeedbackFinishesALaggedCommentsQuestion(t *testing.T) {
 		t.Errorf("the task has %d open questions, want 1", n)
 	}
 }
+
+// openCount is how many questions on the task are open.
+func openCount(t Task) int {
+	open, _ := t.OpenQuestions()
+	return len(open)
+}
