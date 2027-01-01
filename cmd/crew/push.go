@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,21 +33,36 @@ func (c *Crew) commit(msg string) {
 // home. commit has a warning of its own for it.
 var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
 
+// failedAfterCommit is commitLedger's error when git made the commit, then failed: a
+// post-commit hook ran too long, say. That commit starts no push of its own, so it
+// goes with the next one. commit warns of it as of any other failure; a driver
+// takes the commit as made (commitWrite).
+type failedAfterCommit struct{ error }
+
 // commitLedger commits the ledger, and nothing else in the home, then starts a
 // push in the background. It's for a caller that can't go on without the commit:
-// its error says why there's none. It commits only when the home is its own
-// repo: in a home inside another repo, it would commit to that one. When git
-// refuses the commit, it unstages the ledger, so a commit made by hand in the
-// home takes nothing crew couldn't commit.
+// its error says why there's none, unless it's a failedAfterCommit, whose commit
+// git made. It commits only when the home is its own repo: in a home inside
+// another repo, it would commit to that one. When git refuses the commit, it
+// unstages the ledger, so a commit made by hand in the home takes nothing crew
+// couldn't commit. Call it with the ledger lock held: no other crew command commits
+// meanwhile, so a HEAD that moves is this commit.
 func (c *Crew) commitLedger(msg string) error {
-	if err := ownRepo(c.Home); err != nil {
-		return fmt.Errorf("%w: %w", errHomeRepo, err)
-	}
 	var paths []string
 	for _, p := range statePaths {
 		if _, err := os.Stat(c.path(p)); err == nil {
 			paths = append(paths, p)
 		}
+	}
+	head, noneStaged, err := c.noneStaged(paths)
+	if err != nil {
+		return err
+	}
+	if !noneStaged {
+		if err := ownRepo(c.Home); err != nil {
+			return fmt.Errorf("%w: %w", errHomeRepo, err)
+		}
+		head = c.head()
 	}
 	if len(paths) == 0 {
 		return nil
@@ -58,17 +74,78 @@ func (c *Crew) commitLedger(msg string) error {
 		}
 		return nil
 	}
-	if err := gitOnLedger("add", "-A"); err != nil {
-		return err
+	// --verbose names each change that git stages.
+	added, err := git(c.Home, slices.Concat([]string{"add", "-A", "--verbose", "--"}, paths)...)
+	if err != nil {
+		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(stderrOf(err)))
 	}
-	if gitOnLedger("diff", "--cached", "--quiet") == nil {
-		return nil // nothing changed
+	// git commit would run the home's pre-commit hook even with nothing to commit. So
+	// crew asks git first, unless nothing was staged before the add and something is now.
+	if (!noneStaged || added == "") && gitOnLedger("diff", "--cached", "--quiet") == nil {
+		return nil
 	}
 	if err := gitOnLedger("commit", "-qm", msg); err != nil {
-		return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+		err = errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+		if now := c.head(); now != "" && now != head {
+			return failedAfterCommit{err}
+		}
+		return err
 	}
 	c.pushSoon()
 	return nil
+}
+
+// noneStaged reports whether one git status shows that the home is its own repo and
+// that nothing in the ledger is staged, and then the commit HEAD names. Nearly every
+// ledger commit starts that way. False means only that commitLedger has to check for
+// itself.
+//
+// In a home that isn't a repo of its own, git would go on to an outer one, and status
+// may run a hook or filter that one sets up. So git is told not to look above the home.
+//
+// git status doesn't say which work tree it read, so this takes that from git's trace
+// of its setup. A git that traced it in other words would make this false.
+//
+// The error is only for a status that ran past its limit, as when a hook or filter of
+// the home's hangs. git add would run that one too, and hold the ledger lock as long
+// again.
+func (c *Crew) noneStaged(paths []string) (head string, ok bool, err error) {
+	home, err := filepath.EvalSymlinks(c.Home)
+	if err != nil || strings.Contains(home, ":") { // git's list of ceilings can't hold a path with a colon
+		return "", false, nil
+	}
+	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=no",
+		"--ignore-submodules=dirty", "--"}, paths)
+	// Without the optional locks, it leaves the index for git add to write.
+	cmd := exec.Command("git", append([]string{"-C", home, "--no-optional-locks"}, args...)...)
+	var trace strings.Builder
+	cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(home), "GIT_TRACE_SETUP=2") // 2 is stderr
+	cmd.Stderr = &trace
+	out, err := outputWithin(cmd, gitLimitOf(args))
+	if errors.As(err, new(timedOut)) {
+		return "", false, fmt.Errorf("git status: %w", err)
+	}
+	if err != nil || !strings.Contains(trace.String(), " setup: worktree: "+home+"\n") {
+		return "", false, nil
+	}
+	for line := range strings.Lines(string(out)) {
+		switch {
+		case strings.HasPrefix(line, "# branch.oid "):
+			head = strings.TrimSpace(strings.TrimPrefix(line, "# branch.oid "))
+		case strings.HasPrefix(line, "# "):
+		case strings.HasPrefix(line, "1 .M "): // modified, but not staged
+		default:
+			return "", false, nil
+		}
+	}
+	return head, true, nil
+}
+
+// head is the commit the home's HEAD names, or "" when there's none yet or git can't
+// read it.
+func (c *Crew) head() string {
+	head, _ := git(c.Home, "rev-parse", "-q", "--verify", "HEAD")
+	return head
 }
 
 // ledgerPushed reports whether origin has every ledger commit this machine has.
@@ -157,9 +234,15 @@ func (c *Crew) pushNow(w io.Writer) bool {
 }
 
 // pushSoon starts `crew push --soon` in a session of its own, logged to
-// logs/push.log, and doesn't wait for it.
+// logs/push.log, and doesn't wait for it. Each Crew asks once whether the home has
+// an origin. A driver runs for hours, so it can miss an origin added meanwhile; the
+// next crew tick pushes to it.
 func (c *Crew) pushSoon() {
-	if !gitOK(c.Home, "remote", "get-url", "origin") {
+	if c.hasOrigin == nil {
+		has := gitOK(c.Home, "remote", "get-url", "origin")
+		c.hasOrigin = &has
+	}
+	if !*c.hasOrigin {
 		return
 	}
 	if _, err := startDetached(c.path("logs/push.log"), "push", "--soon"); err != nil {

@@ -111,6 +111,17 @@ func TestOwnRepo(t *testing.T) {
 			}
 			return dir
 		}},
+		{"a symlink to a directory inside another repository", "isn't its own git repo: git takes it as part of", func(t *testing.T) string {
+			parent, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			runIn(t, parent, "git", "init", "-q")
+			if err := os.Mkdir(filepath.Join(parent, "dir"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(parent, "dir"), link); err != nil {
+				t.Fatal(err)
+			}
+			return link
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := ownRepo(c.dir(t))
