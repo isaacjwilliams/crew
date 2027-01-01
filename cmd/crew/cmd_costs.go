@@ -442,10 +442,11 @@ func (c *scannedCall) mayBeInNextRecord() bool {
 }
 
 // charges are what the call spent, all at the time it was last active, so a call
-// counts whole in one range.
+// counts whole in one range. The transcript may hold a later time than the record:
+// a machine that ends another's call knows only when it began.
 func (c *scannedCall) charges() []charge {
 	at := c.lastSent
-	if c.end.ID != "" {
+	if c.end.ID != "" && c.end.lastActive().After(at) {
 		at = c.end.lastActive()
 	}
 	var charges []charge

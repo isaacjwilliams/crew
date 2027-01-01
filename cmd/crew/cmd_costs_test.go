@@ -301,6 +301,9 @@ type machineCall struct {
 	dollars map[string]float64 // what its record says it spent, by model
 	stopped bool               // crew ended it
 	runs    bool               // it has no end on record yet
+	// moved is whether the task moved to another machine while the call ran. That
+	// one ended the call, and knows only when it began.
+	moved bool
 }
 
 func called(began string, step worker.Step, session string, dollars map[string]float64) machineCall {
@@ -324,6 +327,9 @@ func ran(t *testing.T, task Task, calls ...machineCall) {
 		ended := CallEnded{Call: called.ID, Outcome: callReturned, Usage: usage, Exited: true, Result: json.RawMessage("{}")}
 		if c.stopped {
 			ended.Outcome, ended.Exited, ended.Result = callCutShort, false, nil
+		}
+		if c.moved {
+			ended.LastActive = began
 		}
 		add(t, task, Record{At: began.Add(10 * time.Minute), Payload: &ended})
 	}
@@ -749,7 +755,7 @@ func TestCallsOfASessionKeepTheirTokensOnAModelWithNoPrice(t *testing.T) {
 
 // A call counts whole in the range it was last active in, whether its record, or
 // its transcript, says what it spent. One that still runs was last active when it
-// last sent a message.
+// last sent a message, and so was one that another machine ended.
 func TestCostsCountACallWholeInOneRange(t *testing.T) {
 	const opus = "claude-opus-5-5"
 	twenty := map[string]float64{opus: 20}
@@ -757,8 +763,10 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 		call  machineCall
 		weeks [2]float64 // what's spent in each
 	}{
-		"one that exited":    {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), [2]float64{0, 20}},
-		"one crew stopped":   {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", stopped: true}, [2]float64{0, 20}},
+		"one that exited":  {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), [2]float64{0, 20}},
+		"one crew stopped": {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", stopped: true}, [2]float64{0, 20}},
+		"one cut short as its task moved to another machine": {
+			machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", stopped: true, moved: true}, [2]float64{0, 20}},
 		"one that runs":      {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", runs: true}, [2]float64{0, 20}},
 		"one within a range": {called("2026-11-22 23:45", worker.Implementing{}, "s", twenty), [2]float64{20, 0}},
 	} {
