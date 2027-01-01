@@ -73,17 +73,15 @@ func (c *Crew) clearFiles(t Task) (why string, err error) {
 		warn("couldn't list the processes that use %s's folders, so they're left running: %v", t.ID(), err)
 	}
 	var stay []string
-	var cause error
 	for _, dir := range dirs {
 		if err := removeTree(dir); err != nil {
-			stay = append(stay, dir)
-			cause = err
+			stay = append(stay, fmt.Sprintf("%s (%v)", leftIn(dir), err))
 		}
 	}
-	if cause == nil {
+	if len(stay) == 0 {
 		return "", nil
 	}
-	return fmt.Sprintf("crew can't delete %s (%v)", leftIn(stay), cause), nil
+	return "crew can't delete " + andList(stay), nil
 }
 
 // foldersLeft are the folders with what t's calls left that are still there: its temp
@@ -106,7 +104,9 @@ func foldersLeft(t Task) ([]string, error) {
 
 // stopProcessesUsing ends the processes that t's calls left running with its temp
 // folder as theirs, wherever they work, and those that work in dirs. A call's own group
-// ends with it, but what a driver that was killed had started may still run.
+// ends with it, but what a driver that was killed had started may still run. It finds the
+// first kind by the TMPDIR that env (agent/claude) and waitForCodex give a call, which is
+// tempDir's path exactly.
 func stopProcessesUsing(t Task, dirs []string) error {
 	temp, err := tempDir(t)
 	if err != nil {
@@ -146,23 +146,23 @@ func removeTree(dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// leftIn names what's left in dirs: the files, and the folders with nothing in them that
+// leftIn names what's left in dir: the files, and the folders with nothing in them that
 // crew can see. It names the first three, and counts the rest.
-func leftIn(dirs []string) string {
+func leftIn(dir string) string {
 	var left []string
-	for _, dir := range dirs {
-		filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
-			last := len(left) - 1
-			switch {
-			case err != nil: // a folder it can't list, which left has already
-			case last >= 0 && left[last] == filepath.Dir(path):
-				left[last] = path // in place of the folder it's in
-			default:
-				left = append(left, path)
-			}
-			return nil
-		})
-	}
+	// WalkDir visits a folder right before what's in it. So the first thing in a folder
+	// takes the folder's place, which leaves only files and empty folders.
+	filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		last := len(left) - 1
+		switch {
+		case err != nil: // a folder it can't list, which left has already
+		case last >= 0 && left[last] == filepath.Dir(path):
+			left[last] = path
+		default:
+			left = append(left, path)
+		}
+		return nil
+	})
 	if more := len(left) - 3; more > 0 {
 		left = append(left[:3], fmt.Sprintf("%d more", more))
 	}

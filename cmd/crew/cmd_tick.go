@@ -155,11 +155,13 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 			}
 			tasks = append(tasks, t)
 		}
-		// What only records goes first, and goes on whatever the listing says. So do a
-		// finished task's temporary files, before its driver starts and holds its lock, and the
+		// What only records goes first, and goes on whatever the listing says. So do the
 		// drivers, which start on what was just recorded, and why a task's move to its base
 		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there
 		// will be none.
+		//
+		// tickFiles runs before tickDriver: clear-files needs the driver's lock, which a
+		// driver that's just started would hold.
 		for _, t := range tasks {
 			if gitHubAnswers {
 				c.tickRecords(p, idx, t, news)

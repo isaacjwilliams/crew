@@ -179,6 +179,7 @@ func (t tools) waitForCodex(ctx context.Context, call codexCall, home reviewCode
 	// Codex ran would otherwise take itself for a nested session and refuse.
 	cmd.Env = home.environ("CLAUDECODE")
 	if call.temp != "" {
+		// crew clear-files finds what Codex left running by this value (stopProcessesUsing).
 		cmd.Env = append(cmd.Env, "TMPDIR="+call.temp) // over crew's own: exec takes a name's last value
 	}
 	l := codexLimit

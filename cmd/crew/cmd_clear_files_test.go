@@ -218,6 +218,28 @@ func TestTickTellsWhatTemporaryFilesItCantDeleteAndTriesAgain(t *testing.T) {
 	left.wantGone(t)
 }
 
+func TestClearFilesSaysWhyEachFolderStays(t *testing.T) {
+	evidenceIn(t)
+	f, task := atStep(worker.Observing{})(t)
+	left := leavesFiles(t, task)
+	end(t, task, Abandoned)
+	var each []string
+	for _, dir := range []string{left.temp, left.evidence} {
+		// Nothing can be taken out of a read-only folder.
+		holder := filepath.Dir(dir)
+		if err := os.Chmod(holder, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(holder, 0o755) })
+		each = append(each, dir+" (unlinkat "+dir+": permission denied)")
+	}
+
+	why, err := f.clearFiles(task)
+	if want := "crew can't delete " + each[0] + " and " + each[1]; err != nil || why != want {
+		t.Errorf("clearFiles says %q, %v, want %q", why, err, want)
+	}
+}
+
 // A driver may still put files there, such as its review's.
 func TestClearFilesWaitsForTheTasksDriver(t *testing.T) {
 	evidenceIn(t)
@@ -268,18 +290,18 @@ func TestTickSaysNothingOfTemporaryFilesThatWaitForTheDriver(t *testing.T) {
 }
 
 func TestLeftInNamesTheFirstThreeThingsLeft(t *testing.T) {
-	one, other := t.TempDir(), t.TempDir()
-	addFiles(t, one, map[string]string{"a/deep/1.txt": "", "b.txt": ""})
-	if err := os.Mkdir(filepath.Join(one, "c"), 0o755); err != nil {
+	dir := t.TempDir()
+	addFiles(t, dir, map[string]string{"a/deep/1.txt": "", "b.txt": ""})
+	if err := os.Mkdir(filepath.Join(dir, "c"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	three := one + "/a/deep/1.txt, " + one + "/b.txt and " + one + "/c"
-	if got := leftIn([]string{one}); got != three {
+	three := dir + "/a/deep/1.txt, " + dir + "/b.txt and " + dir + "/c"
+	if got := leftIn(dir); got != three {
 		t.Errorf("leftIn says %q, want %q", got, three)
 	}
-	addFiles(t, other, map[string]string{"d.txt": "", "e.txt": ""})
-	want := one + "/a/deep/1.txt, " + one + "/b.txt, " + one + "/c and 2 more"
-	if got := leftIn([]string{one, other}); got != want {
+	addFiles(t, dir, map[string]string{"d.txt": "", "e.txt": ""})
+	want := dir + "/a/deep/1.txt, " + dir + "/b.txt, " + dir + "/c and 2 more"
+	if got := leftIn(dir); got != want {
 		t.Errorf("leftIn says %q, want %q", got, want)
 	}
 }

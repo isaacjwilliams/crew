@@ -243,6 +243,10 @@ const maxCommandTimeout = 4 * time.Hour
 // A spec's Temp goes in two variables. Commands go by TMPDIR. Claude Code keeps its
 // own files, such as its background commands' output, in a claude-<uid> directory
 // under CLAUDE_CODE_TMPDIR, which goes by TMPDIR only on Linux when it's unset.
+//
+// Two other parts of crew rely on TMPDIR being exactly Temp. crew clear-files finds what a
+// finished task's calls left running by it (stopProcessesUsing). And crew guard, which
+// runs as a hook with the call's environment, lets the agent's edit tools write there.
 func env(base []string, spec agent.Spec) []string {
 	var env []string
 	for _, e := range base {

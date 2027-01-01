@@ -45,7 +45,7 @@ func cmdGuard(args []string) {
 	if err != nil {
 		block("can't read the hook's input: " + err.Error())
 	}
-	tmp := os.Getenv("TMPDIR")
+	tmp := os.Getenv("TMPDIR") // in a worker's call, its task's temp folder (env in agent/claude)
 	if tmp == "" {
 		tmp = "/tmp"
 	}

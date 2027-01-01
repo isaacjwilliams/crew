@@ -817,11 +817,11 @@ func TestASubagentsWordsAndSpendAreItsOwn(t *testing.T) {
 }
 
 // What a command makes with mktemp, and a background command's output, are in the
-// directory crew gives the call for temporary files. So is the session's scratchpad,
-// should a call be given one: Claude Code gives one to an interactive session, but
-// none to a claude -p call (2.1.354), so this recording names two paths. Each comes
-// with its filesystem's type: record it with TMPDIR on a disk, such as /var/tmp, to
-// show one.
+// directory crew gives the call for temporary files, and so on disk when that is.
+//
+// The prompt asks about a scratchpad too, in case a later Claude Code gives a claude -p
+// call one: it would have to be in that directory as well. 2.1.354 gives it none, so the
+// recording names two paths.
 func TestACallsTemporaryFilesAreInTheDirectoryItsGiven(t *testing.T) {
 	r := recorded(t, recordedCase{dir: "testdata/temp-files", role: agent.Implementer, model: "haiku", temp: true, commands: []string{"mktemp", "stat"}, calls: []callCase{{
 		prompt: task + "Run these commands with Bash, each in a call of its own, exactly as they're written but for the paths in angle brackets:\n" +
@@ -841,8 +841,12 @@ func TestACallsTemporaryFilesAreInTheDirectoryItsGiven(t *testing.T) {
 		t.Errorf("the call names %q, want mktemp's file and the background command's output", lines)
 	}
 	for _, line := range lines {
-		if _, path, _ := strings.Cut(line, ": "); !strings.HasPrefix(path, tempDir(r.Scratch)+"/") {
+		filesystem, path, _ := strings.Cut(line, ": ")
+		if !strings.HasPrefix(path, tempDir(r.Scratch)+"/") {
 			t.Errorf("%q isn't in the call's directory for temporary files, %s", line, tempDir(r.Scratch))
+		}
+		if filesystem == "on tmpfs" {
+			t.Errorf("%q is in memory: record this case with TMPDIR on a disk, such as /var/tmp", line)
 		}
 	}
 }

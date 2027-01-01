@@ -30,7 +30,9 @@ func tempDir(t Task) (string, error) {
 }
 
 // makeTempDir is t's temp folder, made if it isn't there yet. Only the user can read it,
-// as /tmp's own folders for a user are.
+// as /tmp's own folders for a user are. Each thing that needs the folder makes it as it
+// starts, not the driver once for all: a driver that starts none, as a finished task's may,
+// mustn't bring back a folder that crew clear-files has removed.
 func makeTempDir(t Task) (string, error) {
 	dir, err := tempDir(t)
 	if err != nil {
