@@ -10,6 +10,8 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -336,11 +338,17 @@ func (p *Project) worktreeOf(t Task) string {
 // isWorktree says whether dir is the top folder of a worktree of the project's
 // clone.
 func (p *Project) isWorktree(dir string) bool {
-	if dir == "" || ownRepo(dir) != nil {
+	if dir == "" {
 		return false
 	}
-	repo, ok := repoRoot(dir)
-	return ok && sameFile(repo, p.Repo())
+	top, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	// git gives the top of the worktree that dir is in, then the clone's .git.
+	out, err := git(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	gitDir, isTop := strings.CutPrefix(out, top+"\n")
+	return err == nil && isTop && sameFile(filepath.Dir(gitDir), p.Repo())
 }
 
 // hasBranch says whether the clone repo has the branch.
