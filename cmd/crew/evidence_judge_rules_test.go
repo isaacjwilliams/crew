@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
@@ -254,7 +253,7 @@ index 0e8d7c3..59a1f46 100644
 func TestTheEvidenceJudgeFollowsEachRule(t *testing.T) {
 	for _, jc := range judgeCases {
 		t.Run(jc.name, func(t *testing.T) {
-			if err := jc.judge(t, *recordings.Record); err != nil {
+			if err := jc.judge(t, "testdata/judge-evidence/"+jc.name, *recordings.Record); err != nil {
 				t.Error(err)
 			}
 		})
@@ -267,23 +266,36 @@ func TestTheEvidenceJudgesRecordingsArePublic(t *testing.T) {
 
 func TestAWrongDecisionFailsItsCase(t *testing.T) {
 	jc := judgeCases[0]
-	jc.want, jc.rule = "SKIP", "when told to"
-	err := jc.judge(t, false)
-	want := "testdata/judge-evidence/tested-code-refactored: the judge said RERUN, and is to say SKIP when told to. Its reason: "
-	if err == nil || !strings.HasPrefix(err.Error(), want) {
-		t.Errorf("got %v, want an error that starts %q", err, want)
+	dir, err := cannedRecording(t, "claude-sonnet-5", jc.ask) // which answers SKIP
+	if err != nil {
+		t.Fatal(err)
+	}
+	jc.want, jc.rule = "RERUN", "when told to"
+	err = jc.judge(t, dir, false)
+	want := dir + ": the judge said SKIP, and is to say RERUN when told to. Its reason: Nothing the check exercises changed."
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
 	}
 }
 
-// judge has the judge decide the case, as its recording answers (askRecorded).
-// It fails on any decision but the one the rule asks for.
-func (jc judgeCase) judge(t *testing.T, remake bool) error {
-	dir := "testdata/judge-evidence/" + jc.name
+// change is the case's, as crew would put it with the base unmoved.
+func (jc judgeCase) change() workChange {
+	return workChange{commits: jc.commits, diff: jc.diff, diffIs: diffOnSameBase}
+}
+
+// ask puts the case to the judge, whatever it answers.
+func (jc judgeCase) ask(c *Crew) error {
+	_, _, err := c.judgeEvidence(context.Background(), jc.criterion, jc.evidence, jc.change())
+	return err
+}
+
+// judge has the judge decide the case, as the recording in dir answers
+// (askRecorded). It fails on any decision but the one the rule asks for.
+func (jc judgeCase) judge(t *testing.T, dir string, remake bool) error {
 	var keep bool
 	var reason string
 	err := askRecorded(t, dir, func(c *Crew) (err error) {
-		change := workChange{commits: jc.commits, diff: jc.diff, diffIs: diffOnSameBase}
-		keep, reason, err = c.judgeEvidence(context.Background(), jc.criterion, jc.evidence, change)
+		keep, reason, err = c.judgeEvidence(context.Background(), jc.criterion, jc.evidence, jc.change())
 		return err
 	}, remake)
 	if err != nil {

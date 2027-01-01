@@ -36,7 +36,7 @@ func askRecorded(t *testing.T, dir string, ask func(c *Crew) error, remake bool)
 			return askErr
 		}
 	}
-	record := func() error { return recordQuestion(t, dir, ask) }
+	record := func() error { return recordQuestion(t, dir, realTools{}, ask) }
 	held, err := recordings.Current(t, "./cmd/crew", dir, stale, record, remake)
 	if err != nil {
 		return err
@@ -69,24 +69,27 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 	}}, err
 }
 
-// recordQuestion has ask put its question to real Claude Code, and writes the
-// call to dir. It writes nothing when ask fails.
-func recordQuestion(t *testing.T, dir string, ask func(c *Crew) error) error {
+// recordQuestion has ask put its question to the claude that claude starts, real
+// Claude Code but in the harness's own tests, and writes the call to dir. It
+// writes nothing when ask fails, or when another model than the one asked for
+// answered: replay would refuse that recording, and -record wouldn't remake it.
+func recordQuestion(t *testing.T, dir string, claude toolset, ask func(c *Crew) error) error {
 	return recordings.Make(dir, func(scratch string) ([]recordings.Call, error) {
-		r := &recordingTools{output: filepath.Join(scratch, "output")}
+		r := &recordingTools{toolset: claude, output: filepath.Join(scratch, "output")}
 		if err := ask(&Crew{Home: t.TempDir(), tools: tools{toolset: r}}); err != nil {
 			return nil, err
 		}
-		return []recordings.Call{{Output: r.output, Sent: recordings.Sent{
+		call := recordings.Call{Output: r.output, Sent: recordings.Sent{
 			Session: flagValue(r.args, "--session-id"), Scratch: scratch, Args: r.args, Stdin: r.stdin.Bytes(),
-		}}}, nil
+		}}
+		return []recordings.Call{call}, ranOnItsModel(call)
 	})
 }
 
-// recordingTools are the real tools, and keep what crew sends the one call it
+// recordingTools are the tools they're given, and keep what crew sends the one call it
 // starts, and the call's output.
 type recordingTools struct {
-	realTools
+	toolset
 	output string // where to keep the output
 	args   []string
 	stdin  bytes.Buffer
@@ -103,9 +106,12 @@ func (r *recordingTools) startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (run
 	}
 	call := g.Command(r.args[0], r.args[1:]...)
 	call.Env, call.Stdout, call.Stderr = cmd.Env, cmd.Stdout, cmd.Stderr
-	call.Stdin = io.TeeReader(cmd.Stdin, &r.stdin)
+	call.Stdin = struct {
+		io.Reader
+		io.Closer // which exec ignores, and the fakes call
+	}{io.TeeReader(cmd.Stdin, &r.stdin), cmd.Stdin.(io.Closer)}
 	call.WaitDelay = time.Second // should claude exit with its input still open
-	return r.realTools.startInGroup(call, g, l)
+	return r.toolset.startInGroup(call, g, l)
 }
 
 // ranOnItsModel says whether a recorded call ran on the model crew asked for.
@@ -125,13 +131,29 @@ func ranOnItsModel(held recordings.Call) error {
 	return nil
 }
 
+// cannedRecording records ask's question with a claude that answers SKIP on
+// model, for a test of the harness: so it doesn't depend on a case's committed
+// recording. It returns the recording's directory, and recordQuestion's error.
+func cannedRecording(t *testing.T, model string, ask func(c *Crew) error) (string, error) {
+	t.Helper()
+	f := newFakes(t)
+	f.claude.StreamSays = fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,`+
+		`"structured_output":{"reason":"Nothing the check exercises changed.","decision":"SKIP"},"modelUsage":{%q:{"outputTokens":1}}}`+"\n", model)
+	dir := filepath.Join(t.TempDir(), "canned")
+	return dir, recordQuestion(t, dir, f, ask)
+}
+
 // A recording answers only the question it was made with.
 func TestARecordedQuestionFailsOnceCrewAsksAnother(t *testing.T) {
 	jc := judgeCases[0]
+	dir, err := cannedRecording(t, "claude-sonnet-5", jc.ask)
+	if err != nil {
+		t.Fatal(err)
+	}
 	jc.criterion = "An order of any size ships free."
-	err := jc.judge(t, false)
+	err = jc.judge(t, dir, false)
 	for _, want := range []string{
-		"testdata/judge-evidence/tested-code-refactored: ",
+		dir + ": ",
 		"An order of any size ships free.",
 		"go test ./cmd/crew -run '^TestARecordedQuestionFailsOnceCrewAsksAnother$' -record",
 	} {
@@ -149,5 +171,17 @@ func TestARecordedQuestionFailsOnAnotherModelsAnswer(t *testing.T) {
 	err := ranOnItsModel(recordings.Call{Output: output, Sent: recordings.Sent{Args: []string{"claude", "--model", "sonnet"}}})
 	if want := "crew asked for the model sonnet, and the recording ran on claude-haiku-4-5"; err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
+	}
+}
+
+// Replay would refuse such a recording and -record would leave it as it is, so
+// it's never written.
+func TestAnotherModelsAnswerIsNotRecorded(t *testing.T) {
+	dir, err := cannedRecording(t, "claude-haiku-4-5", judgeCases[0].ask)
+	if want := "crew asked for the model sonnet, and the recording ran on claude-haiku-4-5"; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("%s was written: %v", dir, err)
 	}
 }
