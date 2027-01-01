@@ -362,14 +362,14 @@ func cmdFeedback(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	written, err := c.feedback(p, t, since, "crew feedback", "")
-	if err != nil {
-		return err
-	}
-	if feedbackIn(written) {
-		c.reportManyRounds(p, t)
-	}
-	return nil
+	_, err = c.feedback(p, t, since, "crew feedback", "")
+	return err
+}
+
+// newFeedback is what a read of a PR's comments recorded on its task.
+type newFeedback struct {
+	rounds    []Record // the review rounds it wrote: any a stopped run recorded, then its own
+	questions []Record // the collaborators' comments it put to the user
 }
 
 // commentsReadFile holds when crew last read t's PR comments. It's kept on this
@@ -396,18 +396,19 @@ func (c *Crew) noteCommentsRead(t Task, at time.Time) {
 // feedback pulls the PR comments newer than since, or feedback_since when it's
 // "": the user's become a review round, with note, their words a lead passed
 // on, if any, and collaborators' questions for the user. by is the command
-// that records them. It gives back the rounds it wrote: any a stopped run
-// recorded, then its own. It exits 3 when there was nothing new, which never
-// happens with a note: the note is new.
-func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, error) {
+// that records them. It exits 3 when there was nothing new, which never
+// happens with a note: the note is new. It reports a task past
+// MAX_REVIEW_ROUNDS, and returns with the ledger lock held.
+func (c *Crew) feedback(p *Project, t Task, since, by, note string) (newFeedback, error) {
+	var none newFeedback
 	pr := t.PR()
 	if pr == "" {
 		found, err := p.prOfBranch(t.Branch())
 		if err != nil {
-			return nil, fail("crew couldn't ask GitHub for %s's PR: %v", t.ID(), err)
+			return none, fail("crew couldn't ask GitHub for %s's PR: %v", t.ID(), err)
 		}
 		if pr = found; pr == "" {
-			return nil, fail("%s has no PR yet", t.ID())
+			return none, fail("%s has no PR yet", t.ID())
 		}
 	}
 	_, num := splitLast(pr)
@@ -427,7 +428,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	}
 	recorded, err := t.recordedComments()
 	if err != nil {
-		return nil, fail("%v", err)
+		return none, fail("%v", err)
 	}
 	// What's after since is new. What's between from and since was read before,
 	// unless the list left it out then, so only what isn't on record counts.
@@ -436,14 +437,14 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	}
 	me, err := c.ghLogin()
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	began := time.Now()
 	stamp := began.UTC().Format("2006-01-02T15:04:05Z")
 
 	allReviews, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/reviews")
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	reviews := relevant(allReviews, me, func(r ghComment) bool { return r.Body != "" && isNew(r.SubmittedAt, reviewSummary, r) })
 	reviewOf := map[string]ghComment{}
@@ -452,7 +453,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	}
 	allInline, err := p.ghList("repos/{owner}/{repo}/pulls/" + num + "/comments")
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	// An inline comment counts once its review is submitted, from that time; one
 	// in a review still pending isn't the user's to send yet.
@@ -471,7 +472,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	})
 	allConvo, err := p.ghList("repos/{owner}/{repo}/issues/" + num + "/comments")
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	convo := relevant(allConvo, me, func(cm ghComment) bool { return isNew(cm.CreatedAt, convoComment, cm) })
 
@@ -504,14 +505,14 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	}
 
 	if err := c.lock(); err != nil {
-		return nil, err
+		return none, err
 	}
 	// Rounds a stopped run recorded come first, and a comment one of them
 	// holds isn't sent again: feedback_since may not have moved past it.
 	// written: the rounds this run writes into the task file.
 	records, written, err := c.finishRounds(p, t)
 	if err != nil {
-		return nil, fail("%v", err)
+		return none, fail("%v", err)
 	}
 	// A run that stopped once it had recorded its round passed the note on
 	// already, so running it again sends that round, not a second note. It
@@ -523,15 +524,15 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		if countsAsRead {
 			c.noteCommentsRead(t, began)
 		}
-		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
-		return nil, exitQuietly(3)
+		c.printf("No new review feedback on PR #%s since %s.\n", num, since)
+		return none, exitQuietly(3)
 	}
 	round = round.without(heldComments(records))
 	// Asked before the round: when crew can't record them, nothing is written,
 	// and the next run reads the comments again.
 	rs, err := t.askOnce(by, questions)
 	if err != nil {
-		return nil, fail("%v", err)
+		return none, fail("%v", err)
 	}
 	var asked []string
 	for _, r := range rs {
@@ -543,7 +544,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 	var added Record
 	if round.Feedback() {
 		if added, err = t.addRound(by, round); err != nil {
-			return nil, fail("%v", err)
+			return none, fail("%v", err)
 		}
 	}
 	t.Set("pr", pr)
@@ -556,19 +557,22 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) ([]Record, e
 		c.noteCommentsRead(t, began)
 	}
 	if len(asked) > 0 {
-		fmt.Print("For the user (under Open questions):\n" + strings.Join(asked, "\n") + "\n")
+		c.printf("For the user (under Open questions):\n%s\n", strings.Join(asked, "\n"))
 	}
 	if added.Round() != nil {
-		fmt.Print(added.Round().text(added.At))
+		c.printf("%s", added.Round().text(added.At))
 		written = append(written, added)
 	}
 	if len(written) == 0 && no == 0 {
 		// Every comment it read is in a round a stopped run recorded. It still
 		// moved feedback_since past them, so crew tick stops asking.
-		fmt.Printf("No new review feedback on PR #%s since %s.\n", num, since)
-		return nil, exitQuietly(3)
+		c.printf("No new review feedback on PR #%s since %s.\n", num, since)
+		return none, exitQuietly(3)
 	}
-	return written, nil
+	if feedbackIn(written) {
+		c.reportManyRounds(p, t)
+	}
+	return newFeedback{rounds: written, questions: rs}, nil
 }
 
 func init() {
@@ -627,6 +631,7 @@ func cmdReview(c *Crew, args []string) error {
 		c.commit("review " + p.Name + "/" + t.ID())
 	}
 	c.unlock()
+	c.reportManyRounds(p, t)
 	c.sendRound(p, t, fmt.Sprintf("round %d asks for another automated review", request.Round().Number))
 	return nil
 }
@@ -640,7 +645,6 @@ func cmdReview(c *Crew, args []string) error {
 // "round 3 asks for another automated review".
 // Run it once the round is written, without the ledger lock.
 func (c *Crew) sendRound(p *Project, t Task, what string) {
-	c.reportManyRounds(p, t)
 	switch {
 	case !t.stepStatus().driven:
 		c.warn("%s, but %s has no step on record, so it has no driver to take it on: the round is only on record", what, t.ID())
