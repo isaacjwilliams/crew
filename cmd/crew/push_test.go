@@ -126,9 +126,9 @@ func TestCommitLedgerLeavesNothingStagedWhenGitRefusesTheCommit(t *testing.T) {
 	}
 }
 
-// A home with no repo of its own may sit inside another one, whose hooks aren't crew's
-// to run: a hanging one would keep every other crew command from the ledger.
-func TestCommitLedgerRunsNoHookOfARepoTheHomeIsInside(t *testing.T) {
+// A home with no repo of its own may sit inside another one, whose hooks and filters
+// aren't crew's to run: a hanging one would keep every other crew command from the ledger.
+func TestCommitLedgerRunsNothingOfARepoTheHomeIsInside(t *testing.T) {
 	for name, place := range map[string]func(t *testing.T, outer string) (home string){
 		"directly": func(t *testing.T, outer string) string { return filepath.Join(outer, "home") },
 		"through a symlink": func(t *testing.T, outer string) string {
@@ -141,24 +141,56 @@ func TestCommitLedgerRunsNoHookOfARepoTheHomeIsInside(t *testing.T) {
 		"with a colon in its path": func(t *testing.T, outer string) string { return filepath.Join(outer, "a:b", "home") },
 	} {
 		t.Run(name, func(t *testing.T) {
-			outer, ran := t.TempDir(), filepath.Join(t.TempDir(), "hook-ran")
-			runIn(t, outer, "git", "init", "-q")
-			gitHook(t, outer, "fsmonitor", ">'"+ran+"'")
-			runIn(t, outer, "git", "config", "core.fsmonitor", filepath.Join(outer, ".git", "hooks", "fsmonitor"))
-			for _, home := range []string{"home", filepath.Join("a:b", "home")} {
-				if err := os.MkdirAll(filepath.Join(outer, home, "projects"), 0o755); err != nil {
-					t.Fatal(err)
+			outer, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+			repo := gitRepo{t, outer}
+			repo.git("init", "-q")
+			memories := []string{
+				filepath.Join(outer, "home", "projects", "memory.md"),
+				filepath.Join(outer, "a:b", "home", "projects", "memory.md"),
+			}
+			writeMemories := func(text string) {
+				for _, memory := range memories {
+					if err := os.MkdirAll(filepath.Dir(memory), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(memory, []byte(text), 0o644); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
+			writeMemories("one\n")
+			repo.git("add", ".")
+			repo.git("commit", "-qm", "one")
+			writeMemories("two\n") // as long as before, so git has to filter it to compare
+			if err := os.WriteFile(filepath.Join(outer, ".git", "info", "attributes"), []byte("* filter=logs\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			repo.git("config", "filter.logs.clean", "echo filter >>'"+ran+"'; cat")
+			gitHook(t, outer, "fsmonitor", "echo fsmonitor >>'"+ran+"'")
+			repo.git("config", "core.fsmonitor", filepath.Join(outer, ".git", "hooks", "fsmonitor"))
 			f := newTestCrew(t, "git")
 			f.Home = place(t, outer)
 			if err := f.commitLedger("change the memory"); !errors.Is(err, errHomeRepo) {
 				t.Errorf("commitLedger = %v, want it to refuse the home", err)
 			}
-			if exists(ran) {
-				t.Error("the outer repo's fsmonitor hook ran")
+			if what, err := os.ReadFile(ran); err == nil {
+				t.Errorf("the outer repo's own commands ran: %q", what)
 			}
 		})
+	}
+}
+
+func TestCommitLedgerWaitsOnceForAHangingFsmonitorHook(t *testing.T) {
+	f := uncommittableHome(t, func(t *testing.T, f testCrew) {
+		gitHook(t, f.Home, "fsmonitor", "echo ran >>hook-ran; exec "+sleepPath+" 600")
+		gitRepo{t, f.Home}.git("config", "core.fsmonitor", f.path(".git", "hooks", "fsmonitor"))
+	})
+	shorten(t, &gitHookLimit, time.Second)
+	if err := f.commitLedger("change the memory"); err == nil || !strings.HasPrefix(err.Error(), "git add: ") {
+		t.Errorf("commitLedger = %v, want git add to have failed", err)
+	}
+	if got, err := os.ReadFile(f.path("hook-ran")); string(got) != "ran\n" {
+		t.Errorf("the fsmonitor hook logged %q, %v, want it run once", got, err)
 	}
 }
 

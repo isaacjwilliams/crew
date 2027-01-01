@@ -98,7 +98,8 @@ func (c *Crew) commitLedger(msg string) error {
 //
 // In a home that isn't a repo of its own, git would go on to an outer one, and status
 // may run a hook or filter that one sets up. So git is told not to look above the
-// home. git status doesn't say which work tree it read, so this takes that from git's
+// home. Nor does this run the home's own fsmonitor hook: git add does, and waiting for
+// a hanging one twice would hold the ledger lock twice as long. git status doesn't say which work tree it read, so this takes that from git's
 // trace of its setup. A git that traced it in other words would make this false.
 func (c *Crew) noneStaged(paths []string) (head string, ok bool) {
 	home, err := filepath.EvalSymlinks(c.Home)
@@ -107,7 +108,7 @@ func (c *Crew) noneStaged(paths []string) (head string, ok bool) {
 	}
 	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=no",
 		"--ignore-submodules=dirty", "--"}, paths)
-	cmd := exec.Command("git", append([]string{"-C", home}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", home, "-c", "core.fsmonitor=false"}, args...)...)
 	var trace strings.Builder
 	cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(home), "GIT_TRACE_SETUP=2") // 2 is stderr
 	cmd.Stderr = &trace
