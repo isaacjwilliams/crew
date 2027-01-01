@@ -10,9 +10,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// failsChecks puts on record that the checks of criteria failed on the branch as
-// it is, as a gathering call's return does, and sends the task to fix them at step.
-func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
+// recordsFailedChecks puts on record that the checks of criteria failed on the
+// branch as it is.
+func recordsFailedChecks(t *testing.T, task Task, criteria ...int) {
 	t.Helper()
 	head, err := branchHead(task)
 	if err != nil {
@@ -21,6 +21,13 @@ func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidenc
 	for _, e := range recorded(failedOn(checked(head), criteria...)) {
 		add(t, task, Record{Payload: &e})
 	}
+}
+
+// failsChecks records the failed checks as a gathering call's return does, and
+// sends the task to fix them at step.
+func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
+	t.Helper()
+	recordsFailedChecks(t, task, criteria...)
 	f.moves(t, task, moveSomeFailed, step)
 }
 
@@ -196,13 +203,12 @@ func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
 // fix follows all the same, told of that call's failed checks and no earlier one's.
 func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
 	f, task, wt := gatheringTask(t)
-	before := len(recordsAfter(t, task, 0))
 	calls := f.driveTurns(t, task, takingTurns(t,
 		gathersWithBody(wt, "It pages.", 2), fixes(wt, commitsNothing, "Restarted it."),
 		gathersWithBody(wt, "It pages by 100.", 1), fixes(wt, commitsNothing, "Restarted it.")))
-	want := []string{"SomeFailed", "FixedOutsideCode", "SomeFailed", "FixedOutsideCode"}
-	if moves := movesOf(t, task); len(moves) < 4 || !slices.Equal(moves[len(moves)-4:], want) {
-		t.Fatalf("the task made the moves %q since %d records, want them to end %q", stepsSince(t, task, before), before, want)
+	wantLastMoves(t, task, "SomeFailed", "FixedOutsideCode", "SomeFailed", "FixedOutsideCode")
+	if len(calls) < 4 {
+		t.Fatalf("crew made %d calls, want each failed check fixed", len(calls))
 	}
 	head := wt.git("rev-parse", "HEAD")[:12]
 	for call, failed := range map[int]string{
@@ -220,14 +226,8 @@ func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
 // records as they are.
 func TestADriverFixesACheckRecordedBeforeANewBody(t *testing.T) {
 	f, task, _ := gatheringTask(t)
-	head, err := branchHead(task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range recorded(failedOn(checked(head), 2)) {
-		add(t, task, Record{Payload: &e})
-	}
-	add(t, task, Record{Payload: &PRBody{Text: "It pages."}})
+	recordsFailedChecks(t, task, 2)
+	recordPRBody(t, task, "It pages.")
 	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
 	calls := f.driveTurns(t, task, takingTurns(t))
 	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL") {
@@ -285,7 +285,7 @@ func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
 // gathersHere is a gathering call's turn on the head it finds, where the checks
 // of criteria fail and the others hold.
 func gathersHere(wt gitRepo, criteria ...int) func() string {
-	return func() string { return gathers(failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...))() }
+	return gathersWithBody(wt, "", criteria...)
 }
 
 // failsAndIsFixed are a gathering call's turn whose checks of criteria fail, and
