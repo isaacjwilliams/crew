@@ -218,6 +218,31 @@ func TestCommitWarnsWhenGitFailsAfterItCommits(t *testing.T) {
 	}
 }
 
+// A caller undoes its write when there's no commit, so commitLedger's error says when
+// git made one and then failed, the home's first commit included.
+func TestCommitLedgerSaysWhenGitFailedAfterTheCommit(t *testing.T) {
+	for name, prepare := range map[string]func(*testing.T, testCrew){
+		"a home with commits": func(*testing.T, testCrew) {},
+		"a home with none": func(t *testing.T, f testCrew) {
+			if err := os.RemoveAll(f.path(".git")); err != nil {
+				t.Fatal(err)
+			}
+			runIn(t, f.Home, "git", "init", "-q")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, func(t *testing.T, f testCrew) {
+				prepare(t, f)
+				gitHook(t, f.Home, "post-commit", "kill -9 $PPID")
+			})
+			err := f.commitLedger("change the memory")
+			if _, made := errors.AsType[failedAfterCommit](err); !made {
+				t.Errorf("commitLedger = %v, want a failedAfterCommit", err)
+			}
+		})
+	}
+}
+
 // A git that failed, in a home whose HEAD can't be read after it, isn't taken to have
 // committed.
 func TestCommitLedgerTakesNoCommitAsMadeWhenItCantReadHEAD(t *testing.T) {
