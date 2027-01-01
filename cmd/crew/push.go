@@ -172,9 +172,15 @@ func (c *Crew) pushNow(w io.Writer) bool {
 }
 
 // pushSoon starts `crew push --soon` in a session of its own, logged to
-// logs/push.log, and doesn't wait for it.
+// logs/push.log, and doesn't wait for it. It asks only once whether the home has
+// an origin to push to, though a driver commits for hours: crew tick asks afresh, and
+// pushes to an origin added since.
 func (c *Crew) pushSoon() {
-	if !gitOK(c.Home, "remote", "get-url", "origin") {
+	if c.hasOrigin == nil {
+		has := gitOK(c.Home, "remote", "get-url", "origin")
+		c.hasOrigin = &has
+	}
+	if !*c.hasOrigin {
 		return
 	}
 	if _, err := startDetached(c.path("logs/push.log"), "push", "--soon"); err != nil {
