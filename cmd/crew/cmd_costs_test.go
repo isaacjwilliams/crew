@@ -88,34 +88,46 @@ func TestCostsCountEachMessageInTheRangeOnce(t *testing.T) {
 // Each message is priced at its model's rates, a cache write at its bucket's,
 // and a model there's no rate for is reported with its tokens, not priced.
 func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
-	var u claudeUsage
-	u.Input, u.Output, u.CacheRead, u.CacheWrite = 1_000_000, 1_000_000, 1_000_000, 2_000_000
-	u.CacheWriteKept.OneHour = 1_000_000
-	for model, want := range map[string]float64{
+	var short, long claudeUsage
+	short.Input, short.Output, short.CacheRead, short.CacheWrite = 20_000, 1_000_000, 40_000, 40_000
+	short.CacheWriteKept.OneHour = 20_000
+	long.Input, long.Output, long.CacheRead, long.CacheWrite = 1_000_000, 1_000_000, 1_000_000, 2_000_000
+	long.CacheWriteKept.OneHour = 1_000_000
+	for _, c := range []struct {
+		model string
+		usage claudeUsage
+		want  float64
+	}{
 		// input + output + cache read + 1.25 × input for a 5-minute write + 2 × input for a 1-hour one
-		"claude-opus-5-5":   4 + 20 + 0.2 + 5 + 8,
-		"claude-sonnet-5-5": 2 + 10 + 0.1 + 2.5 + 4,
-		"claude-haiku-5-5":  0.1 + 0.5 + 0.01 + 0.125 + 0.2,
-		"claude-fable-5-2":  8 + 40 + 0.2 + 10 + 16,
+		{"claude-opus-5-6", long, 4 + 20 + 0.2 + 5 + 8},
+		{"claude-opus-5-5", long, 4 + 20 + 0.2 + 5 + 8},
+		{"claude-opus-4-8", long, 5 + 25 + 0.5 + 6.25 + 10},
+		{"claude-sonnet-5-6", long, 2 + 10 + 0.1 + 2.5 + 4},
+		{"claude-sonnet-5-5", long, 2 + 10 + 0.1 + 2.5 + 4},
+		{"claude-fable-5-2", long, 8 + 40 + 0.2 + 10 + 16},
+		// Haiku charges more for a prompt over 100,000 tokens, and short's is that many.
+		{"claude-haiku-5-5", short, 0.002 + 0.5 + 0.0004 + 0.0025 + 0.004},
+		{"claude-haiku-5-5", long, 0.5 + 2.5 + 0.05 + 0.625 + 1},
 	} {
-		if got := apiRates[model].dollars(u); fmt.Sprintf("%.4f", got) != fmt.Sprintf("%.4f", want) {
-			t.Errorf("%s: $%v; want $%v", model, got, want)
+		r, _ := rateOf(c.model, c.usage)
+		if got := r.dollars(c.usage); fmt.Sprintf("%.5f", got) != fmt.Sprintf("%.5f", c.want) {
+			t.Errorf("%s, %s: $%v; want $%v", c.model, c.usage, got, c.want)
 		}
 	}
 
 	at := costsDay(t, "2026-11-18 10:00")
 	charges := []*charge{
-		{owner{step: stepLead}, &message{"claude-opus-5-5", at, u}},
-		{owner{step: stepLead}, &message{"claude-haiku-5-5", at, u}},
-		{owner{step: stepLead}, &message{"claude-mystery-1", at, u}},
+		{owner{step: stepLead}, &message{"claude-opus-5-5", at, long}},
+		{owner{step: stepLead}, &message{"claude-haiku-5-5", at, long}},
+		{owner{step: stepLead}, &message{"claude-mystery-1", at, long}},
 	}
 	r := costs(t, transcripts{charges: charges}, nil, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
 	var out strings.Builder
 	r.print(&out)
 	for _, want := range []string{
-		"Lead sessions    $38   100%",
+		"Lead sessions    $42   100%",
 		"Not priced, as there's no rate for it: claude-mystery-1, 5,000,000 tokens.",
-		"  claude-haiku-5-5: 0.1, 0.5, 0.01\n  claude-opus-5-5: 4, 20, 0.2\nA cache write",
+		"  claude-haiku-5-5: 0.1, 0.5, 0.01\n  claude-haiku-5-5, for a prompt over 100,000 tokens: 0.5, 2.5, 0.05\n  claude-opus-5-5: 4, 20, 0.2\nA cache write",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report doesn't say %q:\n%s", want, out.String())
