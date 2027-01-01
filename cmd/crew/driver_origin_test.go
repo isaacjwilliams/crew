@@ -112,6 +112,43 @@ func TestTipsAtACommitTheCloneLacksAreNotLevel(t *testing.T) {
 	}
 }
 
+// A driver asks these again and again, mostly of a branch that's level with origin's and
+// starts at its base_sha. Each git counts: starting one is most of what a read costs.
+func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	start := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "-b", testBranch)
+	head := g.commit("own work")
+	g.git("update-ref", "refs/remotes/origin/"+testBranch, head)
+	task := stackTask(t, t.TempDir(), testTask, "base: main", "branch: "+testBranch, "base_sha: "+start)
+	p := &Project{Settings: Settings{"REPO": g.repo}}
+
+	calls := logCalls(t, newFakes(t))
+	for _, c := range []struct {
+		name string
+		gits int
+		read func() bool
+	}{
+		{"its tips", 1, func() bool {
+			here, there, err := tips(g.repo, testBranch)
+			return here == head && there == head && err == nil
+		}},
+		{"its own work", 1, func() bool {
+			work, err := workIn(task, g.repo, head)
+			return work == branchWork{start, head} && err == nil
+		}},
+		{"where it starts on its base", 1, func() bool { return startOn(task, "main", g.repo) == start }},
+		{"whether its folder is a worktree", 1, func() bool { return p.isWorktree(g.repo) }},
+	} {
+		if !c.read() {
+			t.Errorf("%s: crew reads it wrong", c.name)
+		}
+		if gits := calls.next(t); len(gits) != c.gits {
+			t.Errorf("%s: crew started %d gits, want %d: %q", c.name, len(gits), c.gits, gits)
+		}
+	}
+}
+
 // Whichever way the driver exits, origin's branch is the branch here after it:
 // crew pushed the commits origin lacked. Each case readies the worktree and
 // says what the agent does; the driver then runs the task to its exit.
