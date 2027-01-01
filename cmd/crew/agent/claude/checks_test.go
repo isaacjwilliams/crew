@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
@@ -63,7 +64,7 @@ func TestACheckRecordingDiffersWhenItsCheckGivesOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "the files crew gave claude to load in call 1 differ from the recording"
-	if why := cc.stale(t).why; !strings.HasPrefix(why, want) || !strings.Contains(why, "PIPIT") {
+	if why := cc.stale(t).Why; !strings.HasPrefix(why, want) || !strings.Contains(why, "PIPIT") {
 		t.Errorf("got %q, want %q, quoting the recorded line", why, want)
 	}
 }
@@ -142,7 +143,7 @@ func brokenCheck(t *testing.T, cc checkCase, how, want string, unkept func(cmd *
 	t.Helper()
 	cc.dir += "-" + how
 	cc.unkept = unkept
-	if err := cc.keeps(t, *record); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "-record") {
+	if err := cc.keeps(t, *recordings.Record); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "-record") {
 		t.Errorf("on Claude Code that can't keep its promise (%s), the check gave %v, want an error saying %q, and not how to record", how, err, want)
 	}
 }
@@ -157,7 +158,7 @@ func keptCheck(t *testing.T, name, dir string) checkCase {
 		t.Fatalf("there's no check called %q", name)
 	}
 	cc := checkCase{dir: "testdata/check-" + dir, check: checks[i], limit: checkReplayLimit}
-	if err := cc.keeps(t, *record); err != nil {
+	if err := cc.keeps(t, *recordings.Record); err != nil {
 		t.Error(err)
 	}
 	return cc

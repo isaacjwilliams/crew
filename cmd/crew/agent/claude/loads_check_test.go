@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 )
 
 // The check of what a project's workers load (claude.LoadsOnlyWhatsKept), on
@@ -80,7 +81,7 @@ func loadsCase(yours []string, keep ...string) checkCase {
 func TestAWorkersCallLoadsNothingCrewTurnedOff(t *testing.T) {
 	madeUpSetup(t)
 	cc := loadsCase([]string{"crew-own", "crew-synced"})
-	if err := cc.keeps(t, *record); err != nil {
+	if err := cc.keeps(t, *recordings.Record); err != nil {
 		t.Error(err)
 	}
 	const all = "the call loaded what should be off: the plugin crew-plugin, the skill crew-own, the MCP server crew-server"

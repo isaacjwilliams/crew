@@ -20,6 +20,7 @@ import (
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
 
@@ -94,7 +95,7 @@ func wrapped(impl agent.Implementation, wrap func(agent.Agent) agent.Agent) agen
 // started to cc.dir. It writes nothing unless the check passes, or for an
 // unkept case, fails.
 func (cc checkCase) record(run claude.Runner) error {
-	return recordIn(cc.dir, func(scratch string) ([]recording, error) {
+	return recordings.Make(cc.dir, func(scratch string) ([]recordings.Call, error) {
 		var calls []*capture
 		capturing := func(cmd *exec.Cmd, g proc.Group) (io.WriteCloser, func() error, error) {
 			files, err := projectFiles(cmd.Dir)
@@ -120,7 +121,7 @@ func (cc checkCase) record(run claude.Runner) error {
 		case err == nil && cc.unkept != nil:
 			return nil, errors.New("the check passed on Claude Code that can't keep its promise")
 		}
-		var rs []recording
+		var rs []recordings.Call
 		for _, c := range calls {
 			rs = append(rs, c.recording(sessionOf(c.args), scratch))
 		}
@@ -132,7 +133,7 @@ func (cc checkCase) record(run claude.Runner) error {
 // when it isn't current. Its error is the check's, or says how the recording
 // differs from what crew sends and how to record it.
 func (cc checkCase) keeps(t *testing.T, remake bool) error {
-	recorded, err := current(t, cc.dir, cc.stale(t), func() error { return cc.record(startClaude) }, remake)
+	recorded, err := recordings.Current(t, pkg, cc.dir, cc.stale(t), func() error { return cc.record(startClaude) }, remake)
 	if err != nil {
 		return err
 	}
@@ -145,9 +146,9 @@ func (cc checkCase) keeps(t *testing.T, remake bool) error {
 // stale says why cc's recording isn't current: it's missing, or crew sends one
 // of the check's calls other input than the recording holds, or the check
 // starts another number of calls. It replays the check to see what crew sends.
-func (cc checkCase) stale(t *testing.T) staleness {
-	recorded, unjudged := recordingToJudge(cc.dir)
-	if unjudged.why != "" {
+func (cc checkCase) stale(t *testing.T) recordings.Staleness {
+	recorded, unjudged := recordings.ToJudge(cc.dir)
+	if unjudged.Why != "" {
 		return unjudged
 	}
 	rp := cc.replay(t, recorded)
@@ -160,23 +161,36 @@ func (cc checkCase) stale(t *testing.T) staleness {
 	if rp.err != nil && !errors.Is(rp.err, context.DeadlineExceeded) {
 		held = asFarAs(held, now)
 	}
-	if why := firstDifference(held, now); why != "" {
+	if why := recordings.FirstDifference(held, now); why != "" {
 		if rp.err != nil {
 			why += fmt.Sprintf("\nThe check failed: %v", rp.err)
 		}
-		return staleness{why: why}
+		return recordings.Staleness{Why: why}
 	}
 	// Only a check that failed may start fewer calls than the recording holds.
 	// One that ran out of time has read all the output of those it started.
 	if rp.starts > len(recorded) || rp.err == nil && rp.starts < len(recorded) {
-		return wrongCount(len(recorded), "the check started", rp.starts)
+		return recordings.WrongCount(len(recorded), "the check started", rp.starts)
 	}
-	return staleness{}
+	return recordings.Staleness{}
+}
+
+// asFarAs is recorded, with each call's stdin cut to as many lines as crew sent
+// that call this run (now): for a run that stopped early, which didn't send the
+// rest.
+func asFarAs(recorded, now []recordings.Call) []recordings.Call {
+	cut := slices.Clone(recorded)
+	for i := range cut {
+		lines := bytes.SplitAfter(cut[i].Stdin, []byte("\n"))
+		sent := bytes.Count(now[i].Stdin, []byte("\n"))
+		cut[i].Stdin = bytes.Join(lines[:min(sent, len(lines))], nil)
+	}
+	return cut
 }
 
 // replay runs the check with recorded in claude's place, in a directory of
 // t's.
-func (cc checkCase) replay(t *testing.T, recorded []recording) *checkReplay {
+func (cc checkCase) replay(t *testing.T, recorded []recordings.Call) *checkReplay {
 	t.Helper()
 	rp := &checkReplay{recorded: recorded, reads: map[string][]checkReplayRead{}}
 	rp.changed = sync.NewCond(&rp.mu)
@@ -197,7 +211,7 @@ func (cc checkCase) replay(t *testing.T, recorded []recording) *checkReplay {
 // run's id. Once the call's input closes, the rest of its output goes in at
 // once.
 type checkReplay struct {
-	recorded []recording
+	recorded []recordings.Call
 	err      error // the check's
 
 	mu      sync.Mutex
@@ -221,9 +235,9 @@ func (rp *checkReplay) hasRead(output string, size int64) bool {
 
 // A checkReplayCall is one call of a checkReplay.
 type checkReplayCall struct {
-	recorded recording
-	sent     sent   // what crew sent it this run
-	output   string // its output file, this run
+	recorded recordings.Call
+	sent     recordings.Sent // what crew sent it this run
+	output   string          // its output file, this run
 	// swaps are this run's values for those the recording holds that differ
 	// on every run: the session, the scratch directory and, once crew has
 	// sent the stdin line that carries it, a message's or an interrupt's id.
@@ -258,7 +272,7 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 		return nil, nil, fmt.Errorf("the recording holds only %d calls", len(rp.recorded))
 	}
 	recorded := rp.recorded[i]
-	output, err := os.ReadFile(recorded.output)
+	output, err := os.ReadFile(recorded.Output)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -275,7 +289,7 @@ func (rp *checkReplay) run(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() 
 	session := sessionOf(args)
 	c := &checkReplayCall{
 		recorded: recorded,
-		sent:     sent{call: call{Session: session, Scratch: cmd.Dir, Args: args, Files: files}},
+		sent:     recordings.Sent{Session: session, Scratch: cmd.Dir, Args: args, Files: files},
 		output:   out.Name(),
 		swaps:    map[string]string{recorded.Session: session, recorded.Scratch: cmd.Dir},
 	}
@@ -375,8 +389,8 @@ func (rp *checkReplay) asThisRun(c *checkReplayCall, line []byte) []byte {
 // line names.
 func (c *checkReplayCall) needs(line []byte) int {
 	needs := 0
-	for k, sent := range bytes.SplitAfter(c.recorded.stdin, []byte("\n")) {
-		if id := idOf(sent); id != nil && bytes.Contains(line, id) {
+	for k, sent := range bytes.SplitAfter(c.recorded.Stdin, []byte("\n")) {
+		if id := recordings.IDOf(sent); id != nil && bytes.Contains(line, id) {
 			needs = k + 1
 		}
 	}
@@ -388,26 +402,26 @@ func (c *checkReplayCall) needs(line []byte) int {
 // of each whole line that has come in stands in, from then on, for that of the
 // recorded line in its place.
 func (c *checkReplayCall) take(b []byte) {
-	c.sent.stdin = append(c.sent.stdin, b...)
-	sent := bytes.SplitAfter(c.sent.stdin, []byte("\n"))
-	recorded := bytes.SplitAfter(c.recorded.stdin, []byte("\n"))
+	c.sent.Stdin = append(c.sent.Stdin, b...)
+	sent := bytes.SplitAfter(c.sent.Stdin, []byte("\n"))
+	recorded := bytes.SplitAfter(c.recorded.Stdin, []byte("\n"))
 	for ; c.lines < len(sent)-1; c.lines++ { // the last is a line still to end
 		if c.lines >= len(recorded) {
 			continue
 		}
-		if was, is := idOf(recorded[c.lines]), idOf(sent[c.lines]); was != nil && is != nil {
+		if was, is := recordings.IDOf(recorded[c.lines]), recordings.IDOf(sent[c.lines]); was != nil && is != nil {
 			c.swaps[string(was)] = string(is)
 		}
 	}
 }
 
 // sent is what crew sent each call this run, in the order it started them.
-func (rp *checkReplay) sent() []recording {
+func (rp *checkReplay) sent() []recordings.Call {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
-	var now []recording
+	var now []recordings.Call
 	for _, c := range rp.calls {
-		now = append(now, recording{sent: c.sent})
+		now = append(now, recordings.Call{Sent: c.sent})
 	}
 	return now
 }
@@ -478,7 +492,7 @@ func TestRecordingACheckWritesWhatItSentAndTheFilesEachCallFound(t *testing.T) {
 	if err := cc.record(play); err != nil {
 		t.Fatal(err)
 	}
-	if why := cc.stale(t).why; why != "" {
+	if why := cc.stale(t).Why; why != "" {
 		t.Errorf("the recording %s", why)
 	}
 }
@@ -488,7 +502,7 @@ func TestRecordingACheckWritesWhatItSentAndTheFilesEachCallFound(t *testing.T) {
 func TestClaudeKeepsTheContract(t *testing.T) {
 	for _, o := range replayedChecks() {
 		t.Run(o, func(t *testing.T) {
-			if err := contractCaseFor(t, o).keeps(t, *record); err != nil {
+			if err := contractCaseFor(t, o).keeps(t, *recordings.Record); err != nil {
 				t.Error(err)
 			}
 		})
@@ -503,7 +517,7 @@ func TestAContractReplayIsReadInPieces(t *testing.T) {
 	for _, o := range []string{"A10", "A12"} {
 		t.Run(o, func(t *testing.T) {
 			cc := contractCaseFor(t, o)
-			recorded, err := readRecordings(cc.dir)
+			recorded, err := recordings.Read(cc.dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -538,7 +552,7 @@ func TestAContractRecordingDiffersWhenCrewSendsOtherInput(t *testing.T) {
 			cc := contractCaseFor(t, o)
 			cc.check.Options.SafeMode = true
 			want := "crew's command line for call 1 differs from the recording\n  added: --safe-mode"
-			if why := cc.stale(t).why; !strings.HasPrefix(why, want) {
+			if why := cc.stale(t).Why; !strings.HasPrefix(why, want) {
 				t.Errorf("got %q, want %q", why, want)
 			}
 		})
@@ -546,14 +560,14 @@ func TestAContractRecordingDiffersWhenCrewSendsOtherInput(t *testing.T) {
 }
 
 // A recording that can't be read says what stopped the reading
-// (readRecordings).
+// (recordings.Read).
 func TestAContractRecordingThatCantBeReadSaysWhy(t *testing.T) {
 	cc := contractCaseFor(t, "A1")
 	cc.dir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(cc.dir, "1.json"), []byte("not JSON"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if why := cc.stale(t).why; !strings.HasPrefix(why, "can't be read: "+cc.dir) {
+	if why := cc.stale(t).Why; !strings.HasPrefix(why, "can't be read: "+cc.dir) {
 		t.Errorf("got %q, want it to say the recording can't be read, and why", why)
 	}
 }
@@ -573,12 +587,12 @@ func (cc checkCase) copied(t *testing.T) checkCase {
 // A recording doesn't match when the check starts a call it doesn't hold.
 func TestAContractRecordingMismatchesWhenItsCheckStartsAnotherCall(t *testing.T) {
 	cc := contractCaseFor(t, "A3").copied(t)
-	// A recording's calls end at the first with no .json (readRecordings).
+	// A recording's calls end at the first with no .json (recordings.Read).
 	if err := os.Remove(filepath.Join(cc.dir, "2.json")); err != nil {
 		t.Fatal(err)
 	}
 	want := "the recording holds 1 calls, and the check started 2"
-	if why := cc.stale(t).why; why != want {
+	if why := cc.stale(t).Why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
@@ -597,7 +611,7 @@ func TestAContractRecordingMismatchesWhenItsCheckStartsOneCallFewer(t *testing.T
 		}
 	}
 	want := "the recording holds 3 calls, and the check started 2"
-	if why := cc.stale(t).why; why != want {
+	if why := cc.stale(t).Why; why != want {
 		t.Errorf("got %q, want %q", why, want)
 	}
 }
@@ -615,14 +629,14 @@ func TestAContractCheckShortOfAMessageSaysWhichMessageWasNotSent(t *testing.T) {
 	const starts = "crew's messages to claude in call 1 differ from the recording\n  not sent: \"{"
 	const waited = "\nThe check failed: waited in vain for the message "
 	got := cc.stale(t)
-	if got.missing || !strings.HasPrefix(got.why, starts) || !strings.Contains(got.why, waited) {
+	if got.Missing || !strings.HasPrefix(got.Why, starts) || !strings.Contains(got.Why, waited) {
 		t.Errorf("got %+v, want it to start %q and say %q", got, starts, waited)
 	}
 
 	cc.check.Options.SafeMode = true
 	got = cc.stale(t)
 	const also = "crew's command line for call 1 differs from the recording\n  added: --safe-mode\ncrew's messages to claude in call 1 differ"
-	if got.missing || !strings.HasPrefix(got.why, also) {
+	if got.Missing || !strings.HasPrefix(got.Why, also) {
 		t.Errorf("got %+v, want it to start %q", got, also)
 	}
 }
