@@ -3,6 +3,8 @@ package recordings
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"testing"
 )
 
@@ -81,5 +83,42 @@ func TestMakeWritesNoRecordingThatNamesTheHomeDirectory(t *testing.T) {
 	}
 	if kept, err := os.ReadFile(old); err != nil || string(kept) != "{}" {
 		t.Errorf("the recording there before holds %q (%v), want it as it was", kept, err)
+	}
+}
+
+// A task's temp folder, where a worker's recordings are made, is in the home directory.
+// The recording names its scratch directory as though it were in /tmp, both as a path
+// and as Claude Code writes one in the name of a project's folder.
+func TestMakeNamesAScratchDirectoryInTheHomeAsInTmp(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	temp := filepath.Join(home, ".cache/crew/001-0a1b2c3d")
+	if err := os.MkdirAll(temp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", temp)
+	var name string
+	err := Make(dir, func(scratch string) ([]Call, error) {
+		name = filepath.Base(scratch)
+		dashed := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(scratch, "-")
+		output := filepath.Join(scratch, "output")
+		sent := Sent{Scratch: scratch, Args: []string{"--add-dir", scratch + "/temp"}, Stdin: []byte("look in " + scratch + "/work\n")}
+		return []Call{{Sent: sent, Output: output}}, os.WriteFile(output, []byte(scratch+"/temp/claude-1000/"+dashed+"-work/s/tasks/a1.output\n"), 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, err := Read(dir)
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("read %d calls (%v), want the 1 made", len(calls), err)
+	}
+	scratch := "/tmp/" + name
+	want := Sent{Scratch: scratch, Args: []string{"--add-dir", scratch + "/temp"}, Stdin: []byte("look in " + scratch + "/work\n")}
+	if got := calls[0].Sent; !reflect.DeepEqual(got, want) {
+		t.Errorf("it was sent %+v, want %+v", got, want)
+	}
+	output, err := os.ReadFile(calls[0].Output)
+	if want := scratch + "/temp/claude-<uid>/-tmp-" + name + "-work/s/tasks/a1.output\n"; err != nil || string(output) != want {
+		t.Errorf("its output is %q (%v), want %q", output, err, want)
 	}
 }
