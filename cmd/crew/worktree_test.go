@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,4 +195,110 @@ func TestNoCrewCommandWaitsWhileAWorktreeIsMade(t *testing.T) {
 			})
 		}
 	}
+}
+
+// ensureWorktree makes the worktree of a task that moved here on its branch as origin has
+// it, or started over from its base when origin has none of it. The Log says which.
+func TestEnsureWorktreeForATaskThatMovedHere(t *testing.T) {
+	for name, c := range map[string]struct {
+		tool     string
+		unpushed bool // origin has no branch of the task's
+		says     string
+	}{
+		"with git":       {tool: "git", says: "recreated worktree from origin/" + testBranch},
+		"with Worktrunk": {tool: "worktrunk", says: "recreated worktree from origin/" + testBranch},
+		"never pushed":   {tool: "git", unpushed: true, says: "started over: " + testBranch + " was never pushed from another machine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, c.tool)
+			task := f.taskAt(t, worker.AddressingObserver{})
+			from, baseSHA := testBranch, task.Get("base_sha")
+			if c.unpushed {
+				gitRepo{t, f.origin}.git("update-ref", "-d", "refs/heads/"+testBranch)
+				from = "main"
+			}
+			f.pushFromElsewhere(t, from, "theirs.txt", "theirs")
+			f.movesHere(t, task)
+			start := f.tipOf(t, from)
+			if c.unpushed {
+				baseSHA = start
+			}
+
+			if err := f.ensuresWorktree(t, task); err != nil {
+				t.Fatal(err)
+			}
+			f.wantWorktree(t, task, start)
+			if !logged(task, c.says) {
+				t.Errorf("the Log doesn't say %q:\n%s", c.says, task.Section("## Log"))
+			}
+			if got := task.Get("base_sha"); got != baseSHA {
+				t.Errorf("base_sha is %q, want %q", got, baseSHA)
+			}
+		})
+	}
+}
+
+// When origin doesn't answer, ensureWorktree warns, and makes the worktree on the branch
+// that's here.
+func TestEnsureWorktreeWhileOriginIsSilent(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.taskAt(t, worker.AddressingObserver{})
+	here := gitRepo{t, f.worktree()}.commit("ours", "ours.txt", "ours")
+	f.losesItsFolder(t)
+	gitRepo{t, f.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+	shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+
+	t.Cleanup(quietStops())
+
+	if err := f.ensuresWorktree(t, task); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"git fetch origin failed: origin didn't answer within 300ms; using local refs"}; !slices.Equal(f.warnings, want) {
+		t.Errorf("crew warns %q, want %q", f.warnings, want)
+	}
+	f.wantWorktree(t, task, here)
+	if says := "recreated worktree on the local branch " + testBranch; !logged(task, says) {
+		t.Errorf("the Log doesn't say %q:\n%s", says, task.Section("## Log"))
+	}
+}
+
+// ensureWorktree says why a worktree can't be made, and leaves the task file as it was.
+func TestEnsureWorktreeWhenItCantBeMade(t *testing.T) {
+	for tool, c := range map[string]struct {
+		breaks func(t *testing.T, f testCrew)
+		says   string
+	}{
+		"git": {func(t *testing.T, f testCrew) {
+			gitRepo{t, f.repo}.git("worktree", "add", "-q", filepath.Join(t.TempDir(), "other"), testBranch)
+		}, "git couldn't create the worktree: fatal: '" + testBranch + "' is already used by worktree at"},
+		"worktrunk": {func(_ *testing.T, f testCrew) { f.fakes.wt.Unapproved = true },
+			"✗ Cannot prompt for approval in non-interactive environment"},
+	} {
+		t.Run(tool, func(t *testing.T) {
+			f := newTestCrew(t, tool)
+			task := f.taskAt(t, worker.AddressingObserver{})
+			f.losesItsFolder(t)
+			f.set(t, task, "worktree", theirFolder)
+			c.breaks(t, f)
+			before := contents(t, task.Doc)
+
+			if err := f.ensuresWorktree(t, task); err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("ensureWorktree = %v, want %q in it", err, c.says)
+			}
+			f.wantNoWorktree(t)
+			if after := contents(t, task.Doc); after != before {
+				t.Errorf("the task file is now\n%s\nwant it as it was:\n%s", after, before)
+			}
+		})
+	}
+}
+
+// ensuresWorktree runs ensureWorktree for the task.
+func (f testCrew) ensuresWorktree(t *testing.T, task Task) error {
+	t.Helper()
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.ensureWorktree(p, task)
 }
