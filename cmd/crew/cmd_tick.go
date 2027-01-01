@@ -281,6 +281,10 @@ func (c *Crew) tickTemp(p *Project, t Task, news *tickNews) {
 	if !t.Status().Finished() {
 		return
 	}
+	// A driver ends soon after its task does, so that's no news: the next tick clears them.
+	if runs, _ := c.driverRuns(t); runs {
+		return
+	}
 	// When crew can't tell, clear-temp runs, and says why.
 	if dirs, err := tempDirsLeft(t); err == nil && len(dirs) == 0 {
 		return

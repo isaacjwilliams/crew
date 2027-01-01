@@ -243,6 +243,30 @@ func TestClearTempWaitsForTheTasksDriver(t *testing.T) {
 	left.wantKept(t)
 }
 
+// A task's driver ends soon after the task does, so the leads aren't told of the wait.
+func TestTickSaysNothingOfTemporaryFilesThatWaitForTheDriver(t *testing.T) {
+	evidenceIn(t)
+	f, task := atStep(worker.Observing{})(t)
+	recordSteps(t)
+	left := leavesTemp(t, task)
+	end(t, task, Abandoned)
+	driving, err := f.driverLock(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	said := watchTerminal(t)
+	f.tick(t)
+	if out := said(); strings.Contains(out, "temporary files") {
+		t.Errorf("the tick said\n%s\nwant nothing of the temporary files", out)
+	}
+	left.wantKept(t)
+
+	driving.Close()
+	f.tick(t)
+	left.wantGone(t)
+}
+
 func TestLeftInNamesTheFirstThreeThingsLeft(t *testing.T) {
 	one, other := t.TempDir(), t.TempDir()
 	addFiles(t, one, map[string]string{"a/deep/1.txt": "", "b.txt": ""})
