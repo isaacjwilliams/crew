@@ -2,28 +2,20 @@ package claude_test
 
 import (
 	"errors"
-	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 )
-
-// record has the tests make each recording that's missing or out of date with
-// real Claude Code, on Haiku, but for subagentOnSonnet's subagent. No test or
-// suite passes it (CLAUDE.md): a test whose recording needs making fails, and
-// says how.
-var record = flag.Bool("record", false, "record, with real Claude Code on Haiku (and one subagent on Sonnet), each case whose recording is missing or out of date")
 
 // pkg is this package, from the repo's root, for the command that records a
 // case.
@@ -35,61 +27,21 @@ const pkg = "./cmd/crew/agent/claude"
 // records it.
 func recorded(t *testing.T, rc recordedCase) []recording {
 	t.Helper()
-	rs, err := rc.current(t, *record, playClaude)
+	calls, err := rc.current(t, *recordings.Record, playClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rs
+	return readable(calls)
 }
 
-// current is rc's recordings, as the current below gives them. It refuses a
+// current is rc's recordings, as recordings.Current gives them. It refuses a
 // case that check refuses before it looks at the recordings.
-func (rc recordedCase) current(t *testing.T, remake bool, play func() player) ([]recording, error) {
+func (rc recordedCase) current(t *testing.T, remake bool, play func() player) ([]recordings.Call, error) {
 	if err := rc.check(root); err != nil {
 		return nil, err
 	}
-	return current(t, rc.dir, rc.stale(t), func() error { return rc.record(play) }, remake)
+	return recordings.Current(t, pkg, rc.dir, rc.stale(t), func() error { return rc.record(play) }, remake)
 }
-
-// current is the recordings in dir. stale says why they aren't current. When
-// they aren't and remake is set, record makes them again, with none of the
-// environment's CLAUDE* variables but the account's (withoutSession). Without
-// remake, the error says why, and names the command that records them: t's
-// test, with -record.
-func current(t *testing.T, dir string, stale staleness, record func() error, remake bool) ([]recording, error) {
-	if stale.why != "" {
-		if !remake {
-			advice := "If that's intended, record it again"
-			if stale.missing {
-				advice = "Record it"
-			}
-			return nil, fmt.Errorf("%s: %s\n%s, from the repo's root, with:\n  go test %s -run '^%s$' -record", dir, stale.why, advice, pkg, t.Name())
-		}
-		withoutSession(t)
-		if err := record(); err != nil {
-			return nil, fmt.Errorf("recording %s: %w", dir, err)
-		}
-	}
-	return readRecordings(dir)
-}
-
-// withoutSession unsets the environment's CLAUDE* variables until t ends,
-// but for the account's, so claude starts as crew's tick would start it, not
-// as part of the Claude Code session go test may run in: that session's
-// variables would carry its settings into the calls, and so into the
-// recordings.
-func withoutSession(t *testing.T) {
-	for _, e := range os.Environ() {
-		if name, value, _ := strings.Cut(e, "="); strings.HasPrefix(name, "CLAUDE") && !slices.Contains(account, name) {
-			t.Setenv(name, value) // which puts it back once t ends
-			os.Unsetenv(name)
-		}
-	}
-}
-
-// account are the CLAUDE* variables that choose the account Claude Code runs
-// as: its config directory and a login token.
-var account = []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}
 
 // startClaude starts the real claude.
 func startClaude(cmd *exec.Cmd, _ proc.Group) (io.WriteCloser, func() error, error) {
@@ -179,7 +131,7 @@ func TestAReplayThatFailsSaysWhatItWaitedForAndWhatWasNotSent(t *testing.T) {
 			}
 			rc.limit = 100 * time.Millisecond
 			tc.change(&rc)
-			if got := rc.stale(t); got.why != tc.want || got.missing {
+			if got := rc.stale(t); got.Why != tc.want || got.Missing {
 				t.Errorf("got %+v, want %q", got, tc.want)
 			}
 		})
