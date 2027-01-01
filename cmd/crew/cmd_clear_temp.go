@@ -1,0 +1,170 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
+)
+
+func init() {
+	addCommand("clear-temp", cmdClearTemp)
+	addHelp(helpEntry{
+		section: helpTasks,
+		order:   435,
+		usage:   `crew clear-temp TASK`,
+		text: `Delete the temporary files and saved evidence of a
+task that's merged, done or abandoned (crew tick
+does this)`,
+	})
+}
+
+// crew clear-temp TASK: ends what a finished task's calls left running with its temp
+// folder, and deletes that folder and the evidence they saved. Its worktree, and any
+// changes in it, stay as they are. What it can't delete yet it warns of last, and the exit
+// code is exitNotYet. crew tick runs it for each finished task that has either folder, and
+// reads that warning, the last line of stderr, to tell the leads why.
+func cmdClearTemp(c *Crew, args []string) error {
+	if err := c.requireHost(); err != nil {
+		return err
+	}
+	if len(args) != 1 {
+		return usage("crew clear-temp TASK")
+	}
+	t, err := c.resolveTask(args[0])
+	if err != nil {
+		return err
+	}
+	if st := t.Status(); !st.Finished() {
+		return fail("%s is '%s': its temporary files stay until it's merged, done or abandoned", t.ID(), st)
+	}
+	why, err := c.clearTemp(t)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		warn("%s: temporary files stay: %s", t.ID(), why)
+		return exitQuietly(exitNotYet)
+	}
+	return nil
+}
+
+// clearTemp is the work of crew clear-temp. It says why when something stays.
+func (c *Crew) clearTemp(t Task) (why string, err error) {
+	// Held throughout, so no driver puts files there meanwhile.
+	driving, err := c.driverLock(t)
+	if errors.Is(err, errLocked) {
+		return "its driver is still running", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer driving.Close()
+	dirs, err := tempDirsLeft(t)
+	if err != nil {
+		return "", err
+	}
+	// First, so that nothing writes there again once it's gone.
+	if err := stopProcessesUsingTemp(t, dirs); err != nil {
+		warn("couldn't list the processes that use %s's temporary files, so they're left running: %v", t.ID(), err)
+	}
+	var stay []string
+	var cause error
+	for _, dir := range dirs {
+		if err := removeTree(dir); err != nil {
+			stay = append(stay, dir)
+			cause = err
+		}
+	}
+	if cause == nil {
+		return "", nil
+	}
+	return fmt.Sprintf("crew can't delete %s (%v)", leftIn(stay), cause), nil
+}
+
+// tempDirsLeft are the folders with what t's calls left that are still there: its temp
+// folder, and the one its evidence was saved in.
+func tempDirsLeft(t Task) ([]string, error) {
+	temp, err := tempDir(t)
+	if err != nil {
+		return nil, err
+	}
+	var left []string
+	if isDir(temp) {
+		left = append(left, temp)
+	}
+	// Reached through a symlink, it's some other folder, which crew mustn't delete.
+	if evidence := evidenceDir(evidenceTemp, t); isDir(evidence) && fromEvidenceDir(evidence, t) {
+		left = append(left, evidence)
+	}
+	return left, nil
+}
+
+// stopProcessesUsingTemp ends the processes that t's calls left running with its temp
+// folder as theirs, wherever they work, and those that work in dirs. A call's own group
+// ends with it, but what a driver that was killed had started may still run.
+func stopProcessesUsingTemp(t Task, dirs []string) error {
+	temp, err := tempDir(t)
+	if err != nil {
+		return err
+	}
+	pids, err := proc.WithEnv("TMPDIR=" + temp)
+	if err != nil {
+		return err
+	}
+	in, err := proc.WorkingIn(dirs...)
+	if err != nil {
+		return err
+	}
+	for _, working := range in {
+		pids = append(pids, working...)
+	}
+	slices.Sort(pids)
+	if pids = slices.Compact(pids); len(pids) > 0 {
+		fmt.Printf("stopping %d process(es) that %s left running\n", len(pids), t.ID())
+		stopProcesses(pids)
+	}
+	return nil
+}
+
+// removeTree deletes dir and everything in it, but nothing that a symlink in it leads to.
+// Folders made read-only, as Go's module cache makes its own, it makes writable first.
+func removeTree(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err == nil && e.IsDir() {
+			os.Chmod(path, 0o700) // before WalkDir lists it
+		}
+		return nil // what can't be changed or listed, RemoveAll fails on
+	})
+	return os.RemoveAll(dir)
+}
+
+// leftIn names what's left in dirs: the files, and the folders with nothing in them that
+// crew can see. It names the first three, and counts the rest.
+func leftIn(dirs []string) string {
+	var left []string
+	for _, dir := range dirs {
+		filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			last := len(left) - 1
+			switch {
+			case err != nil: // a folder it can't list, which left has already
+			case last >= 0 && left[last] == filepath.Dir(path):
+				left[last] = path // in place of the folder it's in
+			default:
+				left = append(left, path)
+			}
+			return nil
+		})
+	}
+	if more := len(left) - 3; more > 0 {
+		left = append(left[:3], fmt.Sprintf("%d more", more))
+	}
+	return andList(left)
+}
