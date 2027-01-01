@@ -352,16 +352,17 @@ func uncommitted(dir string) (string, error) {
 	return git(dir, "status", "--porcelain", "--untracked-files=normal")
 }
 
-// ownRepo fails unless dir is the top of a git work tree that git can read.
+// ownRepo is ownRepoHead's check of dir, for a caller that needs no HEAD.
 func ownRepo(dir string) error {
 	_, err := ownRepoHead(dir)
 	return err
 }
 
 // ownRepoHead is the commit HEAD names in the repo whose top is dir, or "" before
-// the repo's first. It fails as ownRepo does: git looks for a repository from dir
-// upwards, so it would read a directory inside another work tree as that one. One
-// git answers both, since every ledger commit asks.
+// the repo's first. It fails unless dir is the top of a git work tree that git can
+// read: git looks for a repository from dir upwards, so it would read a directory
+// inside another work tree as that one. One git answers both, since every ledger
+// commit asks.
 func ownRepoHead(dir string) (string, error) {
 	// --revs-only prints nothing, and doesn't fail, for a HEAD with no commit yet.
 	out, err := git(dir, "rev-parse", "--show-toplevel", "--revs-only", "HEAD")

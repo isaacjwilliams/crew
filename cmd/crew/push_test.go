@@ -135,7 +135,7 @@ func TestCommitLedgerMakesNoCommitWhenNothingChanged(t *testing.T) {
 	before := home.git("rev-parse", "HEAD")
 	writeFile(t, f.Crew, "by hand\n", "notes")
 	home.git("add", "notes")
-	uncommittable["git refuses the commit"].breaks(t, f)
+	gitHook(t, f.Home, "pre-commit", "exit 1")
 	if err := f.commitLedger("nothing"); err != nil || len(f.warnings) > 0 {
 		t.Errorf("commitLedger = %v, and warned %q; want neither", err, f.warnings)
 	}
@@ -186,7 +186,7 @@ func TestCommitWarnsWhenGitFailsAfterItCommits(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.inProcess = true
 	writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
-	gitHook(t, f.Home, "post-commit", "kill -9 $PPID")
+	gitHook(t, f.Home, "post-commit", "kill -9 $PPID") // ends git itself, as crew's time limit would
 	f.commit("change the memory")
 	if got := (gitRepo{t, f.Home}).git("log", "-1", "--format=%s"); got != "change the memory" {
 		t.Fatalf("the home's last commit is %q, want git to have made this one before it failed", got)
@@ -209,7 +209,8 @@ func TestCommitLedgerTakesNoCommitAsMadeWhenItCantReadHEAD(t *testing.T) {
 }
 
 // crew commits the ledger on every change it makes, so each git a commit starts
-// counts.
+// counts. The first commit also asks whether the home has an origin. The second only
+// checks the home and reads its HEAD, in one git, then adds and commits.
 func TestHowManyGitsALedgerCommitStarts(t *testing.T) {
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
