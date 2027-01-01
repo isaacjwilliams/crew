@@ -102,9 +102,6 @@ func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	if handedOver, met := handedOver(); !handedOver || !met {
 		t.Errorf("after its hand-over: handed over %v, a go-ahead on pr-open met %v; want both", handedOver, met)
 	}
-	if got, err := statusBeforeNeedsInput(task); err != nil || got != AddressingFeedback {
-		t.Errorf("statusBeforeNeedsInput = %s, %v; want addressing-feedback", got, err)
-	}
 	set(AddressingFeedback)
 	handOver()
 	set(Merged)
@@ -265,19 +262,6 @@ func TestALogLineLikeCrewsOwnChangesNoDecision(t *testing.T) {
 			}
 		}
 	})
-	t.Run("the status before needs-input", func(t *testing.T) {
-		f := newTestCrew(t, "git")
-		task := f.task(t)
-		for _, s := range []Status{AddressingFeedback, NeedsInput} {
-			if err := task.SetStatus(s, "crew tick"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		logLikeCrew(t, f)
-		if got, err := statusBeforeNeedsInput(task); err != nil || got != AddressingFeedback {
-			t.Errorf("statusBeforeNeedsInput = %s, %v; want addressing-feedback", got, err)
-		}
-	})
 }
 
 // Before crew migrate, crew can't read the status history, so each decision
@@ -298,9 +282,6 @@ func TestStatusDecisionsFailBeforeMigrate(t *testing.T) {
 	}
 	if met, err := (GoAhead{After: []Task{task}, Status: PROpen}).Met(); !errors.Is(err, errNotMigrated) {
 		t.Errorf("a go-ahead on its pr-open: met %v, %v; want %v", met, err, errNotMigrated)
-	}
-	if got, err := statusBeforeNeedsInput(task); !errors.Is(err, errNotMigrated) {
-		t.Errorf("statusBeforeNeedsInput = %s, %v; want %v", got, err, errNotMigrated)
 	}
 }
 

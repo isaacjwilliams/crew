@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,86 +169,6 @@ func TestAWorkerWithoutAModelOrEffortLaunchesAsBefore(t *testing.T) {
 	// The model and effort are recorded and compared on their own, so they change neither.
 	if !slices.Equal(sonnet.flags, unset.flags) || sonnet.fingerprint != unset.fingerprint || sonnet.model != "sonnet" || sonnet.effort != "medium" {
 		t.Errorf("a model or effort changed the flags or fingerprint: %q %s, want %q %s", sonnet.flags, sonnet.fingerprint, unset.flags, unset.fingerprint)
-	}
-}
-
-// reply is a transcript entry of an assistant reply written at at, whose
-// request sent tokens of context: a few as input and cache write, the rest
-// read from cache. Its message ID is the time.
-func reply(at time.Time, tokens int, more string) string {
-	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,%s"message":{"id":"msg_%d","model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":%d,"output_tokens":500}}}`,
-		at.Format(time.RFC3339Nano), more, at.Unix(), tokens-1002) + "\n"
-}
-
-// coldResume asks Claude Code's cache rule about the transcript's last
-// request, and says why it's cold: how long ago it was, and how big. When the
-// transcript can't say, the session resumes.
-func TestColdResumeSaysWhyTheLastRequestIsCold(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	path := filepath.Join("projects", "-home-me-work", "s1.jsonl")
-	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	for _, c := range []struct {
-		name   string
-		idle   time.Duration
-		tokens int
-		want   string
-	}{
-		{"cold, with a big context", 9 * time.Hour, 143_201, "idle 9h, with 143k tokens of context"},
-		{"recent, with a big context", 5 * time.Minute, 143_201, ""},
-	} {
-		writeTranscript(t, dir, path, `{"type":"user"}`+"\n", reply(at, c.tokens, ""), `{"type":"user"}`+"\n")
-		if got := coldResume("s1", at.Add(c.idle)); got != c.want {
-			t.Errorf("%s: coldResume = %q; want %q", c.name, got, c.want)
-		}
-	}
-	if got := coldResume("no-such-session", at.Add(9*time.Hour)); got != "" {
-		t.Errorf("a session with no transcript: coldResume = %q; want it to resume", got)
-	}
-	writeTranscript(t, dir, path, `{"type":"user"}`+"\n", `{"type":"system","subtype":"turn_duration"}`+"\n")
-	if got := coldResume("s1", at.Add(9*time.Hour)); got != "" {
-		t.Errorf("a transcript with no request: coldResume = %q; want it to resume", got)
-	}
-}
-
-// The last request is the session's own last reply, by its timestamp, with
-// its fullest usage. Entries written after it, a copy of it with its counts
-// zeroed, the session's subagents' requests and Claude Code's own messages
-// don't move it.
-func TestLastRequestIsTheSessionsOwnLastReply(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "s1.jsonl")
-	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	later := at.Add(3 * time.Hour)
-	own := reply(at.Add(-time.Second), 120_000, "") + reply(at, 143_201, "")
-	for _, c := range []struct{ name, transcript string }{
-		{"its last reply ends the transcript", own},
-		{"entries written after it", own + `{"type":"user"}` + "\n" + fmt.Sprintf(`{"type":"last-prompt","timestamp":%q}`, later.Format(time.RFC3339)) + "\n\n"},
-		{"a subagent's reply after it", own + reply(later, 20_000, `"isSidechain":true,`)},
-		{"an API error after it", own + fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`, later.Format(time.RFC3339)) + "\n"},
-		{"a copy of it with its counts zeroed", own + fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":"msg_%d","model":"claude-opus-5-5","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`, later.Format(time.RFC3339), at.Unix()) + "\n"},
-	} {
-		writeTranscript(t, dir, "s1.jsonl", c.transcript)
-		gotAt, tokens, ok := lastRequest(path)
-		if !ok || !gotAt.Equal(at) || tokens != 143_201 {
-			t.Errorf("%s: lastRequest = %v, %d, %v; want %v, 143201, true", c.name, gotAt, tokens, ok, at)
-		}
-	}
-	writeTranscript(t, dir, "s1.jsonl", `{"type":"user"}`+"\n")
-	if _, _, ok := lastRequest(path); ok {
-		t.Error("lastRequest found a request in a transcript without one")
-	}
-	// A reply cut off as it was written may be a later request than the one
-	// before it. Claude Code writes its type after its message.
-	for _, cut := range []string{
-		`{"parentUuid":"p1","isSidechain":false,"message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":2,`,
-		`{"type":"assistant","timestamp":`,
-		"{not json",
-	} {
-		writeTranscript(t, dir, "s1.jsonl", own+cut+"\n")
-		if _, _, ok := lastRequest(path); ok {
-			t.Errorf("lastRequest gave the last reply it could read, though a line after it doesn't read: %s", cut)
-		}
 	}
 }
 
@@ -672,32 +591,26 @@ func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
 }
 
 // A clean restack works in the worktree without the ledger lock, so while
-// one is open no session starts or resumes there.
+// one is open no session starts there.
 func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
-	for name, resume := range map[string]bool{"a resume": true, "a fresh session": false} {
-		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			f.workers("done", false)
-			task := f.task(t)
-			f.resumable(t, task)
-			tip := gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")
-			add(t, task, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: tip, Base: "main", Cut: tip, Onto: tip, NewBase: "main"}})
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			start, err := f.launchWorker(p, task.Model(), task.Effort())
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			_, err = f.launchSession(start, task.Doc, f.worktree(), "carry on", resume)
-			if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack 001-task --finish' finishes one crew was stopped in"; err == nil || err.Error() != want {
-				t.Errorf("launchSession said %v, want %q", err, want)
-			}
-			f.sessionsLeftAlone(t)
-		})
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	tip := gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")
+	add(t, task, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: tip, Base: "main", Cut: tip, Onto: tip, NewBase: "main"}})
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
 	}
+	start, err := f.launchWorker(p, task.Model(), task.Effort())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = f.launchSession(start, task.Doc, f.worktree(), "start over", false)
+	if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack 001-task --finish' finishes one crew was stopped in"; err == nil || err.Error() != want {
+		t.Errorf("launchSession said %v, want %q", err, want)
+	}
+	f.sessionsLeftAlone(t)
 }
 
 // The default project's task would win a bare ID, so the command names this one by path.
@@ -712,20 +625,26 @@ func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
 	}
 }
 
-// The tests of relaunch and launchSession below start from a goal lead. Some of
-// their rules are checked on a worker too, in cmd_followup_test.go: those checks go
-// with the old worker path.
+// The tests of relaunch and launchSession below start from a goal lead, the only
+// session crew resumes this way.
 
 // resumedJob is the job a resume of g1-session runs as: claude names a job by the
 // first 8 characters of its session's ID.
 const resumedJob = "g1-sessi"
 
-// relaunchLead resumes the goal lead of g, or starts it fresh, and returns what
-// crew warned of too. It works in the repo, not a checkout of the goal's own, and
-// is told "carry on", after "start over" when it starts fresh.
-func (f testCrew) relaunchLead(g Goal, start launcher, fresh bool) (launch, []string, error) {
+// relaunchLead has relaunch carry on the goal lead of g, and returns what crew
+// warned of too. With settingsChanged, the settings the lead started with aren't
+// the ones it would get now, so relaunch starts it fresh. It works in the repo,
+// not a checkout of the goal's own, and is told "carry on", after "start over" when
+// it starts fresh.
+func (f testCrew) relaunchLead(g Goal, start launcher, settingsChanged bool) (launch, []string, error) {
+	if settingsChanged {
+		if err := g.Set("lead_fingerprint", "older"); err != nil {
+			return launch{}, nil, err
+		}
+	}
 	return runInProcess(f.Crew, func(op *Crew) (launch, error) {
-		return op.relaunch(start, g.Doc, f.repo, "carry on", "start over", fresh)
+		return op.relaunch(start, g.Doc, f.repo, "carry on", "start over")
 	})
 }
 
@@ -762,12 +681,12 @@ func TestRelaunchStartsNoOtherSessionAfterALaunchThatNeverReturns(t *testing.T) 
 
 	said := watchTerminal(t)
 	began := time.Now()
-	_, err := f.relaunch(start, g.Doc, f.repo, "carry on", "start over", false)
+	_, err := f.relaunch(start, g.Doc, f.repo, "carry on", "start over")
 	finishedNear(t, time.Since(began), launchLimit)
 	out := said()
 	t.Logf("relaunch said:\n%s%v", out, err)
 	want := "claude --bg timed out after 50ms, so it may have started a session that crew couldn't record; look for it in 'claude agents' before starting another, and record it with 'crew set'"
-	if !errors.As(err, new(unrecordedSession)) || err.Error() != want {
+	if err == nil || err.Error() != want {
 		t.Errorf("relaunch said %v, want %q", err, want)
 	}
 	if !strings.Contains(out, "crew: stopped 'claude --resume g1-session --bg") {
@@ -959,7 +878,7 @@ func TestRelaunchStartsNoOtherSessionBesideOneItCantRecord(t *testing.T) {
 
 	_, _, err := f.relaunchLead(g, start, false)
 	want := "claude started a session but crew can't read its job ID from this output; find it in 'claude agents' and record it with 'crew set':\nbackgrounded · not/a/job · fake"
-	if !errors.As(err, new(unrecordedSession)) || err.Error() != want {
+	if err == nil || err.Error() != want {
 		t.Errorf("relaunch said %v, want %q", err, want)
 	}
 	if n := len(f.fakes.claude.Launches); n != 1 {

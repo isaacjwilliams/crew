@@ -467,6 +467,23 @@ func TestACutShortRestackThatOriginHasIsFinishedFromOrigin(t *testing.T) {
 	}
 }
 
+// When a missing worktree can't be made, crew restack --finish fails and leaves the restack
+// open.
+func TestRestackFinishWhenTheWorktreeCantBeMade(t *testing.T) {
+	f, task, _ := handedOverOnAParent(t)
+	onto, base := parentMoves[0].move(t, f)
+	f.stoppedRestack(t, task, onto, base, restackStops[0].stop)
+	f.losesItsFolder(t)
+	gitRepo{t, f.repo}.git("worktree", "add", "-q", filepath.Join(t.TempDir(), "other"), testBranch)
+
+	if err := f.restackFinish(); err == nil || !strings.Contains(err.Error(), "git couldn't create the worktree: ") {
+		t.Errorf("restack --finish = %v, want it to say that the worktree can't be made", err)
+	}
+	if !task.restacking() {
+		t.Error("the restack has ended")
+	}
+}
+
 // A driver pushes its rebase only once the restack has ended. So a rebase the branch here
 // doesn't have was never pushed, and crew restack --finish gives it up without waiting for
 // origin: the branch and the task's base stay where they were. It says that it went by

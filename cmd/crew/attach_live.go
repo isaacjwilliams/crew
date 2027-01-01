@@ -306,6 +306,11 @@ func usageText(u agent.Usage, asOf string) string {
 	return " · " + contextSize(u.Context) + " · " + formatDollars(u.Total().Dollars) + asOf
 }
 
+// contextSize is a context of that many tokens, in words.
+func contextSize(tokens int) string {
+	return fmt.Sprintf("%dk tokens of context", (tokens+500)/1000)
+}
+
 // standing says how the last call ended and what the task waits on, or nothing
 // while a call runs.
 func (m *attachView) standing() string {

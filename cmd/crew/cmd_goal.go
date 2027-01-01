@@ -468,7 +468,7 @@ func (c *Crew) goalFollowup(g Goal) error {
 	l, err := c.relaunch(start, g.Doc, co,
 		fmt.Sprintf("New input for goal %s (goal file: %s):%s\nFollow your workflow for new input.", g.ID(), g.Path, input),
 		fmt.Sprintf("You are the goal lead for goal %s in project %s, which is already under way.\nGoal file: %s\nYour working directory is a checkout of origin/%s; read the code there.\nRead the goal file completely, and the files of the tasks under its Items, before acting.",
-			g.ID(), p.Name, g.Path, p.DefaultBranch()), false)
+			g.ID(), p.Name, g.Path, p.DefaultBranch()))
 	if err != nil {
 		return err
 	}

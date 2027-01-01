@@ -104,7 +104,7 @@ func (d driver) finishCutShort(p *Project) error {
 	}
 	// A worktree that's here is left as it is: it holds what the stop left.
 	if !p.worktreeHere(t) {
-		if _, err := d.ensureWorktree(p, t); err != nil {
+		if err := d.ensureWorktree(p, t); err != nil {
 			return err
 		}
 	}

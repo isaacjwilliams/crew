@@ -626,10 +626,6 @@ type fakeClaude struct {
 	// writes its prompt to its transcript (NeverPrompted).
 	NeverListed, NeverPrompted bool
 	Launches                   [][]string // every `--bg` launch's arguments, in order
-	// StandIn, when a test sets it, runs for each launch with the directory
-	// the session runs in: the test can start a process there to stand in for
-	// the session.
-	StandIn func(dir string)
 	// Version is the version `claude --version` says, 2.1.354 when it's unset.
 	Version string
 	// Prints is every `-p` run's arguments, in order, and PrintDirs, PrintEnvs
@@ -880,9 +876,6 @@ func (c *fakeClaude) listing() []map[string]any {
 // directory, as the real one does.
 func (c *fakeClaude) launch(args []string, dir string, stdout io.Writer) error {
 	c.Launches = append(c.Launches, args)
-	if c.StandIn != nil {
-		c.StandIn(dir)
-	}
 	c.ListingFails = c.ListingFails || c.LaunchBreaksListing
 	if c.LaunchSays != "" {
 		fmt.Fprintln(stdout, c.LaunchSays)
@@ -1669,4 +1662,61 @@ func (f testCrew) sessionsLeftAlone(t *testing.T) {
 			t.Errorf("crew ran %s", cmd)
 		}
 	}
+}
+
+// workers has claude agents list w1 alone, in state, with its process open or
+// not.
+func (f testCrew) workers(state string, open bool) {
+	w := fakeJob{ID: "w1", State: state, SessionID: "w1-session", Open: open}
+	if open {
+		w.Status = "busy"
+	}
+	f.fakes.claude.Jobs = []fakeJob{w}
+}
+
+// claudeSays has every claude launch print out alone and exit with code.
+func (f testCrew) claudeSays(out string, code int) {
+	f.fakes.claude.LaunchSays, f.fakes.claude.LaunchExit = out, code
+}
+
+// lastPrompt is the prompt of claude's last launch.
+func (f testCrew) lastPrompt(t *testing.T) string {
+	t.Helper()
+	ls := f.fakes.claude.Launches
+	if len(ls) == 0 {
+		t.Fatal("claude launched nothing")
+	}
+	last := ls[len(ls)-1]
+	return last[len(last)-1]
+}
+
+// watchTerminal swaps the process's stdout and stderr for a pipe until the
+// function it returns is called, which gives back what was written to either.
+func watchTerminal(t *testing.T) func() string {
+	t.Helper()
+	stdout, stderr := os.Stdout, os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout, os.Stderr = w, w
+	read := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		read <- string(b)
+	}()
+	return func() string {
+		os.Stdout, os.Stderr = stdout, stderr
+		w.Close()
+		defer r.Close()
+		return <-read
+	}
+}
+
+func lastLog(task Task) string {
+	es := task.LogEntries()
+	if len(es) == 0 {
+		return ""
+	}
+	return es[len(es)-1].msg
 }

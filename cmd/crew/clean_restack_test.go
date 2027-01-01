@@ -790,6 +790,56 @@ func TestTakeRebase(t *testing.T) {
 	}
 }
 
+// origin's branch can take the place of the branch here only when it holds every change
+// made here since the two last shared a commit, judged by trees. A rebase onto a change
+// next to the branch's lines still holds its work. So does a rebase of a commit and a
+// later one that rewrote its line. A merge of the base, a merge's own change and a revert
+// each count as a change, even when the rebase took the change the revert undid.
+func TestReplacesOnlyWhatHoldsEveryChange(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.task(t)
+	g := gitRepo{t, f.worktree()}
+	start := g.commit("start", "shared", "1\n2\n3\n4\n5\n6\n7\n")
+	own := g.commit("own work", "shared", "1\n2\n3\n4\nfive\n6\n7\n")
+	more := g.commit("more own work", "more", "more\n")
+	g.git("checkout", "-q", "--detach", own)
+	reverted := g.commit("revert own work", "shared", "1\n2\n3\n4\n5\n6\n7\n")
+	g.git("checkout", "-q", "--detach", start)
+	nearby := g.commit("main changes a line near the branch's", "shared", "1\n2\nthree\n4\n5\n6\n7\n")
+	g.git("cherry-pick", own)
+	rebased := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "--detach", own)
+	rewritten := g.commit("rewrite own work", "shared", "1\n2\n3\n4\nFIVE\n6\n7\n")
+	g.git("checkout", "-q", "--detach", nearby)
+	g.git("cherry-pick", own, rewritten)
+	rebasedBoth := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "--detach", own)
+	g.git("merge", "-q", "--no-edit", nearby)
+	updated := g.git("rev-parse", "HEAD")
+	merged := g.amend("merge", "a change of the merge's own\n")
+
+	for _, c := range []struct {
+		name, there, here string
+		want              bool
+	}{
+		{"no branch here", own, "", true},
+		{"a commit only origin has", more, own, true},
+		{"a rebase onto a change next to the branch's", rebased, own, true},
+		{"a rebase of a commit and one that rewrites its line", rebasedBoth, rewritten, true},
+		{"a commit only here", own, more, false},
+		{"a revert here", own, reverted, false},
+		{"a revert here, and a rebase on origin of the change it undid", rebased, reverted, false},
+		{"the base merged in here", own, updated, false},
+		{"a merge here, with a change of its own", own, merged, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := replaces(g.repo, c.there, c.here); got != c.want {
+				t.Errorf("replaces = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 // forget drops commit from the clone, as in one on a machine that never had it.
 func forget(wt gitRepo, commit string) {
 	wt.t.Helper()

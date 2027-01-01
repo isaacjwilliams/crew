@@ -467,82 +467,31 @@ exit 1
 	return func() { <-done }
 }}
 
-// No session crew starts or resumes for a task while crew cleanup waits runs
-// in the worktree cleanup removes, and cleanup stops none: dispatch and
-// followup are held back until cleanup is done.
-func TestNoSessionStartsInTheWorktreeCleanupRemoves(t *testing.T) {
-	launches := []struct {
-		name   string
-		launch func(c *Crew, task Task) error
-	}{
-		{"crew dispatch", func(c *Crew, task Task) error {
-			return cmdDispatch(c, []string{"--force", testTask})
-		}},
-		{"a followup that resumes the worker", func(c *Crew, task Task) error {
-			_, err := c.followup(task, "crew followup", followupWith{note: "Carry on."})
-			return err
-		}},
-		{"a followup that starts a fresh worker", func(c *Crew, task Task) error {
-			_, err := c.followup(task, "crew followup", followupWith{fresh: true, note: "Carry on."})
-			return err
-		}},
-	}
+// Cleanup is about to remove the worktree, so a dispatch would start work in one
+// that goes.
+func TestDispatchIsHeldBackWhileCleanupWaits(t *testing.T) {
 	for _, w := range cleanupWaits {
-		for _, l := range launches {
-			t.Run(l.name+" "+w.name, func(t *testing.T) {
-				f := newTestCrew(t, w.tool)
-				task := f.task(t, "status: merged")
-				// A process stands in for each session claude starts, in the
-				// directory it runs in.
-				type standIn struct {
-					dir    string
-					exited <-chan struct{}
+		t.Run(w.name, func(t *testing.T) {
+			f := newTestCrew(t, w.tool)
+			task := f.task(t, "status: merged")
+			var dispatched error
+			joined := w.hold(t, f, f.worktree(), func() {
+				// Set back, so only cleanup holds the dispatch back.
+				if err := task.SetStatus(PROpen, "test"); err != nil {
+					t.Error(err)
 				}
-				var standIns []standIn
-				f.fakes.claude.StandIn = func(dir string) {
-					standIns = append(standIns, standIn{dir, startIn(t, dir, "exec /bin/sleep 60")})
-				}
-				var launched error
-				joined := w.hold(t, f, f.worktree(), func() {
-					// Set back, with its worker idle, so only cleanup holds the launch back.
-					if err := task.SetStatus(PROpen, "test"); err != nil {
-						t.Error(err)
-					}
-					f.fakes.change(func() {
-						if j := f.fakes.claude.job("w1"); j != nil {
-							j.State, j.Status, j.Open = "idle", "", false
-						}
-					})
-					other := f.another()
-					launched = l.launch(other, task)
-					other.unlock()
-				})
-
-				f.cleanupWith(t, testTask)
-				joined()
-				var held *exitError
-				if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; !errors.As(launched, &held) || held.code != exitNotYet || launched.Error() != want {
-					t.Errorf("%s while cleanup waited = %v, want it held back, saying %q", l.name, launched, want)
-				}
-				for _, s := range standIns {
-					select {
-					case <-s.exited:
-						t.Errorf("cleanup ended the session started in %s while it waited", s.dir)
-					default:
-						if !isDir(s.dir) {
-							t.Errorf("cleanup removed %s, where a session started while it waited runs", s.dir)
-						}
-					}
-				}
-				f.fakes.mu.Lock()
-				defer f.fakes.mu.Unlock()
-				for _, ran := range f.fakes.ran {
-					if job, ok := strings.CutPrefix(ran, "claude stop "); ok && job != "w1" {
-						t.Errorf("cleanup stopped job %s, which wasn't on record when it began", job)
-					}
-				}
+				other := f.another()
+				dispatched = cmdDispatch(other, []string{"--force", testTask})
+				other.unlock()
 			})
-		}
+
+			f.cleanupWith(t, testTask)
+			joined()
+			var held *exitError
+			if want := "another crew command is working in 001-task's worktree; this one can run once it's done"; !errors.As(dispatched, &held) || held.code != exitNotYet || dispatched.Error() != want {
+				t.Errorf("crew dispatch while cleanup waited = %v, want it held back, saying %q", dispatched, want)
+			}
+		})
 	}
 }
 

@@ -153,17 +153,6 @@ func (t Task) endGoAhead(s Status) error {
 	return t.Log(fmt.Sprintf("go-ahead (%s) ended: the task is %s now", g, s))
 }
 
-// canRecordStatus fails when SetStatus couldn't record a change of the task's
-// status: its records can't be read, in a ledger not yet migrated, say. A
-// command that changes the status after it resumes a worker asks it
-// first, so it never sends what it then can't record, and only warns if the
-// change fails all the same: the worker is running by then. A command that
-// changes nothing else returns SetStatus's error.
-func (t Task) canRecordStatus() error {
-	_, err := t.Records()
-	return err
-}
-
 // StatusHistory is the task's status changes, oldest first, each as a status
 // record. They're the records SetStatus wrote, and those crew migrate made from
 // the Log of a task older than them. A driven task's also come from its steps,

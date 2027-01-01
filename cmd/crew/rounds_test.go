@@ -1,12 +1,10 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -243,48 +241,10 @@ func (h *roundsHistory) tick(t *testing.T) {
 	}
 }
 
-// sendRounds sends the worker the rounds it hasn't had, as crew followup does once
-// it's free, and hands the PR over again, as the worker does once it has
-// addressed them, though it's busy again: the next rounds wait for it. It gives back the rounds it sent.
-func (h *roundsHistory) sendRounds(t *testing.T) []int {
+// landedOnce fails the test unless the task's rounds each have one record, under
+// their own number, and each of the user's comments is in one round.
+func (h *roundsHistory) landedOnce(t *testing.T) {
 	t.Helper()
-	if h.task.Get("review_rounds") == h.task.Get("last_round_sent") {
-		return nil
-	}
-	h.workers("done", false)
-	launches := len(h.fakes.claude.Launches)
-	if _, _, err := h.followupInProcess(t, h.task, followupWith{}); err != nil {
-		t.Fatalf("followup: %v", err)
-	}
-	h.fakes.claude.Jobs = []fakeJob{{ID: h.task.WorkerJob(), SessionID: h.task.Get("worker_session"), State: "working", Status: "busy", Open: true}}
-	h.synced(t, "status", string(PROpen))
-	var sent []int
-	for _, l := range h.fakes.claude.Launches[launches:] {
-		m := sentRounds.FindStringSubmatch(l[len(l)-1])
-		if m == nil {
-			t.Fatalf("the worker was sent %q, which names no rounds", l[len(l)-1])
-		}
-		for n := atoiOr0(m[1]); n <= atoiOr0(cmp.Or(m[2], m[1])); n++ {
-			sent = append(sent, n)
-		}
-	}
-	return sent
-}
-
-var sentRounds = regexp.MustCompile(`New review feedback is in rounds? ([0-9]+)(?: to ([0-9]+))? under`)
-
-// sentOnce fails the test unless the worker, which already had the first `had`
-// rounds, was sent the rest up to review_rounds, each once, and the task's
-// rounds each have one record, and each of the user's comments is in one round.
-func (h *roundsHistory) sentOnce(t *testing.T, sent []int, had int) {
-	t.Helper()
-	var want []int
-	for n := had + 1; n <= atoiOr0(h.task.Get("review_rounds")); n++ {
-		want = append(want, n)
-	}
-	if !slices.Equal(sent, want) {
-		t.Errorf("the worker was sent rounds %v, want %v", sent, want)
-	}
 	recordsMatchTheText(t, h.task)
 	rounds := map[string][]int{}
 	for _, r := range roundRecords(t, h.task) {
@@ -312,16 +272,16 @@ func holding(t *testing.T, task Task, holds func(*Round) bool) int {
 }
 
 // A run of any of the four commands that stops at any of its writes loses
-// nothing and sends nothing twice, whatever runs next: one of the four,
+// nothing and records nothing twice, whatever runs next: one of the four,
 // with a round of its own, or, with nothing new, crew tick or the same command
-// again; then crew tick, which reads what is new since. The worker is sent each
-// round once, under its own number, each round has its record, and each
-// comment is in one round. A run whose record didn't land says so.
+// again; then crew tick, which reads what is new since. Each round has its
+// record, under its own number, and each comment is in one round. A run whose
+// record didn't land says so.
 //
 // With nothing new after it, crew tick or the same command again writes the
 // stopped run's round, once. crew tick doesn't run crew review, so a review
 // request whose record didn't land waits for the user to ask again.
-func TestAStoppedRoundIsSentOnce(t *testing.T) {
+func TestAStoppedRoundLandsOnce(t *testing.T) {
 	const again = "the same command again"
 	type next struct {
 		name string
@@ -352,7 +312,6 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 				t.Run(fmt.Sprintf("crew %s stops at write %d of %d, then %s", stopped.command, write, writes, then.name), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						h := newRoundsHistory(t)
-						h.resumable(t, h.task)
 						// crew feedback has read the PR since its last change.
 						read := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 						h.synced(t, "feedback_since", read)
@@ -367,13 +326,10 @@ func TestAStoppedRoundIsSentOnce(t *testing.T) {
 						}
 
 						time.Sleep(time.Minute)
-						sent := h.sendRounds(t)
 						then.run(t, h, stopped)
-						sent = append(sent, h.sendRounds(t)...)
 						time.Sleep(time.Minute)
 						h.tick(t)
-						sent = append(sent, h.sendRounds(t)...)
-						h.sentOnce(t, sent, 0)
+						h.landedOnce(t)
 						if then.name != "crew tick" && then.name != again {
 							return
 						}
@@ -438,7 +394,6 @@ func TestARoundLeavesOutWhatEarlierRoundsHold(t *testing.T) {
 func TestAStoppedRoundIsWrittenAsItsPRMerges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
-		h.resumable(t, h.task)
 		h.stopAfterRecord(t, "review", testTask)
 		if h.task.Get("review_rounds") != "" {
 			t.Fatal("crew review wrote its round, though it stopped after recording it")
@@ -488,7 +443,6 @@ func roundsBy(t *testing.T, task Task) []string {
 func TestNewRoundsAreRecordedAfterMigratedOnes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
-		h.resumable(t, h.task)
 		h.writtenBeforeRecords(t)
 		if err := cmdMigrate(h.Crew, nil); err != nil {
 			t.Fatal(err)
@@ -520,20 +474,19 @@ func TestNewRoundsAreRecordedAfterMigratedOnes(t *testing.T) {
 		if want := []string{"round 7: 4"}; !slices.Equal(h.warned, want) {
 			t.Errorf("the MAX_REVIEW_ROUNDS warnings were %q, want %q", h.warned, want)
 		}
-		h.sentOnce(t, h.sendRounds(t), 2)
+		h.landedOnce(t)
 	})
 }
 
 // In a home upgraded to this crew whose ledger isn't migrated yet, the four
 // commands refuse, naming crew migrate, and write nothing, whether run by hand
 // or by crew tick. Once crew migrate has recorded the older rounds, crew tick
-// writes the rounds the commands held back, after them, the user asks for the
-// review again, and the worker is sent each new round once. crew-e2e.sh checks
-// that tick's other steps go on meanwhile.
-func TestRoundsHeldBackUntilMigrateAreSentOnce(t *testing.T) {
+// writes the rounds the commands held back, after them, and the user asks for the
+// review again. Each lands once. crew-e2e.sh checks that tick's other steps go on
+// meanwhile.
+func TestRoundsHeldBackUntilMigrateLandOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newRoundsHistory(t)
-		h.resumable(t, h.task)
 		h.writtenBeforeRecords(t)
 		h.setting(t, "MAX_CI_FIXES=2")
 		text := h.task.Section("## Review rounds")
@@ -557,15 +510,13 @@ func TestRoundsHeldBackUntilMigrateAreSentOnce(t *testing.T) {
 		time.Sleep(time.Minute)
 		h.tick(t)
 		h.mustRun(t, "review", testTask)
-		sent := h.sendRounds(t)
 		time.Sleep(time.Minute)
 		h.tick(t)
-		sent = append(sent, h.sendRounds(t)...)
 
 		want := []string{"1 by crew migrate", "2 by crew migrate", "3 by crew feedback", "4 by crew ci-fix", "5 by crew catch-up", "6 by crew review"}
 		if got := roundsBy(t, h.task); !slices.Equal(got, want) {
 			t.Errorf("the rounds recorded are %q, want %q", got, want)
 		}
-		h.sentOnce(t, sent, 2)
+		h.landedOnce(t)
 	})
 }

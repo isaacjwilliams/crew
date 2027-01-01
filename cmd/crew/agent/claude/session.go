@@ -33,7 +33,7 @@ const (
 // Cold says resuming a session idle that long, whose last request sent
 // contextTokens, would cost more than starting a fresh one: its cache has
 // gone, and its context is big enough that writing it again costs more.
-func Cold(idle time.Duration, contextTokens int) bool {
+func (a *Agent) Cold(idle time.Duration, contextTokens int) bool {
 	return idle > cacheLife && contextTokens >= coldContext
 }
 
@@ -58,10 +58,6 @@ func Fingerprint(args []string, files ...string) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
-
-// Cold is Claude Code's cache rule, as the agent interface asks for it. Until
-// crew starts sessions through the interface, it calls the function Cold.
-func (a *Agent) Cold(idle time.Duration, contextTokens int) bool { return Cold(idle, contextTokens) }
 
 // Fingerprint changes when crew's part of what a call of role loads changes:
 // its options, with CountedSettings in place of its settings when it has them,
