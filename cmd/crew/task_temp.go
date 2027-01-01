@@ -14,8 +14,8 @@ import (
 // temporary files in: ~/.cache/crew/<number>-<hash>. It's on disk, where /tmp is often
 // kept in memory. Tools make Unix sockets in it, whose whole path may have only
 // maxSocketPath bytes: headless Chrome adds 45 of its own. So the folder's path is short
-// however long the project's and the task's names are. It's the same in every crew process, whatever its
-// environment says and however CREW_HOME spells the home.
+// however long the project's and the task's names are. It's the same in every crew
+// process, whatever its environment says and however CREW_HOME spells the home.
 func tempDir(t Task) (string, error) {
 	file, err := canonical(t.Path)
 	if err != nil {
