@@ -91,6 +91,8 @@ func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
 	var atLimit, long claudeUsage
 	atLimit.Input, atLimit.Output, atLimit.CacheRead, atLimit.CacheWrite = 20_000, 1_000_000, 40_000, 40_000
 	atLimit.CacheWriteKept.OneHour = 20_000
+	overLimit := atLimit
+	overLimit.CacheWrite++
 	long.Input, long.Output, long.CacheRead, long.CacheWrite = 1_000_000, 1_000_000, 1_000_000, 2_000_000
 	long.CacheWriteKept.OneHour = 1_000_000
 	for _, c := range []struct {
@@ -105,9 +107,11 @@ func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
 		{"claude-sonnet-5-6", long, 2 + 10 + 0.1 + 2.5 + 4},
 		{"claude-sonnet-5-5", long, 2 + 10 + 0.1 + 2.5 + 4},
 		{"claude-fable-5-2", long, 8 + 40 + 0.2 + 10 + 16},
-		// Haiku charges more for a prompt over 100,000 tokens. atLimit's is exactly
-		// that many, so it pays the usual price.
+		// Haiku charges more for a prompt over 100,000 tokens, cached ones
+		// included. atLimit's is exactly that many, so it pays the usual price,
+		// and overLimit's is one more.
 		{"claude-haiku-5-5", atLimit, 0.002 + 0.5 + 0.0004 + 0.0025 + 0.004},
+		{"claude-haiku-5-5", overLimit, 0.01 + 2.5 + 0.002 + 0.012500625 + 0.02},
 		{"claude-haiku-5-5", long, 0.5 + 2.5 + 0.05 + 0.625 + 1},
 	} {
 		r, _ := rateOf(c.model, c.usage)
