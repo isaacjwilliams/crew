@@ -26,7 +26,8 @@ func Current(t *testing.T, pkg, dir string, stale Staleness, record func() error
 			if stale.Missing {
 				advice = "Record it"
 			}
-			return nil, fmt.Errorf("%s: %s\n%s, from the repo's root, with:\n  go test %s -run '^%s$' -record", dir, stale.Why, advice, pkg, t.Name())
+			return nil, fmt.Errorf("%s: %s\n%s, from the repo's root, with:\n  go test %s -run '^%s$' -record",
+				dir, stale.Why, advice, pkg, strings.ReplaceAll(t.Name(), "/", "$/^")) // go test matches each subtest's name on its own
 		}
 		withoutSession(t)
 		if err := record(); err != nil {

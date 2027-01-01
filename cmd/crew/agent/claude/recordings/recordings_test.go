@@ -2,13 +2,14 @@ package recordings
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 // everywhere is where the recordings are, from this package's directory.
-const everywhere = "../testdata/*"
+var everywhere = []string{"../testdata/*"}
 
 func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
 	dir := t.TempDir()
@@ -28,7 +29,7 @@ func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
 	*Record = true
 	read := false
 	t.Run("check", func(t *testing.T) {
-		Every(t, everywhere)
+		Every(t, everywhere...)
 		read = true
 	})
 	if read {
@@ -37,9 +38,10 @@ func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
 }
 
 // No recording holds what public takes out of a call's output: the account's
-// usage and details, and the UID in Claude Code's temp directory.
+// usage and details, the person's own plugins, and the UID in Claude Code's temp
+// directory.
 func TestRecordingsArePublic(t *testing.T) {
-	for dir, recorded := range Every(t, everywhere) {
+	for dir, recorded := range Every(t, everywhere...) {
 		for i, r := range recorded {
 			output, err := os.ReadFile(r.Output)
 			if err != nil {
@@ -67,6 +69,27 @@ Error: a line of stderr
 	got, err := public([]byte(output))
 	if err != nil || string(got) != want {
 		t.Errorf("got %v:\n%s\nwant:\n%s", err, got, want)
+	}
+}
+
+func TestPublicTakesOutThePersonsOwnPlugins(t *testing.T) {
+	const (
+		own     = `{"name":"cards","path":"/home/ana/.claude/plugins/cache/market/cards/0.1.0","source":"cards@market","version":"0.1.0"}`
+		builtin = `{"name":"agents-md","path":"builtin","source":"agents-md@builtin"}`
+		cases   = `{"name":"crew-plugin","path":"/tmp/case/plugins/crew-market/crew-plugin","source":"crew-plugin@crew-market"}`
+	)
+	for listed, want := range map[string]string{
+		own:                               "",
+		own + "," + own + "," + builtin:   builtin,
+		builtin + "," + own + "," + own:   builtin,
+		builtin + "," + own + "," + cases: builtin + "," + cases,
+		own + "," + cases + "," + own:     cases,
+	} {
+		line := `{"type":"system","subtype":"init","plugins":[%s],"view_mode":"default"}` + "\n"
+		got, err := public(fmt.Appendf(nil, line, listed))
+		if want := fmt.Sprintf(line, want); err != nil || string(got) != want {
+			t.Errorf("got %v:\n%s\nwant:\n%s", err, got, want)
+		}
 	}
 }
 

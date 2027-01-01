@@ -68,23 +68,25 @@ func Read(dir string) ([]Call, error) {
 	}
 }
 
-// Every is each recording whose directory matches pattern, by its directory,
-// whichever case it records. Under -record it skips t: a case's test may be
+// Every is each recording whose directory matches one of patterns, by its
+// directory, whichever case it records. Under -record it skips t: a case's test may be
 // about to make or remake its recording, so the recordings are read on a run
 // that records nothing.
-func Every(t *testing.T, pattern string) map[string][]Call {
+func Every(t *testing.T, patterns ...string) map[string][]Call {
 	t.Helper()
 	if *Record {
 		t.Skip("the recordings may be about to change: run without -record to check them")
 	}
-	dirs, err := filepath.Glob(pattern)
-	if err != nil || len(dirs) == 0 {
-		t.Fatalf("no recordings in %s: %v", pattern, err)
-	}
 	all := map[string][]Call{}
-	for _, dir := range dirs {
-		if all[dir], err = Read(dir); err != nil {
-			t.Fatal(err)
+	for _, pattern := range patterns {
+		dirs, err := filepath.Glob(pattern)
+		if err != nil || len(dirs) == 0 {
+			t.Fatalf("no recordings in %s: %v", pattern, err)
+		}
+		for _, dir := range dirs {
+			if all[dir], err = Read(dir); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	return all
@@ -174,9 +176,16 @@ var accountField = regexp.MustCompile(`,"(` + strings.Join(accountFields, "|") +
 // Its paths show up in a call's output wherever that output is mentioned.
 var userTemp = regexp.MustCompile(`/claude-[0-9]+/`)
 
+// ownPlugin is a plugin the person has installed, in an init line's list. Claude
+// Code lists them even for a call told to load none.
+var ownPlugin = func() *regexp.Regexp {
+	plugin := `\{"name":"[^"]*","path":"[^"]*/plugins/cache/[^"]*"[^{}]*\}`
+	return regexp.MustCompile("," + plugin + "|" + plugin + ",?")
+}()
+
 // public is a call's output without what tells of the account or the machine
 // that made it: rate_limit_event lines, which report the account's usage,
-// accountFields, and the UID in userTemp's paths. It refuses output still
+// accountFields, the person's own plugins, and the UID in userTemp's paths. It refuses output still
 // naming rate_limit_event or an account field once they're taken out, as it
 // would if Claude Code wrote them some other way.
 func public(output []byte) ([]byte, error) {
@@ -187,6 +196,7 @@ func public(output []byte) ([]byte, error) {
 			continue
 		}
 		line = accountField.ReplaceAll(line, nil)
+		line = ownPlugin.ReplaceAll(line, nil)
 		kept = append(kept, userTemp.ReplaceAll(line, []byte("/claude-<uid>/"))...)
 	}
 	for _, s := range append([]string{"rate_limit_event"}, accountFields...) {
