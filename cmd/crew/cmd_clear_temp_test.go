@@ -38,7 +38,7 @@ func leavesTemp(t *testing.T, task Task) tempLeft {
 		temp:     temp,
 		evidence: filepath.Dir(saveEvidence(t, task, "shot.png", "png")),
 		running: map[string]<-chan struct{}{
-			"working in its temp folder":                        startIn(t, temp, "exec /bin/sleep 60"),
+			"working in its temp folder":                        startIn(t, temp, "exec "+sleepPath+" 60"),
 			"working elsewhere, with its temp folder as TMPDIR": startWithTemp(t, temp),
 		},
 	}
@@ -47,7 +47,7 @@ func leavesTemp(t *testing.T, task Task) tempLeft {
 // startWithTemp is startIn for a process that works elsewhere, and has temp as its TMPDIR.
 func startWithTemp(t *testing.T, temp string) <-chan struct{} {
 	t.Helper()
-	return startIn(t, t.TempDir(), "TMPDIR='"+temp+"' exec /bin/sleep 60")
+	return startIn(t, t.TempDir(), "TMPDIR='"+temp+"' exec "+sleepPath+" 60")
 }
 
 // wantGone checks that nothing of it is left.
