@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -46,21 +47,19 @@ type failedAfterCommit struct{ error }
 // unstages the ledger, so a commit made by hand in the home takes nothing crew
 // couldn't commit. Call it with the ledger lock held: no other crew command commits
 // meanwhile, so a HEAD that moves is this commit.
-//
-// Nearly every call has something to commit, and git add names what it stages. So
-// commitLedger asks git whether anything changed only when git add names nothing, or
-// when the commit fails: a change left staged and then undone is named, yet leaves
-// nothing to commit.
 func (c *Crew) commitLedger(msg string) error {
-	head, err := ownRepoHead(c.Home)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errHomeRepo, err)
-	}
 	var paths []string
 	for _, p := range statePaths {
 		if _, err := os.Stat(c.path(p)); err == nil {
 			paths = append(paths, p)
 		}
+	}
+	head, sure := c.sureToCommit(paths)
+	if !sure {
+		if err := ownRepo(c.Home); err != nil {
+			return fmt.Errorf("%w: %w", errHomeRepo, err)
+		}
+		head = c.head()
 	}
 	if len(paths) == 0 {
 		return nil
@@ -72,28 +71,64 @@ func (c *Crew) commitLedger(msg string) error {
 		}
 		return nil
 	}
-	nothingToCommit := func() bool { return gitOnLedger("diff", "--cached", "--quiet") == nil }
-	staged, err := git(c.Home, slices.Concat([]string{"add", "-A", "--verbose", "--"}, paths)...)
+	if err := gitOnLedger("add", "-A"); err != nil {
+		return err
+	}
+	// git commit would run the home's pre-commit hook even with nothing to commit.
+	if !sure && gitOnLedger("diff", "--cached", "--quiet") == nil {
+		return nil
+	}
+	if err := gitOnLedger("commit", "-qm", msg); err != nil {
+		if now := c.head(); now != "" && now != head {
+			return failedAfterCommit{err}
+		}
+		return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+	}
+	c.pushSoon()
+	return nil
+}
+
+// sureToCommit reports whether one git status shows all that commitLedger checks
+// before it commits, and then the commit HEAD names: the home is its own repo, and
+// the ledger has new or modified files, with nothing staged yet, so staging them
+// leaves something to commit. Nearly every ledger commit is such a one. False means
+// only that commitLedger has to check for itself.
+//
+// git status doesn't say which work tree it read, so this takes that from git's
+// trace of its setup. A git that traced it in other words would make this false.
+func (c *Crew) sureToCommit(paths []string) (head string, sure bool) {
+	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=normal",
+		"--ignore-submodules=dirty", "--"}, paths)
+	cmd := exec.Command("git", append([]string{"-C", c.Home}, args...)...)
+	var trace strings.Builder
+	cmd.Env, cmd.Stderr = append(os.Environ(), "GIT_TRACE_SETUP=2"), &trace // 2 is stderr
+	out, err := outputWithin(cmd, gitLimitOf(args))
 	if err != nil {
-		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(stderrOf(err)))
+		return "", false
 	}
-	// Without this, git commit would run the home's pre-commit hook for nothing.
-	if staged == "" && nothingToCommit() {
-		return nil
+	home, err := filepath.EvalSymlinks(c.Home)
+	if err != nil || !strings.Contains(trace.String(), " setup: worktree: "+home+"\n") {
+		return "", false
 	}
-	err = gitOnLedger("commit", "-qm", msg)
-	if err == nil {
-		c.pushSoon()
-		return nil
+	for line := range strings.Lines(string(out)) {
+		switch {
+		case strings.HasPrefix(line, "# branch.oid "):
+			head = strings.TrimSpace(strings.TrimPrefix(line, "# branch.oid "))
+		case strings.HasPrefix(line, "# "):
+		case strings.HasPrefix(line, "? "), strings.HasPrefix(line, "1 .M "): // new, and modified but not staged
+			sure = true
+		default:
+			return "", false
+		}
 	}
-	// Read again only for HEAD. One that can't be read doesn't show that git committed.
-	if now, unread := ownRepoHead(c.Home); unread == nil && now != "" && now != head {
-		return failedAfterCommit{err}
-	}
-	if nothingToCommit() {
-		return nil
-	}
-	return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+	return head, sure
+}
+
+// head is the commit the home's HEAD names, or "" when there's none yet or git can't
+// read it.
+func (c *Crew) head() string {
+	head, _ := git(c.Home, "rev-parse", "-q", "--verify", "HEAD")
+	return head
 }
 
 // ledgerPushed reports whether origin has every ledger commit this machine has.

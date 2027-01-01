@@ -169,7 +169,8 @@ func TestCommitLedgerCommitsWhatACrewLeftStaged(t *testing.T) {
 	}
 }
 
-// A change left staged and then undone stages something, yet leaves nothing to commit.
+// A change left staged and then undone stages something, yet leaves nothing to commit,
+// so the home's hook, which could take long, doesn't run.
 func TestCommitLedgerMakesNoCommitWhenAStagedChangeWasUndone(t *testing.T) {
 	f := newTestCrew(t, "git")
 	home := gitRepo{t, f.Home}
@@ -179,9 +180,12 @@ func TestCommitLedgerMakesNoCommitWhenAStagedChangeWasUndone(t *testing.T) {
 	if err := os.Remove(f.path("projects", "p", "memory.md")); err != nil {
 		t.Fatal(err)
 	}
-	gitHook(t, f.Home, "pre-commit", "exit 1")
+	gitHook(t, f.Home, "pre-commit", ">hook-ran")
 	if err := f.commitLedger("nothing"); err != nil {
 		t.Errorf("commitLedger = %v, want no error when nothing changed", err)
+	}
+	if exists(f.path("hook-ran")) {
+		t.Error("the home's pre-commit hook ran, though there was nothing to commit")
 	}
 	if got := home.git("rev-parse", "HEAD"); got != before {
 		t.Errorf("commitLedger committed %s, though nothing changed", got)
