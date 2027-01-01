@@ -513,12 +513,11 @@ Anthropic's API rates`
 }
 
 // A session's spend counts once, per model, and each of its calls is charged its
-// own, though the agent reports the session's totals. A call that didn't exit is in
-// none of them, and may send more after its last return, so it's charged what its
-// transcript holds. The next call's record also holds one that exited and reported
-// no totals, and what a person who went on with the session spent in between. So it
-// may when another driver ended a call that had just returned. That next call is
-// then charged what its transcript holds too, and the one after it its record.
+// own, though the agent reports the session's totals. A call that didn't exit may
+// send more after its last return, and one that reported no totals has no spend on
+// record, so each is charged what its transcript holds. So is the call after it, or
+// after a person went on with the session: its record may hold that spend too. The
+// one after that is charged its record.
 func TestCostsCountAResumedSessionOnce(t *testing.T) {
 	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
 	type source string
@@ -550,12 +549,12 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 		"the second of three killed partway": {step: worker.AddressingObserver{}, calls: []sessionCall{
 			ranAnAgent(foundOne),
 			{outcome: agenttest.Exits(), killed: true, charged: itsTranscript},
-			asked,
+			askedToo,
 		}},
 		"the second of three stopped after a turn had ended": {step: worker.AddressingObserver{}, calls: []sessionCall{
 			ranAnAgent(foundOne),
 			{outcome: agenttest.ReturnsThenDies(foundNone), returns: foundNone, killed: true, charged: itsTranscript},
-			asked,
+			askedToo,
 		}},
 		"the second of three exited and reported no totals": {step: worker.AddressingObserver{}, calls: []sessionCall{
 			ranAnAgent(foundOne),
@@ -731,6 +730,55 @@ func spendLine(model string, at time.Time, s agent.Spend) string {
 func atListPrice(model string, s agent.Spend) agent.Spend {
 	s.Dollars = apiRates[model].usual.dollars(claudeUsage{Input: s.Input, Output: s.Output})
 	return s
+}
+
+// The next call's record may hold what an earlier record leaves out: a call Claude
+// Code saved the spend of as it was ended, one that reported no totals, or a
+// person's use. That counts once, even when the next call sent nothing itself.
+func TestCostsCountOnceWhatTheNextRecordAlsoHolds(t *testing.T) {
+	const opus = "claude-opus-5-5"
+	type spent struct{ first, person, next float64 }
+	for name, c := range map[string]struct {
+		onRecord   float64 // what the first call's record says it spent
+		stopped    bool    // the first call
+		nextRecord float64
+		sent       spent
+	}{
+		"a call that died with nothing on record":  {stopped: true, nextRecord: 30, sent: spent{first: 20, next: 10}},
+		"a call stopped once it had returned":      {onRecord: 20, stopped: true, nextRecord: 30, sent: spent{first: 20, next: 10}},
+		"a silent call, and the next sent nothing": {nextRecord: 20, sent: spent{first: 20}},
+		"a person, and the next call sent nothing": {onRecord: 20, nextRecord: 7, sent: spent{first: 20, person: 7}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.movedAt(t, task, costsDay(t, "2026-11-16 08:00"), "dispatch", worker.Implementing{})
+			first := called("2026-11-16 09:00", worker.Implementing{}, "s", map[string]float64{opus: c.onRecord})
+			first.stopped = c.stopped
+			ran(t, task, first, called("2026-11-16 10:00", worker.AddressingObserver{}, "s", map[string]float64{opus: c.nextRecord}))
+			var lines []string
+			for at, dollars := range map[string]float64{"09:05": c.sent.first, "09:30": c.sent.person, "10:05": c.sent.next} {
+				if dollars > 0 {
+					lines = append(lines, dollarsLine(at, costsDay(t, "2026-11-16 "+at), dollars, `{"type":"text"}`))
+				}
+			}
+			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/s.jsonl", lines...)
+			owners, err := f.spendOwners()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts, err := scanSpend(claudeTranscripts(), owners)
+			if err != nil {
+				t.Fatal(err)
+			}
+			day := costsDay(t, "2026-11-16 00:00")
+			r := costs(t, ts, owners.tasks, nil, day, day)
+			got := spent{r.steps["Implementing"], r.steps[stepWorktree], r.steps["Addressing observer"]}
+			if got != c.sent || r.total != c.sent.first+c.sent.person+c.sent.next {
+				t.Errorf("charged %+v, $%g in all, want %+v", got, r.total, c.sent)
+			}
+		})
+	}
 }
 
 // A record has no dollars for a model Claude Code can't price. When it may hold an

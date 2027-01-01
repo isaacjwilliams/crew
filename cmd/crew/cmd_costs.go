@@ -411,34 +411,28 @@ func (c *scannedCall) sentMessage(m *message) {
 // oldest first, so the session's spend counts once.
 //
 // An agent reports its session's totals as a call ends, and the call's record
-// holds those less what the records before it hold (spentAlone). So when the
-// session spent something that no record holds, the next record may hold it beside
-// its own call's spend. Nothing says how much of that record is the call's, so the
-// call is charged what its transcript says.
+// holds those less what the records before it hold (spentAlone). So a record may
+// also hold what the session spent before the call that no earlier record does.
+// Nothing says how much of it is the call's, so the call is charged what its
+// transcript says, even if that's nothing. Without the session's transcript, the
+// records are all there is.
 func shareSpend(session []*scannedCall) {
-	unrecorded := false // whether the next record may hold more than its own call's spend
+	transcriptHere := slices.ContainsFunc(session, func(c *scannedCall) bool {
+		return len(c.inTranscripts.Models) > 0 || c.afterOtherUse
+	})
+	mayHoldMore := false // whether the next record may hold more than its own call's spend
 	for _, call := range session {
-		unrecorded = unrecorded || call.afterOtherUse
-		// A stopped call's record may be short.
-		whole := call.ended().Exited && !call.recordsNothing()
-		call.charged = call.inTranscripts
-		if whole && !unrecorded || len(call.inTranscripts.Models) == 0 {
+		mayHoldMore = mayHoldMore || call.afterOtherUse
+		// A record with no usage leaves the call's spend to the next one. So may that
+		// of a call that didn't exit: Claude Code can save what it spent as it's ended.
+		whole := call.ended().Exited && call.ended().Usage.Total().Tokens() > 0
+		if whole && !mayHoldMore || !transcriptHere {
 			call.charged = call.ended().Usage
+		} else {
+			call.charged = call.inTranscripts
 		}
-		unrecorded = !whole && (unrecorded || call.mayBeInNextRecord())
+		mayHoldMore = !whole
 	}
-}
-
-// recordsNothing is whether the call's record says nothing of what it spent, or
-// it has none.
-func (c *scannedCall) recordsNothing() bool { return c.ended().Usage.Total().Tokens() == 0 }
-
-// mayBeInNextRecord is whether the session's next record may hold what the call
-// spent: its own holds nothing, and the call exited, or may have. Nobody knows
-// whether one did that another driver ended. The agent's totals leave out a call
-// that crew stopped before it exited.
-func (c *scannedCall) mayBeInNextRecord() bool {
-	return c.recordsNothing() && (c.ended().Exited || c.ended().leftByItsDriver())
 }
 
 // charges are what the call spent, all at the time it was last active, so a call
