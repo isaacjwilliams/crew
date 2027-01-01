@@ -136,6 +136,7 @@ func TestWhereTheUnreadCommitsAreNamed(t *testing.T) {
 // findings or failed checks, and of why review didn't settle. What they're told stays
 // true through all that follows, wherever the project's settings have crew tell them.
 func TestTheUserIsToldOfTheCommitsNoReviewRead(t *testing.T) {
+	t.Parallel()
 	const (
 		theseAfter1 = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n"
 		fix1        = "- <Fix 1> — [must fix] It crashes"
@@ -333,6 +334,7 @@ func TestTheDiagnosisIsToldWhenNoFixIsListed(t *testing.T) {
 // A project whose summaries are to name the fixes gets none when the only review ran
 // before the driver, so the lead hears of them.
 func TestTheLeadHearsOfUnreadCommitsNoSummaryNames(t *testing.T) {
+	t.Parallel()
 	f, task, wt := unreviewedTask(t, "1")
 	s := noteSettings[reposWithSummary]
 	f.tells(t, s.settings)
@@ -377,6 +379,7 @@ func TestARebaseLeavesTheUnreadCommitsNamedBySubject(t *testing.T) {
 // a conflict with the base is settled: by a merge, which isn't named itself, or by a
 // rebase that changes what the branch's commits do.
 func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
+	t.Parallel()
 	s := noteSettings[crewsWithSummary]
 	const unread = "No automated review has read this commit as it is now. Review 1 was the last one to finish."
 	meanwhile := func(wt gitRepo, file, text string) func() string {
@@ -420,6 +423,7 @@ func TestACommitMadeWhileAReviewRunsIsNamedAfterAConflict(t *testing.T) {
 // What's unread is what the branch holds that no review read, less what was made for CI
 // or for comments. crew says so when it doesn't know what a review read.
 func TestUnreadIn(t *testing.T) {
+	t.Parallel()
 	const (
 		unread  = "No automated review has read this commit as it is now. Review 1 was the last one to finish.\n\n- <Fix 1>"
 		unknown = "Whether automated review has read %s of this PR isn't known: the record of review 1 doesn't say what it read."

@@ -199,6 +199,7 @@ func TestATakenNoteThatCantGoOnRecord(t *testing.T) {
 // whether the call took it in. The next call is told it once more, whatever the dead
 // call's output shows.
 func TestANoteInThePromptOfACallLeftByItsDriver(t *testing.T) {
+	t.Parallel()
 	step := worker.AddressingObserver{}
 	for name, c := range map[string]struct {
 		first agenttest.Outcome
@@ -373,6 +374,7 @@ func TestANoteThatComesAsTheCallReturns(t *testing.T) {
 // While a side call runs, no note reaches it, nor stops it: it returns as it would have.
 // No side call after it is told the note either, and the worker's next call is, once.
 func TestANoteWhileASideCallRuns(t *testing.T) {
+	t.Parallel()
 	// Each gives a task at a side call's step, and what its calls return up to the worker's.
 	sideCalls := map[string]func(t *testing.T) (f testCrew, task Task, at string, returns []string){
 		"a reviewer's": func(t *testing.T) (testCrew, Task, string, []string) {
@@ -670,6 +672,7 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 
 // A note that no call has taken in by the hand-over starts a round after it, once.
 func TestANoteThatWaitsAtTheHandOverStartsARound(t *testing.T) {
+	t.Parallel()
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	f.enter(t, task, worker.HandingOver{})

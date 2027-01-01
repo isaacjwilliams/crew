@@ -337,6 +337,7 @@ func TestTheLiveViewsTopLine(t *testing.T) {
 // With no call running, the view ends with how the last one ended and what the
 // task waits on.
 func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
+	t.Parallel()
 	returned := &CallEnded{Outcome: callReturned, Result: theReturn}
 	lifts := inAnHour()
 	for name, c := range map[string]struct {

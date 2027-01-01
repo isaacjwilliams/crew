@@ -94,6 +94,7 @@ func TestOwnCommitsLeaveOutAMergeThatOnlyBringsInTheBase(t *testing.T) {
 // Each case changes a plan crew takes into one it refuses, and gives the
 // reasons.
 func TestDriverRefusesASplitPlan(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]func(p *worker.SplitPlan, made []worker.Commit, base worker.Commit) []string{
 		"one piece": func(p *worker.SplitPlan, made []worker.Commit, _ worker.Commit) []string {
 			p.Pieces = p.Pieces[:1]
@@ -186,6 +187,7 @@ func proposed(t *testing.T, fields ...string) (testCrew, Task, Item) {
 // commit's subject. It waits on whoever leads the task's goal, or on the user,
 // and until it's answered no call starts.
 func TestDriverAsksWhetherToSplit(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		fields    []string
 		waitsOn   string

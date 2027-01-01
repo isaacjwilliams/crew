@@ -712,6 +712,7 @@ func swapReading[S worker.Step](f testCrew, of func(S) reading) {
 // A worker call resumes the session, but a repair that puts the task at another
 // step gives that step's own prompt: the session hasn't had it.
 func TestDriverGivesARepairedStepItsOwnPrompt(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	swapReading(f, func(s worker.AddressingSecurity) reading { // its own reading is still to come
 		return readAs(func(r worker.SecurityAddressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
@@ -850,6 +851,7 @@ type resolution interface {
 // step's own base check found the conflict. After a fix, or another step's
 // conflict, the task comes to it anew.
 func TestAnswersToldToGatheringEvidence(t *testing.T) {
+	t.Parallel()
 	step := worker.GatheringEvidence{}
 	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
 	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {

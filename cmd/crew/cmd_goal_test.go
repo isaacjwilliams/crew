@@ -382,6 +382,7 @@ func TestGoalLeftAsItIsWhileItsLeadWontStop(t *testing.T) {
 // goal done and goal abandon end what the goal lead left running in its checkout, which
 // outlives its process.
 func TestAFinishedGoalLeavesNothingRunningInItsCheckout(t *testing.T) {
+	t.Parallel()
 	for name, retire := range map[string]func(*Crew, Goal) error{"done": (*Crew).goalDone, "abandon": (*Crew).goalAbandon} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")

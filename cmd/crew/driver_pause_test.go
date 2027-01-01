@@ -131,6 +131,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 // A return kept while its work waited on GitHub waits for a paused project's resume too,
 // since its work may change the PR. Then it makes its move, with no new call for its step.
 func TestAKeptReturnWaitsForItsProjectsResume(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
 	f.openingPRDoes(listsPRs)
@@ -313,6 +314,7 @@ func TestACallThatWrapsUpAfterItsDriverDiedIsCutShort(t *testing.T) {
 // Once the project is resumed, an order of the pause's that comes late neither ends the
 // call nor tells it to wrap up.
 func TestAPauseOfAResumedProjectLeavesTheCallAlone(t *testing.T) {
+	t.Parallel()
 	step := worker.AddressingObserver{}
 	for _, do := range []string{doWrapUp, doPause} {
 		t.Run(do, func(t *testing.T) {

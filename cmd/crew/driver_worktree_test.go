@@ -148,6 +148,7 @@ func TestIsWorktree(t *testing.T) {
 // A task that moved here carries on in a worktree made here, on its branch as
 // origin has it, or started over from its base when origin has none of it.
 func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
+	t.Parallel()
 	inStep := func(t *testing.T, f testCrew) Task { return f.taskAt(t, worker.AddressingObserver{}) }
 	for name, c := range map[string]struct {
 		task       func(t *testing.T, f testCrew) Task
@@ -203,6 +204,7 @@ func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {
 // Where only the folder is gone, the branch here and origin's both keep every
 // commit. Two that went different ways wait for a person.
 func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
+	t.Parallel()
 	inStep := func(t *testing.T, f testCrew) Task { return f.taskAt(t, worker.AddressingObserver{}) }
 	// Where a branch was before the driver ran.
 	const oursWas, originsWas, noBranch = "ours", "origin's", "none"
@@ -258,6 +260,7 @@ func TestDriverMakesAMissingWorktreeOnTheBranchHere(t *testing.T) {
 // A restack crew was stopped in on another machine is work for the driver here, though
 // the task rests: it gets the task its worktree and its branch, and finishes the restack.
 func TestARestingTaskThatMovedHereFinishesItsStoppedRestack(t *testing.T) {
+	t.Parallel()
 	for name, moves := range map[string]func(f testCrew, t *testing.T, task Task){
 		"with no branch or worktree here": testCrew.movesHere,
 		"with the worktree it left here on no branch": func(f testCrew, t *testing.T, task Task) {
@@ -283,6 +286,7 @@ func TestARestingTaskThatMovedHereFinishesItsStoppedRestack(t *testing.T) {
 // A task that moved here while it rested gets its worktree with the first move
 // it has to make, and none before.
 func TestARestingTaskThatMovedHereGetsItsWorktreeWithItsNextMove(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		task func(t *testing.T) (testCrew, Task)
 		due  func(t *testing.T, f testCrew, task Task)
@@ -531,6 +535,7 @@ func TestDriverWaitsForAWorktreeItCantMake(t *testing.T) {
 // A driver killed while the worktree's setup ran leaves the folder. The next
 // driver makes it again, whichever folder the task names.
 func TestDriverMakesAgainAWorktreeItWasStoppedMaking(t *testing.T) {
+	t.Parallel()
 	for name, names := range map[string]func(f testCrew) string{
 		"the task moved here":          func(testCrew) string { return theirFolder },
 		"it had its own here":          testCrew.worktree,
@@ -636,6 +641,7 @@ func TestDriverMakesNoWorktreeForATaskThatsOver(t *testing.T) {
 // A finished worktree on this machine is the task's, uncommitted changes and
 // all, even when the task's record names the folder of a machine it was on since.
 func TestDriverLeavesAWorktreeThatsHereAsItIs(t *testing.T) {
+	t.Parallel()
 	for name, names := range map[string]func(f testCrew) string{
 		"it never moved":                       testCrew.worktree,
 		"it moved to another machine and back": func(testCrew) string { return theirFolder },
@@ -670,6 +676,7 @@ func TestDriverLeavesAWorktreeThatsHereAsItIs(t *testing.T) {
 // The return of a call whose worktree has gone since is held to the commits on
 // the branch, so the worktree comes back before the return is taken.
 func TestDriverMakesTheWorktreeBeforeItTakesAReturnAnotherLeft(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.enter(t, implemented(t, f.task(t)), worker.Exhaling{})
 	f.leaveAReturnedCall(t, task, takingTurns(t, func() string {

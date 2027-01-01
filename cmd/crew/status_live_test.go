@@ -1089,6 +1089,7 @@ func screenRows(t *testing.T, m *liveStatus, screen []string) map[string]string 
 // A PR that can merge now is marked apart from one that can't yet, with colour
 // and without it.
 func TestLiveStatusMarksWhatWaitsOnTheUser(t *testing.T) {
+	t.Parallel()
 	r := markedReport(t)
 	m := liveOn(r)
 	openAll(m)
@@ -1678,6 +1679,7 @@ func (m *beatCounter) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // A live view gets its beats as time passes, with no key pressed.
 func TestRunViewBeatsAsTimePasses(t *testing.T) {
+	t.Parallel()
 	limit, cancel := context.WithTimeout(t.Context(), 10*beatEvery)
 	defer cancel()
 	m := &beatCounter{}
@@ -2343,6 +2345,7 @@ func TestLiveStatusWheelShowsEveryRowOnTheWay(t *testing.T) {
 }
 
 func TestLiveStatusWheelNeverMovesTheScreenAgainstItsTurn(t *testing.T) {
+	t.Parallel()
 	r := variedReport(t)
 	for _, size := range []tea.WindowSizeMsg{{Width: 24, Height: 5}, {Width: 24, Height: 7}, {Width: 40, Height: 6}, {Width: 60, Height: 5}} {
 		for turns := 0; turns < 10; turns++ {
@@ -2578,6 +2581,7 @@ func growingNotes(key string) replacing {
 }
 
 func TestLiveStatusReportNeverMovesTheScreen(t *testing.T) {
+	t.Parallel()
 	for name, size := range mouseLayouts {
 		for _, place := range []string{"above", "on", "below"} {
 			for _, change := range []string{"nothing", "adds a line above the screen", "adds a line between the highlight and the screen", "grows the highlight's notes", "removes the highlight", "removes a line on the screen"} {
@@ -2678,6 +2682,7 @@ func TestLiveStatusShowsALineThatShrinksUnderTheScreen(t *testing.T) {
 }
 
 func TestLiveStatusUpAndDownShowALineWithNoRowOnScreen(t *testing.T) {
+	t.Parallel()
 	for name, size := range mouseLayouts {
 		for _, by := range []int{1, -1} {
 			for cursor := range 12 {

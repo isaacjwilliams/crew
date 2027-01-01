@@ -129,6 +129,7 @@ func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
 // crew pushed the commits origin lacked. Each case readies the worktree and
 // says what the agent does; the driver then runs the task to its exit.
 func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		step  worker.Step
 		ready func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent
@@ -185,6 +186,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 // While a conflict is unsettled, origin gets the work from before it, and nothing a call
 // has done since. A branch someone rewrote on origin meanwhile stays as it is.
 func TestDriverPushesOnlyTheWorkFromBeforeAnUnsettledConflict(t *testing.T) {
+	t.Parallel()
 	resolving := func(was string) worker.Resolving {
 		return worker.Resolving{Conflict: worker.Conflict{Was: worker.Commit(was)}, Then: worker.Observing{}}
 	}
@@ -343,6 +345,7 @@ func TestDriverMovesNoBranchUnderACallAnotherLeft(t *testing.T) {
 // A push origin refuses holds up no move, and goes in drive.log; the next
 // driver pushes once origin takes pushes.
 func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	f.uncheckedSplits()
 	task := f.taskAt(t, worker.ProposingSplit{})
@@ -375,6 +378,7 @@ func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
 // A driver that runs several steps on end pushes what each one made once origin takes
 // pushes again, by the end of the step under way.
 func TestDriverPushesBetweenItsSteps(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	f.set(t, task, "base_sha", f.tipOf(t, "main"))
@@ -430,6 +434,7 @@ func lastStep(t *testing.T, task Task) string {
 // origin's branch holds every commit the branch here has, so crew fast-forwards
 // rather than push over origin's.
 func TestDriverTakesBackCommitsTheBranchDropped(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.WithUser{})
 	wt := gitRepo{t, task.Worktree()}
@@ -454,6 +459,7 @@ func TestDriverTakesBackCommitsTheBranchDropped(t *testing.T) {
 // come here, and the worktree with them, whether or not a fetch here has seen
 // them already.
 func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
+	t.Parallel()
 	for name, fetched := range map[string]bool{"not yet fetched here": false, "fetched here": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -479,6 +485,7 @@ func TestDriverTakesCommitsPushedOnTopOfItsBranch(t *testing.T) {
 // Whatever the user's git config asks of git merge, moving the branch up brings
 // all of the commit's changes, and leaves uncommitted ones in its way alone.
 func TestMoveUpIgnoresTheUsersMergeConfig(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		key, value  string
 		uncommitted string // what a.txt holds, when it's in the way
@@ -558,6 +565,7 @@ func TestPushCommitGoesToTheBranchItWasMadeFor(t *testing.T) {
 // Only a merge pushed from this clone is crew's own: not one GitHub made, nor a
 // commit that isn't a merge.
 func TestMergePushedHere(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		push func(t *testing.T, f testCrew, wt gitRepo)
 		want bool
@@ -589,6 +597,7 @@ func TestMergePushedHere(t *testing.T) {
 // steps that don't need origin go on. Each case readies the branch here, after
 // it pushed a commit and another clone pushed one on top.
 func TestDriverNeverPushesPastSomeoneElsesCommits(t *testing.T) {
+	t.Parallel()
 	for name, ready := range map[string]func(wt gitRepo){
 		"not yet fetched here": func(wt gitRepo) {
 			wt.commit("ours", "ours.txt", "ours")
@@ -692,6 +701,7 @@ const cantRunReviewing = "crew can't run " + testTask + "'s step reviewing yet"
 // step's work, and readies what it needs to fail, returning how to put it
 // right.
 func TestStepWorkWaitsOnOrigin(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		work  func(driver) error
 		ready func(t *testing.T, f testCrew, wt gitRepo) (putRight func())
@@ -791,6 +801,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 // stops the task meanwhile and releases it. It needs no checkout, so it's taken
 // wherever the worktree is by then.
 func TestDriverTakesAKeptReturnAfterAStop(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
 	f.openingPRDoes(listsPRs)

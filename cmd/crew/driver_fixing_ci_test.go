@@ -127,6 +127,7 @@ var fixedMoves = []string{"CIRed", "Explained", "RefusedEvidence", "AllHeldNoPR"
 // evidence is gathered again on the fix, and the task is handed over with no
 // review. The round counts toward MAX_CI_FIXES.
 func TestRedCITheBranchCausedIsFixed(t *testing.T) {
+	t.Parallel()
 	f, task, wt, red := redTask(t)
 	turns, fix := fixesRedCI(wt, red)
 	started := f.driveTurns(t, task, takingTurns(t, turns...))
@@ -170,6 +171,7 @@ var explainedMoves = []string{"CIRed", "Explained", moveHandedOver}
 // has already. crew comments once they've all finished, with no second call, and
 // the round doesn't count.
 func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
+	t.Parallel()
 	lint := ciRun{ID: 8, Workflow: "lint", Attempt: 1, Status: "completed", Conclusion: "failure"}
 	rerun := lint
 	rerun.Attempt = 2
@@ -220,6 +222,7 @@ func TestRedCITheBranchDidntCauseIsRerunOnce(t *testing.T) {
 // says how the rerun went, however many runs the newer commits have. A run that
 // goes red there later isn't rerun.
 func TestARerunIsToldThoughTheBranchMovedOn(t *testing.T) {
+	t.Parallel()
 	f, task, wt, red := redTask(t)
 	a := takingTurns(t, explains(flakyOn(red)))
 	f.driveTurns(t, task, a)
@@ -300,6 +303,7 @@ func TestCrewAsksForARerunOnce(t *testing.T) {
 // GitHub has rerunShows to list a rerun from when a later driver finds it doesn't.
 // The request's own record says nothing of that: recording it may have taken long.
 func TestHowLongGitHubHasToListARerun(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		unlisted bool // what the last record says
 		ago      time.Duration
@@ -324,6 +328,7 @@ func TestHowLongGitHubHasToListARerun(t *testing.T) {
 // first, then the runs, or newer commits, and what the call adds of CI that runs
 // elsewhere. A red run on a commit the branch has moved on from isn't rerun.
 func TestDoneAboutCITheBranchDidntCause(t *testing.T) {
+	t.Parallel()
 	const notCaused = "Nothing in this PR caused it"
 	red := []ciRun{{ID: 7, Workflow: "suites", Attempt: 1, Status: "completed", Conclusion: "failure"}}
 	rerun := []ciRun{{ID: 7, Workflow: "suites", Attempt: 2, Status: "completed", Conclusion: "failure"}}
@@ -403,6 +408,7 @@ func TestRerunsTold(t *testing.T) {
 // runs are red. Once a call has returned, its return is kept, and crew asks for the
 // rerun, comments and records the cause later, with no second call.
 func TestRedCIWaitsForGitHub(t *testing.T) {
+	t.Parallel()
 	f, task, _, red := redTask(t)
 	down := func(down bool) { f.fakes.change(func() { f.fakes.gh.Down = down }) }
 	a := takingTurns(t, func() string {
@@ -443,6 +449,7 @@ func TestRedCIWaitsForGitHub(t *testing.T) {
 // A PR whose conversation is locked never takes the comment, so crew gives up on
 // it and hands the task over.
 func TestRedCIOnALockedPRIsHandedOver(t *testing.T) {
+	t.Parallel()
 	f, task, _, red := redTask(t)
 	f.fakes.gh.Runs[0].Attempt = 2 // somebody has rerun it
 	f.fakes.gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
@@ -456,6 +463,7 @@ func TestRedCIOnALockedPRIsHandedOver(t *testing.T) {
 // A comment on why a commit's CI was red that's on the PR already, as one posted
 // by an older crew is, is edited for that commit and left alone for any other.
 func TestACICommentAlreadyOnThePRIsEdited(t *testing.T) {
+	t.Parallel()
 	// The tag is spelled out, since comments on open PRs hold it.
 	tag := func(head string) string { return "<!-- crew ci-summary: " + head + " -->" }
 	f, task, _, red := redTask(t)
@@ -480,6 +488,7 @@ func TestACICommentAlreadyOnThePRIsEdited(t *testing.T) {
 // after them are then answered once, in a hand-over of their own. The conflict was
 // settled before either, in its own. The review asked for comes last.
 func TestRedCITakesUpEveryRoundOfItsKindOnce(t *testing.T) {
+	t.Parallel()
 	f, task, wt, older := redTask(t)
 	conflict := BaseConflict{Base: "main", At: "abc1234"}
 	commented(t, task, 2, convo("5", "Why?"))
@@ -566,6 +575,7 @@ func TestRedCICarriesOnAfterAStop(t *testing.T) {
 // A call that was at work when its driver died is carried on by the step's next
 // call, which is told of the red CI again and that one was cut short.
 func TestACutShortCallOnRedCIIsCarriedOn(t *testing.T) {
+	t.Parallel()
 	f, task, _, red := redTask(t)
 	a := watched(t, agenttest.Exits())
 	a.during = func() {

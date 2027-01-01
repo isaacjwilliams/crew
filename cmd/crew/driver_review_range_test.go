@@ -13,6 +13,7 @@ func recordReview(t *testing.T, task Task, n int, fork, from, head string) {
 // case adds to it, and gives the commit the next review starts from and the
 // review that read up to there, 0 for a review of the whole change.
 func TestNextReviewRange(t *testing.T) {
+	t.Parallel()
 	type branch struct {
 		f           testCrew
 		task        Task

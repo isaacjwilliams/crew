@@ -18,6 +18,7 @@ import (
 // task's branch and worktree as they were, and what it did is gone by the time
 // the next call starts. That call is the worker's, in its own session.
 func TestObserverChangesNothingOfTheTasks(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	wt := gitRepo{t, task.Worktree()}
@@ -93,6 +94,7 @@ func TestObserversCopyHoldsTheTasksOwnChange(t *testing.T) {
 // The observer is told the base and what the change is for, in the implementing
 // call's words, and nothing else about the task.
 func TestObserverIsToldOnlyTheBaseAndThePurpose(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := implemented(t, f.task(t))
 	withText(t, task, "## Goal\nLong lists load slowly.\n\n## Plan\nCut them by cursor.\n\n## Log\n")

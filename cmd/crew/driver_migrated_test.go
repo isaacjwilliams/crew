@@ -269,6 +269,7 @@ func TestAMigratedTasksRoundsAreAddressedOnce(t *testing.T) {
 // reviewed. A review the user asks for starts a pass with every review AUTO_REVIEWS
 // allows.
 func TestAMigratedTaskHasNoReviewsLeft(t *testing.T) {
+	t.Parallel()
 	fixesACheck := func(t *testing.T, task Task, wt gitRepo) []func() string {
 		recordRounds(t, task, testRound{"2026-12-27 16:00", Round{Number: 1, Comments: []UserComment{convo("5", "Rename it.")}}})
 		return []func() string{renames(wt), gathersHere(wt, 2), fixes(wt, commitsAFix, ""), gathersHere(wt)}
@@ -296,6 +297,7 @@ func TestAMigratedTaskHasNoReviewsLeft(t *testing.T) {
 
 // The hand-over of a migrated task that was never reviewed has it reviewed first.
 func TestAMigratedTaskWithNoReviewIsReviewedAtItsHandOver(t *testing.T) {
+	t.Parallel()
 	f, task, wt := unreviewedTask(t, "2")
 	f.migrated(t, task, oldTask{[]string{"status: pr-open", "pr: " + testPR}, []oldCommand{dispatched, handedOff}})
 	recordRounds(t, task, testRound{"2026-12-27 16:00", Round{Number: 1, Comments: []UserComment{convo("5", "Why?")}}})

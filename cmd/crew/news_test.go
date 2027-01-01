@@ -29,6 +29,7 @@ func TestNewsSinceReadsTheDayBeforeSinceToo(t *testing.T) {
 // A line is timed once its writer holds the news lock, so a lead's session that
 // read the news meanwhile, and moved its since past then, still hears it.
 func TestRecordNewsTimesALineOnceItHoldsTheLock(t *testing.T) {
+	t.Parallel()
 	c := &Crew{Home: t.TempDir()}
 	lock, err := c.lockNews()
 	if err != nil {

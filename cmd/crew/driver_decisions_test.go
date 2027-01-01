@@ -153,6 +153,7 @@ func TestUserDecisionsRefusals(t *testing.T) {
 // After a round whose call returned a decision, neither the finding nor its repeat
 // waits on the user any more, and another defect of the same reviews still does.
 func TestARoundsDecisionSettlesItsDefect(t *testing.T) {
+	t.Parallel()
 	f, task, _ := withUserTask(t)
 	var rs testRecords
 	ids := rs.raised(t, []testFinding{leftForUser("a leak"), leftForUser("a race")}, []testFinding{stillOpen("1.1"), stillOpen("1.2")})
@@ -273,6 +274,7 @@ func TestADecisionIsRecordedOnceWithItsMove(t *testing.T) {
 // the defect, whichever finding each names. The first call is told that the defect
 // waits on the user, and the next that nothing does.
 func TestALaterRoundsDecisionStands(t *testing.T) {
+	t.Parallel()
 	f, task, _ := withUserTask(t)
 	var rs testRecords
 	ids := rs.raised(t, []testFinding{leftForUser("a leak")}, []testFinding{stillOpen("1.1")})

@@ -59,6 +59,7 @@ func bodyRecorded(t *testing.T, task Task) *PRBody {
 // call returned, records it and its body, and hands it over: with the tier the
 // task has, whatever the text says of one, and with each criterion's evidence.
 func TestDriverOpensThePRItsCallWrites(t *testing.T) {
+	t.Parallel()
 	for name, risk := range map[string]string{
 		"a text naming no tier":      "It could page twice.",
 		"a text naming another tier": "High risk: read the diff; security review ran.",
@@ -94,6 +95,7 @@ func TestDriverOpensThePRItsCallWrites(t *testing.T) {
 // title and the whole body the call returned, with crew's attribution line and
 // nothing else of crew's: from when it opens, and after its hand-over.
 func TestDriverOpensThePRInTheReposOwnShape(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	f.setting(t, "PR_CONVENTIONS=repo")
 	const body = "Fixes #12\n\n## Evidence\n\nRan the suite.\n"
@@ -118,6 +120,7 @@ func TestDriverOpensThePRInTheReposOwnShape(t *testing.T) {
 
 // A task with automated review goes to its first review once its PR is open.
 func TestAnOpenedPRGoesToItsFirstReview(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	f.set(t, task, "auto_review", "")
 	f.stopsAtReviewing()
@@ -131,6 +134,7 @@ func TestAnOpenedPRGoesToItsFirstReview(t *testing.T) {
 // A stacked task's PR goes into its parent's branch. Once the parent has merged
 // and its branch is gone, the PR goes into the branch the parent went to.
 func TestDriverOpensAStackedPROnItsBase(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		move func(t *testing.T, f testCrew)
 		base string
@@ -164,6 +168,7 @@ func openingStacked(t *testing.T) (testCrew, Task) {
 // that's no task's is gone from origin, only the lead can say. The PR opens on the
 // base it sets, from the text the call returned before the question.
 func TestDriverAsksWhereAPRBelongs(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, task Task)
 		asks  string
@@ -221,6 +226,7 @@ const oneMayBeOpen = "crew asked GitHub to open this task's PR, and doesn't know
 // waits: no driver counts it as a failure, makes another call or asks anything,
 // and the PR opens from that return once they can.
 func TestAPRThatCantOpenYetWaits(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew) (putRight func())
 		says  string // in drive.log
@@ -282,6 +288,7 @@ func returnsTitled(title string) func() string {
 // of date: every check runs again, then a new call writes the text the PR opens with.
 // A merge of the base changes nothing the text is about, so the PR opens with it.
 func TestAPROpensWithTextAboutTheWorkItHolds(t *testing.T) {
+	t.Parallel()
 	addsWork := func(t *testing.T, f testCrew) { f.pushFromElsewhere(t, testBranch, "b.go", "package a\n") }
 	mergesBase := func(t *testing.T, f testCrew) {
 		f.pushFromElsewhere(t, "main", "base.go", "package a\n")
@@ -336,6 +343,7 @@ func TestAPROpensWithTextAboutTheWorkItHolds(t *testing.T) {
 // Work that reaches the branch while crew reads which base the PR belongs on makes
 // its text out of date too, wherever it was committed.
 func TestAPRsTextIsCheckedOnceItsBaseIsKnown(t *testing.T) {
+	t.Parallel()
 	const parentPR = "https://github.com/o/r/pull/8"
 	for name, commits := range map[string]func(*testing.T, testCrew, Task){
 		"pushed from elsewhere": func(t *testing.T, f testCrew, _ Task) {
@@ -368,6 +376,7 @@ func TestAPRsTextIsCheckedOnceItsBaseIsKnown(t *testing.T) {
 // While the task whose branch is the PR's base hasn't pushed it, the PR waits: its
 // first push settles that, so nobody is asked.
 func TestAPRWaitsForItsBasesFirstPush(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: working", "base: main", "branch: "+otherBranch)
 	f.set(t, task, "base", otherBranch, "base_sha", f.tipOf(t, "main"))
@@ -390,6 +399,7 @@ func TestAPRWaitsForItsBasesFirstPush(t *testing.T) {
 // What a PR's evidence links to is on the evidence repo by the time the PR is
 // open.
 func TestAPROpensOnceItsEvidenceIsPublished(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	remote, clone := f.evidenceRepo(t)
 	shot := clone.commit(testTask+": shot.png", "shot.png", "PNG")
@@ -435,6 +445,7 @@ func TestDriverFindsThePRItOpenedUnawares(t *testing.T) {
 // Once the task is over, crew asks GitHub for no PR, even when it was about to: the
 // branch is on origin already, so no push is left to stop it.
 func TestNoPROpensForATaskAbandonedMeanwhile(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	gitRepo{t, task.Worktree()}.git("push", "-q", "origin", testBranch)
 	f.whileRuns([]string{"gh", "pr", "list"}, func() { end(t, task, Abandoned) })
@@ -450,6 +461,7 @@ func TestNoPROpensForATaskAbandonedMeanwhile(t *testing.T) {
 // GitHub's refusal goes on record even when the task ended while crew asked, so no one
 // has to look for a PR should the abandon be undone.
 func TestGitHubsRefusalIsRecordedForATaskAbandonedMeanwhile(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	f.fakes.gh.CreateFails = "GraphQL: was submitted too quickly (createPullRequest)"
 	f.whileRuns([]string{"gh", "pr", "create"}, func() { end(t, task, Abandoned) })
@@ -536,6 +548,7 @@ func TestDriverAsksWhetherAPRIsOpen(t *testing.T) {
 // next call told it. What the project's conventions don't use has to be left out,
 // so no text is lost.
 func TestCheckPRText(t *testing.T) {
+	t.Parallel()
 	crews := worker.PRText{Title: "Page the list", Objective: "o", Risk: "r", Revert: "v"}
 	repos := worker.PRText{Title: "Page the list", Body: "Pages.\n\n## Evidence\n\nRan it.\n"}
 	noPlace := func(field string) string {
@@ -623,6 +636,7 @@ func TestPRBodyHasTheTemplatesHeadings(t *testing.T) {
 // When a hand-over finds no body on record for an open PR, its text is recorded
 // for the next one, which writes it. No PR opens, and no new review starts.
 func TestAnOpenPRsMissingTextIsRecorded(t *testing.T) {
+	t.Parallel()
 	f, task, sha := prTask(t)
 	f.set(t, task, "auto_review", "")
 	f.enter(t, task, worker.HandingOver{})
@@ -644,6 +658,7 @@ func TestAnOpenPRsMissingTextIsRecorded(t *testing.T) {
 // A closed PR from the task's branch, or a fork's from a branch of that name, isn't
 // the task's: crew opens its own.
 func TestDriverOpensAPRBesideAnOldOne(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	closed, forks := prOpen(), prOpen()
 	closed.State, closed.URL = "CLOSED", "https://github.com/o/r/pull/7"
@@ -682,6 +697,7 @@ func TestGithubRefused(t *testing.T) {
 // A call that commits while it writes the PR's text is refused, since the text is
 // about the branch as it was. The next one's text opens the PR.
 func TestATextWrittenOverACommitIsRefused(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	f.stopsAtReviewing()
 	f.set(t, task, "auto_review", "")

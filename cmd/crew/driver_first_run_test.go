@@ -227,6 +227,7 @@ func wantRefusal(t *testing.T, err error, whys ...string) {
 // check refuses (TestCheckImplemented has the reasons) is asked for again.
 // Origin has none of the commits, and is out of reach.
 func TestDriverRunsAFirstRunToItsObserver(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{}, "kind: fix")
 	wt := gitRepo{t, task.Worktree()}
@@ -270,6 +271,7 @@ func TestDriverRunsAFirstRunToItsObserver(t *testing.T) {
 // which passes run. When the observer finds nothing, nobody is asked to act on
 // it.
 func TestDriverRunsThePassesATaskAsksFor(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		fields []string
 		moves  []string
@@ -329,6 +331,7 @@ func stepsCalled(t *testing.T, task Task) (steps []string) {
 // wherever it had got to. One that ran them, has its PR open or has come to its
 // hand-over only has its security review.
 func TestARaiseToHighRunsThePassesATaskSkipped(t *testing.T) {
+	t.Parallel()
 	all := []string{"RiskRaised", "Exhaled", "Under", "Nothing", "Nothing"}
 	for name, c := range map[string]struct {
 		preReview string
@@ -368,6 +371,7 @@ func TestARaiseToHighRunsThePassesATaskSkipped(t *testing.T) {
 // An exhale's call starts on a branch that holds the base, even when the base
 // moved while the implementing call ran.
 func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, false)
 	f.enter(t, task, worker.Implementing{})
 	wt := gitRepo{t, f.worktree()}
@@ -391,6 +395,7 @@ func TestExhaleStartsOnABranchThatHoldsItsBase(t *testing.T) {
 // exhale: a call to settle it is next. crew writes nothing to GitHub, and
 // origin gets the implementing call's commits as they are.
 func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, false)
 	f.enter(t, task, worker.Implementing{})
 	var wrote [][]string
@@ -418,6 +423,7 @@ func TestExhaleWaitsForAConflictToBeSettled(t *testing.T) {
 // A count of findings taken has to have a commit behind it, made by any call of
 // the exhale. crew's own rebase before the exhale makes none.
 func TestExhaleCountsAreHeldToItsCommits(t *testing.T) {
+	t.Parallel()
 	const kept = "Kept the helper; reverted a rename."
 	const nothing = "it says it took 1 finding, but the exhale committed nothing"
 	commit := func(wt gitRepo) { wt.commit("simplify", "simple.go", "package a // simpler\n") }

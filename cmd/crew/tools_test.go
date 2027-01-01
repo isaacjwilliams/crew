@@ -72,6 +72,7 @@ func TestToolsKillStopsAStartedCommand(t *testing.T) {
 // Each way the seam runs a real command hands the runner its limit, so a
 // command that never answers is stopped there.
 func TestToolsStopARealCommandAtItsLimit(t *testing.T) {
+	t.Parallel()
 	defer quietStops()()
 	l := limit{after: 50 * time.Millisecond}
 	for name, run := range map[string]func(*exec.Cmd) error{

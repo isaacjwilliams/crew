@@ -228,6 +228,7 @@ const (
 // One start takes the task through three steps, to a question, and a second
 // finds it waiting.
 func TestDriverRunsATaskUntilItWaits(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "risk: high") // so security-reviewing makes its call
 	from, _ := git(f.Home, "rev-parse", "HEAD")
@@ -270,6 +271,7 @@ func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 // A question a call returns is asked as crew ask would ask it, and the task
 // waits on it. Who it's for in each case is TestAskedOnWorksOutWhoAsksAndWhoItWaitsOn's.
 func TestDriverAsksACallsQuestion(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	_, task := f.goalTask(t)
 	f.enter(t, task, worker.Observing{})
@@ -302,6 +304,7 @@ func TestDriverAsksACallsQuestion(t *testing.T) {
 
 // Each call is on record, committed, before it starts, as its step asks.
 func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
@@ -359,6 +362,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 // The fake agent's Cold is Claude Code's rule: idle over an hour with a context
 // of 100,000 tokens or more.
 func TestDriverChoosesEachCallsSession(t *testing.T) {
+	t.Parallel()
 	const worked, large, small = "the-worker-session", 150_000, 2_000
 	type past struct {
 		call    Called
@@ -493,6 +497,7 @@ func hold(t *testing.T, a *agenttest.Fake, session string) {
 // refused, cut short, or ask, each in turn: each later one resumes the session,
 // told only why crew refused the one before, or all of it after one cut short.
 func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
+	t.Parallel()
 	first := len(testPrompt(worker.AddressingObserver{}.Name()))
 	refused := len(refusalTold(noResult))
 	again := len(told(worker.AddressingObserver{}, refusalTold(noResult), cutShortTold))
@@ -556,6 +561,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 // A fresh worker session counts none of the session it replaced: nothing of
 // that is taken off what its first call spent.
 func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high") // high, so security-reviewing makes its call
 	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
@@ -608,6 +614,7 @@ func sameSpends(got, want []map[string]agent.Spend) bool {
 // A move is made from the last of a call's returns, and the next call waits for
 // that call to exit, which watchedAgent checks.
 func TestDriverMovesFromACallsLastReturn(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	done := make(chan struct{})
@@ -627,6 +634,7 @@ func TestDriverMovesFromACallsLastReturn(t *testing.T) {
 
 // Which returns are malformed is ParseReturn's to say, and its tests'.
 func TestDriverRefusesAReturn(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
 		why     string
@@ -725,6 +733,7 @@ func cutOff(wt gitRepo) {
 // names only commits that branch holds. Each case readies the worktree, and
 // gives the call's return and the reasons crew refuses it for.
 func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
+	t.Parallel()
 	const dirty = "the worktree has uncommitted changes"
 	const namesHEAD = `it names "HEAD" as a commit, which isn't a full SHA`
 	const notOnBranch = "the worktree isn't on the task's branch, " + testBranch
@@ -826,6 +835,7 @@ func TestDriverStartsNoFreshWorkerCallWhenItCantTellWhatItPicksUp(t *testing.T) 
 // uncommitted. git can read the worktree until the call runs: crew starts no
 // fresh worker call in one it can't read.
 func TestDriverRefusesAReturnFromAWorktreeItCantCheck(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.ProposingSplit{})
 	wt := gitRepo{t, task.Worktree()}
@@ -855,6 +865,7 @@ func breakIndex(wt gitRepo) {
 // commits only the branch here holds makes its move, even with origin out of
 // reach.
 func TestDriverTakesWorkOriginLacks(t *testing.T) {
+	t.Parallel()
 	for name, ready := range map[string]func(gitRepo){
 		"origin lacks its commits": func(gitRepo) {},
 		"origin out of reach":      cutOff,
@@ -902,6 +913,7 @@ func TestDriverRecordsTheHeadOnceAllACallStartedHasEnded(t *testing.T) {
 // TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
 // says it.
 func TestDriverStopsWhenACallIsLimited(t *testing.T) {
+	t.Parallel()
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -1163,6 +1175,7 @@ func onlyStarted(t *testing.T, task Task) string {
 // A call crew can't read keeps its task's driver until it exits, and has no
 // end on record, so crew learns how it ended from its output.
 func TestDriverWaitsForACallItCantRead(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	working := make(chan struct{})
@@ -1464,6 +1477,7 @@ func TestDriverPutsBackRecordsGitDoesntTrack(t *testing.T) {
 // crew status holds the driver's lock for a moment to see whether a driver runs. A
 // driver that starts then waits for it, rather than leave the task to the next tick.
 func TestDriverStartsWhileCrewLooksForOne(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	look, err := f.driverLock(task)
@@ -1478,6 +1492,7 @@ func TestDriverStartsWhileCrewLooksForOne(t *testing.T) {
 }
 
 func TestOneDriverRunsATask(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
@@ -1498,6 +1513,7 @@ func TestOneDriverRunsATask(t *testing.T) {
 }
 
 func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))

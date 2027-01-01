@@ -406,6 +406,7 @@ func (g gitRepo) merge(name, at, rev string, resolve ...string) string {
 // starts now, gives exactly the branch's tree: a restack or a merge of the base
 // that git made on its own keeps it, and nothing else does.
 func TestUnchangedSince(t *testing.T) {
+	t.Parallel()
 	g := gitRepo{t, stackRepo(t)}
 	start := g.commit("start", "shared", "one\ntwo\nthree\nfour\n", "gone", "base's\n")
 	g.git("checkout", "-q", "-b", "agent/t")

@@ -315,6 +315,7 @@ func TestDriverDoesNothingAfterTheLastMove(t *testing.T) {
 // origin, whatever work the branch here holds, and however far the driver had
 // come when the task ended.
 func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		step  worker.Step
 		agent *watchedAgent

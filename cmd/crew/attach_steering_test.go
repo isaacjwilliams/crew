@@ -184,6 +184,7 @@ func TestTheLiveViewsNoteNowStopsTheWorkersCall(t *testing.T) {
 }
 
 func TestTheLiveViewSaysThatANoteWaitsForASideCall(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"n", "N"} {
 		t.Run(key, func(t *testing.T) {
 			f, task := taskToReview(t, "no")

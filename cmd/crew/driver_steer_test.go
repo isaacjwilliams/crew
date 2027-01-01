@@ -535,6 +535,7 @@ func (f testCrew) observingLeavesWork(work func() error) {
 
 // A stop that comes while crew does a step's work holds the task at its next call.
 func TestAStopDuringCrewsWorkHoldsTheNextCall(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundNone))
@@ -677,6 +678,7 @@ func TestASendBackKeepsADriverFromExiting(t *testing.T) {
 // A stop holds a task whose next call waits on its base check, for someone to move
 // the branch, whether or not a driver runs.
 func TestAStopHoldsACallThatWaitsOnItsBaseCheck(t *testing.T) {
+	t.Parallel()
 	for name, runs := range map[string]bool{"a driver runs": true, "no driver runs": false} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -722,6 +724,7 @@ func TestAStopHoldsACallThatWaitsOnItsBaseCheck(t *testing.T) {
 // a command that finds no driver running doesn't know. The task goes on once they
 // answer.
 func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
+	t.Parallel()
 	type waiting struct {
 		f     testCrew
 		task  Task
@@ -920,6 +923,7 @@ func TestAStopThatCantBeTakenBackHolds(t *testing.T) {
 // takes its return as any driver would. Then it holds the task at its next call, or
 // is refused when none comes next. What the return led to isn't lost.
 func TestAStopTakesTheReturnOfACallThatWasDone(t *testing.T) {
+	t.Parallel()
 	step := worker.Observing{}
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome

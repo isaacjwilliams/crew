@@ -84,6 +84,7 @@ func TestARoundRecordedWhileAQuestionWaitsGetsEyesFromItsOwnCall(t *testing.T) {
 // to its hand-over. A gh that never answers isn't waited out: each request would
 // take a minute (ghLimit).
 func TestACallDoesNotWaitForItsReactions(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		out   func(f testCrew)
 		asked func(f testCrew) bool // whether crew has asked GitHub to no avail

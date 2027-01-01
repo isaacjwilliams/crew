@@ -164,6 +164,7 @@ func TestCheckSizeMoves(t *testing.T) {
 // The driver makes the size check's move with no call, and commits it before
 // it goes on to the next step's call.
 func TestDriverCommitsTheSizeChecksMoveFirst(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.CheckingSize{})
 	at := recordsAfter(t, task, 0)
@@ -260,6 +261,7 @@ var parentMerges = map[string][]func(t *testing.T, f testCrew){
 // the tasks share. The driver leaves the size check by the move that size calls
 // for: counted with the parent's lines it would be past the limit of 2.
 func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
+	t.Parallel()
 	for name, merge := range parentMerges {
 		for fetcher, fetch := range map[string]func(t *testing.T, f testCrew){
 			"its own driver's fetch": func(*testing.T, testCrew) {},

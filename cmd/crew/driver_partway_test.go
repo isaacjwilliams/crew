@@ -170,6 +170,7 @@ func watchSoon(t *testing.T) {
 // driver, from the return in its output: it makes its move, or its step's next
 // call is made. The call itself doesn't run again.
 func TestDriverTakesTheReturnOfACallAnotherLeft(t *testing.T) {
+	t.Parallel()
 	step := worker.Observing{}
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -236,6 +237,7 @@ func TestDriverReadsACallAgainstTheStepItWasMadeIn(t *testing.T) {
 
 // An exhale's counts are held to what it committed under the driver that died.
 func TestDriverHoldsAnExhaleAnotherLeftToItsCommits(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Exhaling{})
 	f.leaveAReturnedCall(t, task, takingTurns(t, func() string {
@@ -359,6 +361,7 @@ func TestDriverRunsACallAgainWhoseDriverDied(t *testing.T) {
 // once: that return wasn't its last, so it makes no move. What the call had
 // spent by then is on record.
 func TestDriverRunsACallAgainThatDiedAfterAReturn(t *testing.T) {
+	t.Parallel()
 	step := worker.Observing{}
 	done := make(chan struct{})
 	close(done)
@@ -418,6 +421,7 @@ func rewriteOutput(t *testing.T, path string, left func(lines []string) []string
 // session was never made, so the call that would resume it does nothing, and the
 // one after it starts afresh. Only the call that never started counts as a try.
 func TestDriverMakesACallThatNeverStarted(t *testing.T) {
+	t.Parallel()
 	for step, want := range map[worker.Step][]made{
 		worker.AddressingObserver{}: {
 			{"a", callDied, ""},
@@ -660,6 +664,7 @@ func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
 // While a project is paused, a call crew can't read may have returned something
 // that still makes its move, so it stays open until a driver can read it.
 func TestDriverKeepsAPausedProjectsCallItCantRead(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundOne))
@@ -772,6 +777,7 @@ func TestDriverRecordsWhatACallEndedAtWorkSpent(t *testing.T) {
 // A picked-up call's session has been idle since the call last wrote, however
 // late the driver finds it. A call that wrote nothing counts from its start.
 func TestDriverTellsAPickedUpCallsSessionGoneCold(t *testing.T) {
+	t.Parallel()
 	const worked, never = "the-worker-session", time.Duration(-1)
 	step := worker.AddressingObserver{}
 	for name, c := range map[string]struct {
@@ -861,6 +867,7 @@ func calledHeads(t *testing.T, task Task) (heads []string) {
 // Of a call made on another host, only what it pushed can be reached here. Each
 // case says what became of the branch, here and on origin, since it started.
 func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
+	t.Parallel()
 	step := worker.AddressingObserver{}
 	for name, c := range map[string]struct {
 		since func(t *testing.T, f testCrew, wt gitRepo)
@@ -939,6 +946,7 @@ func TestDriverPicksUpACallFromAnotherHostByOriginsBranch(t *testing.T) {
 // so the next call starts from the branch as it is here. A later driver that
 // reaches origin brings the two together, unless that next call committed.
 func TestDriverPicksUpACallFromAnotherHostWithOriginOutOfReach(t *testing.T) {
+	t.Parallel()
 	for name, commits := range map[string]bool{"the next call commits nothing": false, "the next call commits": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -988,6 +996,7 @@ func TestDriverPicksUpACallFromAnotherHostWithOriginOutOfReach(t *testing.T) {
 // An exhale's counts are held to what it committed, a call on another host's
 // commits too. Commits this host held are none of that call's.
 func TestDriverHoldsAnExhaleToWhatACallOnAnotherHostPushed(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		since func(t *testing.T, f testCrew, wt gitRepo)
 		want  CallOutcome

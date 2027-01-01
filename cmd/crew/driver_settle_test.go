@@ -51,6 +51,7 @@ func wantOneStart(t *testing.T, task Task, starts []string, want string) {
 // call starts: the call finds the branch checked out, on the rebase that was
 // made or where it was, with the base on record to match.
 func TestDriverSettlesARestackBeforeAStepThatChecksNoBase(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		stop int // of restackStops
 		made bool
@@ -108,6 +109,7 @@ func TestDriverSettlesNoRestackOfATaskThatsOver(t *testing.T) {
 // A restack that opens, and is stopped, after the driver read the task's place
 // is settled by the step's own work on the branch, before it rebases or merges.
 func TestStepsThatMoveTheBranchSettleARestackOpenedSinceTheDriverLooked(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		step worker.Step
 		work func(driver, taskPlace) error
@@ -143,6 +145,7 @@ func TestStepsThatMoveTheBranchSettleARestackOpenedSinceTheDriverLooked(t *testi
 // A restack that opens while the driver prepares a call keeps the call from
 // going on record. The next driver settles it first.
 func TestNoCallStartsOnceARestackOpensWhileItIsPrepared(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	onto, base := parentMoves[0].move(t, f)
 	f.enter(t, task, worker.AddressingObserver{})
@@ -168,6 +171,7 @@ func TestNoCallStartsOnceARestackOpensWhileItIsPrepared(t *testing.T) {
 // crew's own moves wait for the restack to be settled too: the size check reads
 // the whole branch, not the part that a rebase stopped halfway had made.
 func TestSizeCheckSettlesAStoppedRestackFirst(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.setting(t, "MAX_PR_LINES=1") // the branch changes two, and half of it one
 	onto, base := parentMoves[0].move(t, f)

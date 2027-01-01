@@ -330,6 +330,7 @@ func (c clockCase) run(t *testing.T, ahead time.Duration) string {
 // A step's record timed ahead of this machine's clock, with the calls that ended
 // there, changes nothing the driver does.
 func TestDriverDoesTheSameWithAStepTimedAhead(t *testing.T) {
+	t.Parallel()
 	for name, c := range clockCases {
 		t.Run(name, func(t *testing.T) {
 			// A test each: only one at a time may have the stack that

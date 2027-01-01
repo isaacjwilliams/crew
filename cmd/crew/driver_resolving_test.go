@@ -101,6 +101,7 @@ func (g gitRepo) rebaseKeepingBoth(args ...string) string {
 // what it left in it. Each case gives the reasons to refuse it, with short SHAs as SHA:
 // none for one that holds.
 func TestCheckResolved(t *testing.T) {
+	t.Parallel()
 	onParent := func(move func(t *testing.T, f testCrew)) func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) {
 		return func(t *testing.T) (testCrew, Task, gitRepo, worker.Conflict) { return stackedConflict(t, move) }
 	}
@@ -204,6 +205,7 @@ func conflictRound(t *testing.T, task Task, number int, base string) {
 // A stacked task's round of conflict waits for its restack: its parent is never merged
 // in. Once its parent has merged, the restack settles the round, with no call.
 func TestAStackedTasksConflictRoundWaitsForItsRestack(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.enter(t, task, worker.WithUser{})
 	conflictRound(t, task, 1, parentBranch)
@@ -227,6 +229,7 @@ func TestAStackedTasksConflictRoundWaitsForItsRestack(t *testing.T) {
 // it reaches origin. The task stays where it is, so its tries count up to the limit, and
 // then the lead is asked.
 func TestAWrongResolutionIsRefusedUpToTheLimit(t *testing.T) {
+	t.Parallel()
 	for name, ready := range settlings {
 		t.Run(name, func(t *testing.T) {
 			s := ready(t)
@@ -260,6 +263,7 @@ func TestAWrongResolutionIsRefusedUpToTheLimit(t *testing.T) {
 // crew recorded the red CI before it, each up to a hand-over and each once. The evidence
 // is gathered again once the conflict is settled.
 func TestAConflictAndRedCITogetherAreTakenUpOnceEach(t *testing.T) {
+	t.Parallel()
 	f, task, wt := withUserTask(t)
 	f.fakes.gh.Login = "crewbot"
 	conflictingBase(t, f)
@@ -402,6 +406,7 @@ func TestASettledConflictWaitsForOrigin(t *testing.T) {
 // in. The branch the call put on the base as it was goes on to the new one from there,
 // with no second call and none of the parent's commits.
 func TestAParentThatMovesDuringTheCallIsFollowed(t *testing.T) {
+	t.Parallel()
 	for name, move := range map[string]func(t *testing.T, f testCrew) (base string){
 		"rebased": func(t *testing.T, f testCrew) string {
 			parentRebased(t, f)
@@ -438,6 +443,7 @@ func TestAParentThatMovesDuringTheCallIsFollowed(t *testing.T) {
 // A settled conflict may meet another before anything has pushed it. It reaches origin
 // before the next call starts.
 func TestASettledConflictReachesOriginBeforeTheNextCall(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	conflictingParent(t, f)
 	f.enter(t, task, worker.Exhaling{})
@@ -461,6 +467,7 @@ func TestASettledConflictReachesOriginBeforeTheNextCall(t *testing.T) {
 // The call is told what a person resolving the conflict by hand needs: the commit to
 // bring the branch up to, where the task's own commits start, and what stopped crew.
 func TestTheSettlingCallIsToldWhatItNeeds(t *testing.T) {
+	t.Parallel()
 	for name, ready := range settlings {
 		t.Run(name, func(t *testing.T) {
 			s := ready(t)

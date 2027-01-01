@@ -17,6 +17,7 @@ const (
 // didn't settle. It's given what the pass's reviews found and how each finding was
 // settled. A return that fixed a must fix and gives no diagnosis goes back to it.
 func TestTheLastReviewsCallSaysWhyReviewDidntSettle(t *testing.T) {
+	t.Parallel()
 	f, task, wt := unreviewedTask(t, "2")
 	f.enter(t, task, worker.OpeningPR{})
 	f.moves(t, task, moveOpened, worker.Reviewing{Review: 1})
@@ -65,6 +66,7 @@ func TestTheLastReviewsCallSaysWhyReviewDidntSettle(t *testing.T) {
 // one: a must fix or should fix, at the severity its author holds, fixed in a commit. A fix
 // in tests alone needs one only when the Claude reviewer didn't report.
 func TestCheckDiagnosis(t *testing.T) {
+	t.Parallel()
 	fixes := func(severity Severity, h worker.Handling) AutomatedReview {
 		return AutomatedReview{Findings: []Finding{{Severity: severity, Outcome: FindingOutcome{Kind: OutcomeFixed, Handling: h}}}}
 	}

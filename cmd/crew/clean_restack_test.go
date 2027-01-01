@@ -261,6 +261,7 @@ func TestWhatStopsARebase(t *testing.T) {
 // HEAD stays on the rebase for the caller. When it fails, the worktree is on its branch
 // again, or the error says crew couldn't check it out.
 func TestWhereARebaseLeavesTheWorktree(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name          string
 		fails         error
@@ -646,6 +647,7 @@ func (f testCrew) mergeMainIn(t *testing.T) {
 // and never takes a commit off the branch here. Each case is where the restack
 // was stopped, and what happened to the branch here since.
 func TestTakeRebase(t *testing.T) {
+	t.Parallel()
 	const goneOn = "Origin has its rebase, or part of it, and " + testBranch + " here may hold changes that origin's doesn't"
 	since := func(wt gitRepo, tip string) { // the branch here goes on from tip
 		wt.git("switch", "-q", "-C", testBranch, tip)
@@ -900,6 +902,7 @@ func TestTakeRebaseLeavesTheWorktreeWhereItWasPut(t *testing.T) {
 // A task given another branch since the stop keeps its worktree on that one,
 // whether the rebase was made or not, and whether the old branch is still here.
 func TestTakeRebaseLeavesATaskOnItsNewBranch(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		stop    int // of restackStops
 		onto    []string

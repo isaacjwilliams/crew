@@ -61,6 +61,7 @@ func waitsToHandOver(t *testing.T) (f testCrew, task Task, since time.Time) {
 // A task's row says which of origin, the evidence repo and GitHub its step waits on,
 // one after the other, since when, and what of its work only this machine has.
 func TestARowSaysWhatItsStepWaitsOn(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
 	f.openingPRDoes(func(d driver) error {
@@ -137,6 +138,7 @@ func TestTheDriverKeepsAWaitOnWhatsOutside(t *testing.T) {
 // A driver that's held back tries nothing at the step, so the last try stands as it was,
 // even when the driver did something else first.
 func TestAHeldBackDriverKeepsTheLastTry(t *testing.T) {
+	t.Parallel()
 	for name, holdBack := range map[string]func(t *testing.T, f testCrew, task Task){
 		"by a pause": func(t *testing.T, f testCrew, _ Task) { pause(t, f, "p") },
 		"by a pause, once it made the worktree": func(t *testing.T, f testCrew, task Task) {
@@ -190,6 +192,7 @@ func TestWhatEndsAWaitOutside(t *testing.T) {
 
 // A kept return whose work now fails for a reason on this machine waits on nothing.
 func TestARowDoesntCallAFaultHereAWait(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
 	var fails error = gitHubWait("error connecting to api.github.com")

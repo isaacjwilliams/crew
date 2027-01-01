@@ -198,6 +198,7 @@ func settledAs(n int, kind Outcome, h worker.Handling) spoiled {
 // Crew records nothing from a return that doesn't settle the findings, and tells the
 // next call why. TestCheckReviewAddressed has the rest of the reasons.
 func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		spoil spoiled
 		why   string
@@ -374,6 +375,7 @@ func (f testCrew) afterTheCheck(t *testing.T, happens func()) {
 // One the user takes back once crew has checked the return counts too: crew records
 // nothing of the return, and the next driver refuses it.
 func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
+	t.Parallel()
 	f, task, takeBack, fix := fixingADecided(t)
 	f.afterTheCheck(t, takeBack)
 	a := takingTurns(t, fix)
@@ -475,6 +477,7 @@ func TestSettledApartComparesEachFieldOfHandling(t *testing.T) {
 // What's on record of the review and the reviews its pass has left decide the
 // move, and nothing else in the return does.
 func TestAnAddressedReviewsMove(t *testing.T) {
+	t.Parallel()
 	bad := Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "A crash"}
 	typo := Finding{Reviewer: reviewerCodex, Severity: SeverityNitpick, Title: "A typo"}
 	for name, c := range map[string]struct {
@@ -517,6 +520,7 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 // A finding fixed only in the PR's description leaves the review clean, and the
 // hand-over that follows writes the new body to the PR, with crew's Evidence list.
 func TestTheHandOverWritesTheBodyThatFixedAFinding(t *testing.T) {
+	t.Parallel()
 	f, task, _ := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityShouldFix, Title: "The PR names no limit"})
 	before := len(recordsAfter(t, task, 0))
 	r := withOutcomes(agrees(SeverityShouldFix, OutcomeFixed, inDescription))
@@ -569,6 +573,7 @@ func addressingOnly(t *testing.T, task Task, n, want int) {
 // A call that stops partway leaves its findings on record and its commit on the
 // branch, for the next call to name.
 func TestAStoppedAddressingCallIsMadeAgainOnTheSameFindings(t *testing.T) {
+	t.Parallel()
 	for name, pushes := range map[string]bool{"its commit pushed": true, "its commit here alone": false} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := addressingTask(t, nil, everyKind[0])
@@ -602,6 +607,7 @@ func TestAStoppedAddressingCallIsMadeAgainOnTheSameFindings(t *testing.T) {
 // A return has to account for every commit made since the review, whichever of the
 // step's calls made it and however that call ended.
 func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
+	t.Parallel()
 	for name, earlierCall := range map[string]func(t *testing.T, f testCrew, task Task, a *watchedAgent, commits func()){
 		"made by a call the user stopped": func(t *testing.T, f testCrew, task Task, a *watchedAgent, commits func()) {
 			a.Then(agenttest.Exits())
@@ -673,6 +679,7 @@ func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
 // The next driver makes the move from a return that came before the last one
 // stopped, with no call of its own.
 func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, everyKind[0])
 	f.stopsAtReviewing()
 	before := len(recordsAfter(t, task, 0))

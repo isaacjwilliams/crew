@@ -60,6 +60,7 @@ func (f testCrew) recordAllButTheBody(t *testing.T, task Task, sha string) {
 
 // Each thing the hand-over's checks refuse leads to the step that settles it.
 func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		breaks func(t *testing.T, f testCrew, task Task, sha string)
 		move   string
@@ -224,6 +225,7 @@ func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
 // records, and gives the task to the user. A review that read an earlier commit
 // is enough.
 func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
+	t.Parallel()
 	for conventions, lists := range map[string]int{"crew": 1, "repo": 0} {
 		t.Run(conventions, func(t *testing.T) {
 			f, task, _ := prTask(t)
@@ -270,6 +272,7 @@ func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
 // than a refused one gets: it makes no move, so it never counts as a refusal. It goes
 // through once they answer.
 func TestHandOverWaitsAsLongAsGitOrGitHubFails(t *testing.T) {
+	t.Parallel()
 	const parentPR = "https://github.com/o/r/pull/11"
 	noEdits := func(t *testing.T, f testCrew) func() {
 		f.fakes.gh.NoEdits = true
@@ -437,6 +440,7 @@ func draftToHandOver(t *testing.T) (testCrew, Task) {
 // The first hand-over that passes marks the PR ready, when pr_mode says so and
 // automated review didn't end with a fix that needed another review.
 func TestWhichHandOverMarksThePRReady(t *testing.T) {
+	t.Parallel()
 	fixing := testReview{at: "2026-12-20 10:00", findings: []testFinding{{Finding: Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"}, outcome: "fixed in abc1234"}}}
 	fixedInTests := testReview{at: "2026-12-20 10:00", findings: []testFinding{handled(Finding{Reviewer: reviewerCodex, Severity: SeverityMustFix, Title: "It crashes"}, OutcomeFixed, inTests("abc1234"))}}
 	fixedInTestsIncomplete := fixedInTests
@@ -582,6 +586,7 @@ func openQuestion(t *testing.T, task Task) *Question {
 // call. A hand-over that passed, or an answer, starts the count again. One refused
 // for the evidence that a review's fixes staled isn't counted.
 func TestTheThirdRefusedHandOverAsksTheLead(t *testing.T) {
+	t.Parallel()
 	refused := func(t *testing.T, f testCrew, task Task) {
 		t.Helper()
 		if moved := f.handedOver(t, task); moved.Move != moveRefusedEvidence {
@@ -661,6 +666,7 @@ func TestStaledByReview(t *testing.T) {
 // Acceptance criteria that can't be shown to hold are the lead's to rewrite, so
 // crew asks at the first refusal. A goal's task asks its goal lead.
 func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
+	t.Parallel()
 	for goal, asks := range map[string]string{"": "lead", "001-goal": "goal-lead"} {
 		t.Run(asks, func(t *testing.T) {
 			f, task, _ := prTask(t)
@@ -682,6 +688,7 @@ func TestAHandOverRefusedForTheBriefAsksAtOnce(t *testing.T) {
 // A commit made while the hand-over waited has the step the refusal led to entered
 // again. crew still asks before that step's call.
 func TestARefusedHandOverIsAskedAboutAfterACommit(t *testing.T) {
+	t.Parallel()
 	f, task, _ := prTask(t)
 	f.enter(t, task, worker.HandingOver{})
 	f.asksItsBase(t, task, worker.HandingOver{})

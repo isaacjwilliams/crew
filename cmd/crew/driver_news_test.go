@@ -35,6 +35,7 @@ const handedOverWithPR = testTask + ": handed over (pr-open), " + testPR
 // A handed-over task that crew moved to its base with no call has no new work
 // to look at, so the news says what moved, and why.
 func TestTheNewsOfABaseMoveSaysWhatMoved(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		moves func(t *testing.T, f testCrew, task Task)
 		made  []string
@@ -63,6 +64,7 @@ func TestTheNewsOfABaseMoveSaysWhatMoved(t *testing.T) {
 // The base can move again before crew makes the move. The news says what moved in
 // the end and why, which may not be why the task left the user.
 func TestTheNewsOfABaseMoveSaysWhereItEnded(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		left  func(target string) stepMove // how the task left the user, with its parent at target
 		then  func(t *testing.T, f testCrew)
@@ -89,6 +91,7 @@ func TestTheNewsOfABaseMoveSaysWhereItEnded(t *testing.T) {
 
 // A rebase from before the PR alone moved isn't what moved, whatever its clock said.
 func TestTheNewsOfARetargetPassesOverAnEarlierRebase(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	parentGetsCommits(t, f)
 	f.followed(t, task, worker.WithUser{}, moveParentMoved, "Clean", moveHandedOver)
@@ -163,6 +166,7 @@ func TestTheNewsOfAQuestionSaysWhoAnswersIt(t *testing.T) {
 // Through a whole run, from its first step, the hand-over alone is news. A
 // task's first says how many findings were declined, and where to read why.
 func TestARunsOnlyNewsIsItsHandOver(t *testing.T) {
+	t.Parallel()
 	f, task, _ := evidenceCrew(t)
 	wt := gitRepo{t, task.Worktree()}
 	f.enter(t, task, worker.Implementing{})

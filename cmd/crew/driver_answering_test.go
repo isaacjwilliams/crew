@@ -79,6 +79,7 @@ func TestCommentsTold(t *testing.T) {
 // return that's refused runs the call again, told why, and the replies crew takes
 // are on record.
 func TestARoundOfCommentsRunsACallUntilEachIsAnswered(t *testing.T) {
+	t.Parallel()
 	f, task, _ := withUserTask(t)
 	f.setting(t, "REPLY_TO_THREADS=no")
 	commented(t, task, 1, convo("5", "Rename {{TASK}}."), convo("6", "Why?"))
@@ -168,6 +169,7 @@ func TestCheckAnswered(t *testing.T) {
 // A round that changed the branch reaches the user once its evidence is gathered
 // on the new head, and one that didn't at once. Neither gets an automated review.
 func TestAnAnsweredRoundGoesBackToTheUser(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		commits bool
 		calls   int
@@ -223,6 +225,7 @@ func wantStepsAfter(t *testing.T, task Task, n int, want ...string) {
 // Each round of comments is answered by one call. Those that wait together share
 // one, and one that comes while they're answered waits for the next.
 func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
+	t.Parallel()
 	five, six, seven := convo("5", "Why?"), convo("6", "Rename it."), convo("7", "And this?")
 	oneRound := []string{"answering 1", "handing-over", "with-user"}
 
@@ -261,6 +264,7 @@ func TestEachRoundOfCommentsIsAnsweredOnce(t *testing.T) {
 // A driver writes the rounds that the one before it recorded but couldn't write into the
 // task file, also for a task with no PR, which crew feedback refuses.
 func TestADriverWritesTheRoundsLeftUnwritten(t *testing.T) {
+	t.Parallel()
 	f, task, _ := withUserTask(t)
 	f.set(t, task, "pr", "", "pr_mode", "none")
 	note := add(t, task, Record{Payload: &FollowedUp{Note: testNote}})
@@ -400,6 +404,7 @@ func TestCrewShowGivesTheAnswerToEachComment(t *testing.T) {
 
 // What a call returned to the driver is what crew show gives.
 func TestCrewShowGivesTheAnswerOfADrivenCall(t *testing.T) {
+	t.Parallel()
 	f, task, _ := withUserTask(t)
 	commented(t, task, 1, convo("5", "Why?"))
 	f.driveTurns(t, task, takingTurns(t, replying("5")))

@@ -37,6 +37,7 @@ func TestUpgradeStopsForATaskThatStartedWorking(t *testing.T) {
 // crew upgrade gives a goal lead that's mid-turn time to wrap up: it merges the release
 // once the turn ends, not when the time is up, and stops no session.
 func TestAnUpgradeMergesOnceAGoalLeadEndsItsTurn(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	f.goalLed(t, "001-g", GoalRunning, busyLead("g1"))
 	f.releaseToUpgradeTo(t)
@@ -61,6 +62,7 @@ func TestAnUpgradeMergesOnceAGoalLeadEndsItsTurn(t *testing.T) {
 // A project resumed or added while crew upgrade waits for a goal lead to wrap up isn't
 // paused, so the upgrade stops before it merges.
 func TestUpgradeStopsForAProjectNoLongerPaused(t *testing.T) {
+	t.Parallel()
 	for what, meanwhile := range map[string]func(t *testing.T, f testCrew){
 		"p was resumed":  func(t *testing.T, f testCrew) { unpause(t, f, "p") },
 		"late was added": func(t *testing.T, f testCrew) { writeFile(t, f.Crew, "", "projects", "late", "project.env") },
