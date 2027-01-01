@@ -220,9 +220,9 @@ func (c *Crew) readPRs(projects []string) prReads {
 	return prs
 }
 
-// unsentRounds names the review rounds the task's worker hasn't been sent yet:
-// "round 3", or "rounds 2 to 4" when several piled up while it was busy, or "" when
-// there are none. Those are the rounds no step has taken up.
+// unsentRounds names the review rounds no step of the task has taken up yet: "round 3",
+// or "rounds 2 to 4" when several piled up while its worker was busy, or "" when there
+// are none.
 func unsentRounds(t Task) string {
 	records, _ := t.Records() // when crew can't read them, the task's status says so
 	from, to := roundsNotTakenUp(records)
