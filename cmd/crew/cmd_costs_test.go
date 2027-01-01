@@ -71,7 +71,7 @@ func TestCostsCountEachMessageInTheRangeOnce(t *testing.T) {
 	writeTranscript(t, dir, "-crew-lead/s2.jsonl",
 		assistantLine("msg_1", opus, costsDay(t, "2026-11-18 10:00"), 0, `{"type":"text"}`))
 
-	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
+	ts, err := scanSpend(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
 	for _, model := range []string{"claude-opus-5-5", "claude-haiku-5-5", "claude-mystery-1"} {
 		charges = append(charges, (&message{model, at, long}).charge(owner{step: stepLead}))
 	}
-	r := costs(t, transcripts{charges: charges}, nil, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
+	r := costs(t, spending{charges: charges}, nil, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
 	var out strings.Builder
 	r.print(&out)
 	for _, want := range []string{
@@ -162,7 +162,7 @@ func TestCostsChargeEachAgentToItsStep(t *testing.T) {
 	subagent("-work-p-_goal-g", "helper", "Explore", "Look around.", 31)
 	subagent("-home-u-Code-elsewhere", "reviewer", "reviewer", "Review it.", 40)
 
-	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{
+	ts, err := scanSpend(dir, spendOwners{folders: map[string]owner{
 		"-work-p-001-a":   {stepWorktree, "p/001-a", "p"},
 		"-crew-lead":      {step: stepLead},
 		"-work-p-_goal-g": {step: stepGoalLead, project: "p"},
@@ -224,7 +224,7 @@ func TestCostsAreCompleteFromTheOldestSessionsLastWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
+	ts, err := scanSpend(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestCostsAreCompleteFromTheOldestSessionsLastWrite(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "-crew-lead", "running.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if ts, err = scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}}); err != nil {
+	if ts, err = scanSpend(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}}); err != nil {
 		t.Fatal(err)
 	}
 	if ts.completeFrom.Before(began) {
@@ -253,7 +253,7 @@ func TestCostsAreCompleteFromTheOldestSessionsLastWrite(t *testing.T) {
 // are, so a short total isn't taken for a cheap week; one that starts after
 // doesn't.
 func TestCostsSayFromWhenTheTranscriptsAreComplete(t *testing.T) {
-	ts := transcripts{completeFrom: costsDay(t, "2026-11-10 09:00")}
+	ts := spending{completeFrom: costsDay(t, "2026-11-10 09:00")}
 	for _, c := range []struct {
 		from string
 		want bool
@@ -362,7 +362,7 @@ func TestADrivenSpikeFinishedWhenItReported(t *testing.T) {
 
 // costs is the report costsIn gives, failing the test if it can't read a
 // task's status history.
-func costs(t *testing.T, ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to time.Time) costReport {
+func costs(t *testing.T, ts spending, tasks map[string]Task, elsewhere []tenure, from, to time.Time) costReport {
 	t.Helper()
 	r, err := costsIn(ts, tasks, elsewhere, "", from, to)
 	if err != nil {
@@ -492,12 +492,12 @@ func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
 
   All                          $372   100%      2       $64
 
-Each step's row but Brief review's covers every machine that ran the crew: it's what the step's calls have on record, in Claude Code's own dollars. A call counts whole, on the day it was last active.
-Brief review, Other worktree sessions and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below. So is a call that was stopped or has no spend on record, if they hold it.
-Tasks begun before steps is what was spent in the worktrees of 2 tasks crew dispatched before it recorded each call's step: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.
+Brief review, Other worktree sessions and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below.
+The other steps' rows cover every machine that ran the crew: they're what the steps' calls have on record, in Claude Code's own dollars. A call that was stopped, or has no spend on record, is priced from its transcript instead, when this machine has it. A call counts whole, on the day it was last active.
+Tasks begun before steps is what was spent in the worktrees of 2 tasks begun before crew ran tasks in steps: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.
 
 A step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.
-It counts only tasks this machine's transcripts hold whole: those begun since 2026-11-01 09:00, from when they're complete, and not under way while another machine ran the crew. Left out: 2 begun before crew recorded its steps.
+It counts only tasks this machine's transcripts hold whole: those begun since 2026-11-01 09:00, from when they're complete, and not under way while another machine ran the crew. Left out: 2 begun before crew ran tasks in steps.
 
 Anthropic's API rates`
 	if !strings.HasPrefix(got, want) {
@@ -513,44 +513,84 @@ Anthropic's API rates`
 // the transcript can tell.
 func TestCostsCountAResumedSessionOnce(t *testing.T) {
 	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
-	worked := func(result string) agenttest.Outcome { return agenttest.ReturnsAfterSubagent(sonnet, "looked", result) }
+	type source string
+	const (
+		itsRecord     source = "what its record says"
+		itsTranscript source = "what its transcript says"
+		// Its record holds the spend of the call before it too.
+		restOfRecord source = "what its record says, less the call before it"
+	)
+	type sessionCall struct {
+		outcome      agenttest.Outcome
+		returns      string
+		agentReturns string // what its agent on Sonnet returned, if it ran one
+		charged      source
+	}
+	ranAnAgent := func(result string) sessionCall {
+		return sessionCall{agenttest.ReturnsAfterSubagent(sonnet, "looked", result), result, "looked", itsRecord}
+	}
+	asked := sessionCall{outcome: agenttest.Returns(asks), returns: asks, charged: itsRecord}
+	askedToo := sessionCall{outcome: agenttest.Returns(asks), returns: asks, charged: restOfRecord}
 	for name, c := range map[string]struct {
-		step     worker.Step
-		outcomes []agenttest.Outcome
-		returned []string // what each call returned
-		left     bool     // the first call's driver dies, and the next sees the return only once it ends the call
-		unsaid   int      // the call whose own record doesn't say what it spent, or -1
-		inNext   bool     // the next call's record holds that
+		step  worker.Step
+		calls []sessionCall
+		// The first call's driver dies, and the next one sees the call's return only
+		// once it has ended the call.
+		firstDriverDies bool
 	}{
-		"the second of three killed partway": {worker.AddressingObserver{},
-			[]agenttest.Outcome{worked(foundOne), agenttest.Exits(), agenttest.Returns(asks)}, []string{foundOne, "", asks}, false, 1, false},
-		"the second of three stopped after a turn had ended": {worker.AddressingObserver{},
-			[]agenttest.Outcome{worked(foundOne), agenttest.ReturnsThenDies(foundNone), agenttest.Returns(asks)}, []string{foundOne, foundNone, asks}, false, 1, false},
-		"the second of three exited and reported no totals": {worker.AddressingObserver{},
-			[]agenttest.Outcome{worked(foundOne), agenttest.ReturnsWithNoUsage(foundNone), agenttest.Returns(asks)}, []string{foundOne, foundNone, asks}, false, 1, true},
-		"the first left by its driver, and it had exited": {worker.AddressingObserver{},
-			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.Returns(asks)}, []string{foundOne, asks}, true, 0, true},
-		"the first left by its driver, and it was killed": {worker.AddressingObserver{},
-			[]agenttest.Outcome{agenttest.ReturnsThenDies(foundOne), agenttest.Returns(asks)}, []string{foundOne, asks}, true, 0, false},
-		"a side call refused, and its rerun": {worker.SecurityReviewing{},
-			[]agenttest.Outcome{worked(foundAndAsks), agenttest.Returns(asks)}, []string{foundAndAsks, asks}, false, -1, false},
+		"the second of three killed partway": {step: worker.AddressingObserver{}, calls: []sessionCall{
+			ranAnAgent(foundOne),
+			{outcome: agenttest.Exits(), charged: itsTranscript},
+			asked,
+		}},
+		"the second of three stopped after a turn had ended": {step: worker.AddressingObserver{}, calls: []sessionCall{
+			ranAnAgent(foundOne),
+			{outcome: agenttest.ReturnsThenDies(foundNone), returns: foundNone, charged: itsTranscript},
+			asked,
+		}},
+		"the second of three exited and reported no totals": {step: worker.AddressingObserver{}, calls: []sessionCall{
+			ranAnAgent(foundOne),
+			{outcome: agenttest.ReturnsWithNoUsage(foundNone), returns: foundNone, charged: itsTranscript},
+			askedToo,
+		}},
+		"the first of three exited and reported no totals": {step: worker.AddressingObserver{}, calls: []sessionCall{
+			{outcome: agenttest.ReturnsWithNoUsage(foundOne), returns: foundOne, charged: itsTranscript},
+			{outcome: agenttest.Returns(foundNone), returns: foundNone, charged: restOfRecord},
+			asked,
+		}},
+		"the first left by its driver, and it had exited": {step: worker.AddressingObserver{}, firstDriverDies: true, calls: []sessionCall{
+			{outcome: agenttest.Returns(foundOne), returns: foundOne, charged: itsTranscript},
+			askedToo,
+		}},
+		"the first left by its driver, and it was killed": {step: worker.AddressingObserver{}, firstDriverDies: true, calls: []sessionCall{
+			{outcome: agenttest.ReturnsThenDies(foundOne), returns: foundOne, charged: itsTranscript},
+			asked,
+		}},
+		"a side call refused, and its rerun": {step: worker.SecurityReviewing{}, calls: []sessionCall{
+			ranAnAgent(foundAndAsks),
+			asked,
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			nothingLeftRunning(t)
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, c.step, "risk: high", "model: "+opus)
-			a := watched(t, c.outcomes...)
-			if c.left {
+			var outcomes []agenttest.Outcome
+			for _, call := range c.calls {
+				outcomes = append(outcomes, call.outcome)
+			}
+			a := watched(t, outcomes...)
+			if c.firstDriverDies {
 				f.leaveAReturnedCall(t, task, a, false)
 				a.returnsAsCrewEndsIt(t)
 			}
-			for range c.outcomes {
+			for range c.calls {
 				if f.driveWith(task, a) == nil { // the task waits on its question
 					break
 				}
 			}
-			if len(a.started) != len(c.outcomes) {
-				t.Fatalf("%d calls ran, want %d", len(a.started), len(c.outcomes))
+			if len(a.started) != len(c.calls) {
+				t.Fatalf("%d calls ran, want %d", len(a.started), len(c.calls))
 			}
 			aMinuteApart(t, task)
 
@@ -559,27 +599,29 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			var lines []string
-			var want []map[string]agent.Spend
+			var spent, want []map[string]agent.Spend // by each call, in Claude Code's dollars, and as it's charged
+			ended := map[time.Time]int{}             // each call, by when it was last active
 			for i, call := range stepCalls(records) {
-				spent := map[string]agent.Spend{opus: agenttest.Spent(len(a.started[i].Prompt), len(c.returned[i]))}
-				if i == 0 && !c.left {
-					spent[sonnet] = agenttest.Spent(0, len("looked"))
+				ended[call.end.lastActive()] = i
+				ran := c.calls[i]
+				own := map[string]agent.Spend{opus: agenttest.Spent(len(a.started[i].Prompt), len(ran.returns))}
+				if ran.agentReturns != "" {
+					own[sonnet] = agenttest.Spent(0, len(ran.agentReturns))
 				}
-				if i == c.unsaid && !c.inNext {
-					spent[opus] = spent[opus].Plus(agenttest.Spent(5000, 0)) // sent after its last return
+				if ran.charged == itsTranscript && c.calls[i+1].charged == itsRecord {
+					own[opus] = own[opus].Plus(agenttest.Spent(5000, 0)) // sent after its last return, so in no record
 				}
-				for model, s := range spent {
+				for model, s := range own {
 					lines = append(lines, spendLine(model, call.began.Add(time.Second), s))
 				}
-				want = append(want, spent)
-			}
-			if i := c.unsaid; i >= 0 {
-				priced := atListPrice(opus, want[i][opus])
-				if c.inNext {
-					// The two add up to what the record holds.
-					want[i+1][opus] = want[i+1][opus].Plus(want[i][opus]).Minus(priced)
+				charged := maps.Clone(own)
+				switch ran.charged {
+				case itsTranscript:
+					charged[opus] = atListPrice(opus, own[opus])
+				case restOfRecord:
+					charged[opus] = own[opus].Plus(spent[i-1][opus]).Minus(want[i-1][opus])
 				}
-				want[i][opus] = priced
+				spent, want = append(spent, own), append(want, charged)
 			}
 			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/"+a.started[0].Session+".jsonl", lines...)
 
@@ -587,12 +629,17 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := scanTranscripts(claudeTranscripts(), owners); err != nil {
+			ts, err := scanSpend(claudeTranscripts(), owners)
+			if err != nil {
 				t.Fatal(err)
 			}
-			var got []map[string]agent.Spend
-			for _, call := range owners.sessions[a.started[0].Session] {
-				got = append(got, call.spent.Models)
+			got := make([]map[string]agent.Spend, len(want))
+			for i := range got {
+				got[i] = map[string]agent.Spend{}
+			}
+			for _, charge := range ts.charges {
+				call := got[ended[charge.at]]
+				call[charge.model] = call[charge.model].Plus(charge.Spend)
 			}
 			if !sameSpends(got, want) {
 				t.Errorf("the session's calls spent %+v, want %+v", got, want)
@@ -627,6 +674,23 @@ func atListPrice(model string, s agent.Spend) agent.Spend {
 	return s
 }
 
+// crew's rates can put an earlier call's spend at all the dollars a record has for
+// a model. The tokens left then aren't reported as a model with no rate.
+func TestASpendLeftWithNoDollarsIsDropped(t *testing.T) {
+	recorded := agent.Usage{Models: map[string]agent.Spend{
+		"claude-opus-5-5":   {Output: 100, Dollars: 2},
+		"claude-sonnet-5-5": {Output: 100, Dollars: 2},
+	}}
+	earlier := agent.Usage{Models: map[string]agent.Spend{
+		"claude-opus-5-5":   {Output: 90, Dollars: 2.1},
+		"claude-sonnet-5-5": {Output: 50, Dollars: 1},
+	}}
+	got := without(recorded, earlier).Models
+	if want := map[string]agent.Spend{"claude-sonnet-5-5": {Output: 50, Dollars: 1}}; !maps.Equal(got, want) {
+		t.Errorf("what's left is %+v, want %+v", got, want)
+	}
+}
+
 // A call counts whole in the range it was last active in, whether its record, or
 // its transcript, says what it spent. One that still runs was last active when it
 // last sent a message.
@@ -655,7 +719,7 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ts, err := scanTranscripts(claudeTranscripts(), owners)
+			ts, err := scanSpend(claudeTranscripts(), owners)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -731,7 +795,7 @@ func TestCostsLeaveOutTasksBegunBeforeTheTranscriptsAreComplete(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{
+			ts, err := scanSpend(dir, spendOwners{folders: map[string]owner{
 				"-crew-lead":    {step: stepLead},
 				"-work-p-whole": {stepWorktree, "p/whole", "p"},
 				"-work-p-early": {stepWorktree, "p/early", "p"},
@@ -771,7 +835,7 @@ func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 		"p/also-moved": finishedTask(t, "also-moved", "2026-11-10 08:00", "2026-11-19 12:00"),
 		"p/desk":       finishedTask(t, "desk", "2026-11-13 08:00", "2026-11-20 12:00"),
 	}
-	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []charge{
+	ts := spending{completeFrom: at("2026-11-01 09:00"), charges: []charge{
 		spent("p/whole", 10), spent("p/moved", 30), spent("p/also-moved", 30), spent("p/desk", 30),
 	}}
 	elsewhere := []tenure{
@@ -804,7 +868,7 @@ func TestCostsLeaveOutTasksWhoseCostIsUnknown(t *testing.T) {
 		"p/unrated": finishedTask(t, "unrated", "2026-11-13 10:00", "2026-11-18 12:00"),
 		"p/unspent": finishedTask(t, "unspent", "2026-11-13 10:00", "2026-11-18 12:00"),
 	}
-	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []charge{
+	ts := spending{completeFrom: at("2026-11-01 09:00"), charges: []charge{
 		spent("p/rated", "claude-opus-5-5"), spent("p/unrated", "claude-opus-5-5"), spent("p/unrated", "claude-mystery-1"),
 	}}
 	var out strings.Builder
@@ -827,7 +891,7 @@ func TestCostsRefuseBeforeCrewMigrate(t *testing.T) {
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
-	_, err := costsIn(transcripts{}, map[string]Task{"p/a": task}, nil, "", costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
+	_, err := costsIn(spending{}, map[string]Task{"p/a": task}, nil, "", costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
 	if want := "p/a: p's ledger isn't migrated to this crew's records yet: run crew migrate"; err == nil || err.Error() != want {
 		t.Errorf("costs before crew migrate = %v, want %q", err, want)
 	}
@@ -935,7 +999,7 @@ func TestCostsPrintARowForEachWhoSpentOutsideTasks(t *testing.T) {
 
 // crew costs --project P reports P's spend alone and says how much it left out
 // as no project's. The rules that decide whose spend each message is are tested
-// where they're kept: spendOwners, scanTranscripts and costsIn.
+// where they're kept: spendOwners, scanSpend and costsIn.
 func TestCostsForAProjectReportsItsSpendAndWhatItLeftOut(t *testing.T) {
 	c, dates := costsFixture(t)
 	got := crewPrints(t, c.Crew, append([]string{"costs", "--project", "p"}, dates...)...)
@@ -964,7 +1028,7 @@ func TestTranscriptFoldersBelongToTheirProject(t *testing.T) {
 	for folder, want := range map[string]owner{
 		transcriptFolder(filepath.Join(f.work, "p", "_gardener")):   {step: stepGardener, project: "p"},
 		transcriptFolder(filepath.Join(f.work, "p", "_goal-001-g")): {step: stepGoalLead, project: "p"},
-		transcriptFolder(filepath.Join(f.work, "p", testTask)):      {stepUnrecorded, "p/" + testTask, "p"},
+		transcriptFolder(filepath.Join(f.work, "p", testTask)):      {stepBeforeSteps, "p/" + testTask, "p"},
 		transcriptFolder(f.path("lead")):                            {step: stepLead},
 	} {
 		if got := owners.folders[folder]; got != want {
@@ -998,7 +1062,7 @@ func TestCostsChargeALeadsSpendToTheProjectInItsName(t *testing.T) {
 	subagent("brief-none", "brief-reviewer", "Review the brief I pasted.", 6)
 	writeTranscript(t, dir, "-elsewhere/s.jsonl", assistantLine("m7", "claude-opus-5-5", at, 7, text))
 
-	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
+	ts, err := scanSpend(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1021,7 +1085,7 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 	sent := func(project, task, model string, output int) charge {
 		return (&message{model, at, claudeUsage{Output: output}}).charge(owner{stepWorktree, task, project})
 	}
-	ts := transcripts{completeFrom: costsDay(t, "2026-11-01 09:00"), charges: []charge{
+	ts := spending{completeFrom: costsDay(t, "2026-11-01 09:00"), charges: []charge{
 		sent("p", "p/a", "claude-opus-5-5", 500_000),   // $10
 		sent("q", "q/b", "claude-opus-5-5", 1_500_000), // $30, another project's
 		sent("", "", "claude-opus-5-5", 250_000),       // $5, no project's

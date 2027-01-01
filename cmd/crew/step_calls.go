@@ -4,7 +4,6 @@ package main
 
 import (
 	"cmp"
-	"slices"
 	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -43,8 +42,8 @@ func stepCalls(records []Record) []stepCall {
 func (c stepCall) ended() *CallEnded { return cmp.Or(c.end.CallEnded(), &CallEnded{}) }
 
 // ranOnlyInSteps is whether every call made for the task with these records is
-// on record with its step. It's false for a task crew dispatched before it ran
-// tasks in steps, even once crew migrate has put it on one.
+// on record with its step. It's false for a task begun before crew ran tasks in
+// steps, even once crew migrate has put it on one.
 func ranOnlyInSteps(records []Record) bool { return isDriven(records) && !migratedOntoStep(records) }
 
 // stepRow is the name of a step's row in a report: "Addressing review".
@@ -61,10 +60,3 @@ var callingSteps = func() []string {
 	}
 	return rows
 }()
-
-// droppedSteps are the rows that aren't in known, sorted, each once: those of
-// steps this crew no longer has.
-func droppedSteps(rows, known []string) []string {
-	dropped := slices.DeleteFunc(slices.Sorted(slices.Values(rows)), func(row string) bool { return slices.Contains(known, row) })
-	return slices.Compact(dropped)
-}

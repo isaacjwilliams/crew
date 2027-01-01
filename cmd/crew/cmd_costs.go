@@ -29,13 +29,13 @@ const (
 	// What a task's worktree holds besides its steps' calls, such as a session
 	// a person started there.
 	stepWorktree = "Other worktree sessions"
-	// All that's spent in the worktree of a task crew dispatched before it ran
-	// tasks in steps, and on its later calls: no record says what its earlier
-	// sessions were for.
-	stepUnrecorded = "Tasks begun before steps"
-	stepLead       = "Lead sessions"
-	stepGoalLead   = "Goal-lead sessions"
-	stepGardener   = "Gardener"
+	// All that's spent in the worktree of a task begun before crew ran tasks in
+	// steps (ranOnlyInSteps), and on its later calls: no record says what its
+	// earlier sessions were for.
+	stepBeforeSteps = "Tasks begun before steps"
+	stepLead        = "Lead sessions"
+	stepGoalLead    = "Goal-lead sessions"
+	stepGardener    = "Gardener"
 	// The agents a lead or goal lead starts, apart from brief reviews.
 	stepLeadAgents     = "Lead's agents"
 	stepGoalLeadAgents = "Goal leads' agents"
@@ -44,7 +44,7 @@ const (
 
 // The report lists a task's rows, then those of the spend that's no task's.
 var (
-	taskSteps   = slices.Concat([]string{stepBriefReview}, callingSteps, []string{stepWorktree, stepUnrecorded})
+	taskSteps   = slices.Concat([]string{stepBriefReview}, callingSteps, []string{stepWorktree, stepBeforeSteps})
 	sharedSteps = []string{stepLead, stepLeadAgents, stepGoalLead, stepGoalLeadAgents, stepGardener, stepOther}
 )
 
@@ -166,7 +166,7 @@ func cmdCosts(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	ts, err := scanTranscripts(claudeTranscripts(), owners)
+	spent, err := scanSpend(claudeTranscripts(), owners)
 	if err != nil {
 		return err
 	}
@@ -174,10 +174,10 @@ func cmdCosts(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	if ts.unread > 0 {
-		warn("%d transcript lines didn't read, and aren't counted: a session may be writing them", ts.unread)
+	if spent.unread > 0 {
+		warn("%d transcript lines didn't read, and aren't counted: a session may be writing them", spent.unread)
 	}
-	r, err := costsIn(ts, owners.tasks, elsewhere, project, from, to)
+	r, err := costsIn(spent, owners.tasks, elsewhere, project, from, to)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -197,7 +197,7 @@ type spendOwners struct {
 	folders map[string]owner
 	// sessions has the calls each session of the tasks' steps ran, oldest first.
 	// What one sent is the call's, whatever folder its transcript is in.
-	sessions map[string][]*ownedCall
+	sessions map[string][]ownedCall
 	tasks    map[string]Task // by the name their owners give them
 }
 
@@ -207,7 +207,7 @@ func (c *Crew) spendOwners() (spendOwners, error) {
 		return spendOwners{}, err
 	}
 	// A lead's sessions belong to a project by their titles (leadProject).
-	o := spendOwners{map[string]owner{transcriptFolder(c.path("lead")): {step: stepLead}}, map[string][]*ownedCall{}, map[string]Task{}}
+	o := spendOwners{map[string]owner{transcriptFolder(c.path("lead")): {step: stepLead}}, map[string][]ownedCall{}, map[string]Task{}}
 	for _, p := range projects {
 		o.folders[transcriptFolder(gardenerCheckout(p))] = owner{step: stepGardener, project: p.Name}
 		for _, g := range c.goals(p.Name) {
@@ -221,7 +221,7 @@ func (c *Crew) spendOwners() (spendOwners, error) {
 			worktree := owner{step: stepWorktree, task: p.Name + "/" + t.ID(), project: p.Name}
 			inSteps := ranOnlyInSteps(records)
 			if !inSteps {
-				worktree.step = stepUnrecorded
+				worktree.step = stepBeforeSteps
 			}
 			o.tasks[worktree.task] = t
 			o.folders[transcriptFolder(p.taskWorktree(t))] = worktree
@@ -230,7 +230,7 @@ func (c *Crew) spendOwners() (spendOwners, error) {
 				if inSteps {
 					by.step = call.step
 				}
-				o.sessions[call.session] = append(o.sessions[call.session], &ownedCall{stepCall: call, by: by})
+				o.sessions[call.session] = append(o.sessions[call.session], ownedCall{call, by})
 			}
 		}
 	}
@@ -241,78 +241,6 @@ func (c *Crew) spendOwners() (spendOwners, error) {
 type ownedCall struct {
 	stepCall
 	by owner
-	// sent is what the messages it sent cost, as far as this machine's
-	// transcripts hold them, and lastSent is when it sent the last.
-	sent     agent.Usage
-	lastSent time.Time
-	spent    agent.Usage // what it's charged (shareSpend)
-}
-
-// callAt is the call of the session that was under way at a time, or nil when
-// none was: a person may go on with a call's session once it has ended.
-func (o spendOwners) callAt(session string, at time.Time) *ownedCall {
-	for _, call := range slices.Backward(o.sessions[session]) {
-		if at.Before(call.began) {
-			continue
-		}
-		// A record's time leaves out the part of its second.
-		if call.end.ID != "" && !at.Before(call.end.At.Add(time.Second)) {
-			return nil
-		}
-		return call
-	}
-	return nil
-}
-
-// shareSpend works out what each call of a session spent, from the calls, oldest
-// first, so the session's spend counts once.
-//
-// An exited call's record says what it spent. It also holds what an earlier call
-// spent whose own record says nothing, if that one exited too (spentAlone). That
-// much is the earlier call's. Nobody knows whether a call exited that another
-// driver ended, so the later record holds its spend when the record is nearer to
-// what the transcripts hold of both calls than of the later one alone.
-//
-// A call that didn't exit is in no later record, and its own may be short. So it
-// spent what its transcript says, or what its record does when that's elsewhere.
-func shareSpend(session []*ownedCall) {
-	var unsaid []*ownedCall // calls with nothing on record, since the last exited one with something
-	for _, call := range session {
-		recorded := call.ended().Usage
-		tokens := recorded.Total().Tokens()
-		if !call.ended().Exited || tokens == 0 {
-			call.spent = call.sent
-			if len(call.sent.Models) == 0 {
-				call.spent = recorded
-			}
-			if tokens == 0 && (call.ended().Exited || call.ended().leftByItsDriver()) {
-				unsaid = append(unsaid, call)
-			}
-			continue
-		}
-		call.spent = recorded
-		others := tokens - call.sent.Total().Tokens() // what the record holds besides the call's own
-		for _, earlier := range unsaid {
-			sent := earlier.sent.Total().Tokens()
-			if earlier.ended().Exited || others > sent/2 {
-				call.spent = without(call.spent, earlier.sent)
-				others -= sent
-			}
-		}
-		unsaid = nil
-	}
-}
-
-// without is the usage less what part cost, model by model. A model part cost as
-// much on is left out.
-func without(u, part agent.Usage) agent.Usage {
-	left := agent.Usage{Models: map[string]agent.Spend{}}
-	for model, spend := range u.Models {
-		if spend = spend.Minus(part.Models[model]); spend.Dollars > 0 {
-			left.Models[model] = spend
-		}
-	}
-	return left
 }
 
 // transcriptFolder is the folder Claude Code keeps the transcripts of sessions
@@ -357,10 +285,14 @@ type charge struct {
 	agent.Spend
 }
 
-// priced is false when nobody knows what the tokens cost.
+// priced is false when nobody knows what the tokens cost. Tokens always cost
+// something, so no dollars for them means no price: message.spend gives none for a
+// model crew has no rate for, and a record has none for a model Claude Code can't
+// price.
 func (c charge) priced() bool { return c.Dollars > 0 || c.Tokens() == 0 }
 
-// spend is what the message cost at its model's rate: no dollars when there's none.
+// spend is what the message cost at its model's rate. A model with no rate leaves
+// it no dollars, which charge.priced takes for an unknown price.
 func (m *message) spend() agent.Spend {
 	r, _ := rateOf(m.model, m.usage)
 	return agent.Spend{Input: m.usage.Input, CacheWrite: m.usage.CacheWrite, CacheRead: m.usage.CacheRead,
@@ -370,35 +302,10 @@ func (m *message) spend() agent.Spend {
 // charge charges the message to o.
 func (m *message) charge(o owner) charge { return charge{o, m.at, m.model, m.spend()} }
 
-// sentMessage counts a message the call sent.
-func (c *ownedCall) sentMessage(m *message) {
-	if c.sent.Models == nil {
-		c.sent.Models = map[string]agent.Spend{}
-	}
-	c.sent.Models[m.model] = c.sent.Models[m.model].Plus(m.spend())
-	if m.at.After(c.lastSent) {
-		c.lastSent = m.at
-	}
-}
-
-// charges are what the call spent, all at the time it was last active, so a call
-// counts whole in one range.
-func (c *ownedCall) charges() []charge {
-	at := c.lastSent
-	if c.end.ID != "" {
-		at = c.end.lastActive()
-	}
-	var charges []charge
-	for model, spent := range c.spent.Models {
-		charges = append(charges, charge{c.by, at, model, spent})
-	}
-	return charges
-}
-
-// transcripts is the spend on record and in this machine's transcripts, each
+// spending is the spend on record and in this machine's transcripts, each
 // message charged once, and the time from which the transcripts hold every
 // message.
-type transcripts struct {
+type spending struct {
 	charges []charge
 	// completeFrom is when the oldest session Claude Code deletes by age was
 	// last written (sessionWritten). It deletes a session, its subagents'
@@ -409,15 +316,20 @@ type transcripts struct {
 	unread       int // the lines that didn't read
 }
 
-// scanTranscripts charges what the calls in owners have on record, and every
+// scanSpend charges what the calls in owners have on record, and every
 // message in the transcripts under dir that isn't part of that, each once: to
 // the call that sent it, or to the owner of its folder.
-func scanTranscripts(dir string, owners spendOwners) (transcripts, error) {
-	s := costScan{transcripts: transcripts{completeFrom: time.Now()}, owners: owners,
-		readIn: map[*message]owner{}, sentBy: map[*message]*ownedCall{}}
+func scanSpend(dir string, owners spendOwners) (spending, error) {
+	s := costScan{spending: spending{completeFrom: time.Now()}, owners: owners, calls: map[string][]*scannedCall{},
+		readIn: map[*message]owner{}, sentBy: map[*message]*scannedCall{}}
+	for session, calls := range owners.sessions {
+		for _, call := range calls {
+			s.calls[session] = append(s.calls[session], &scannedCall{ownedCall: call})
+		}
+	}
 	folders, err := os.ReadDir(dir)
 	if err != nil {
-		return transcripts{}, err
+		return spending{}, err
 	}
 	for _, f := range folders {
 		if !f.IsDir() {
@@ -428,21 +340,144 @@ func scanTranscripts(dir string, owners spendOwners) (transcripts, error) {
 			o = owner{step: stepOther}
 		}
 		if err := s.folder(filepath.Join(dir, f.Name()), o); err != nil {
-			return transcripts{}, err
+			return spending{}, err
 		}
 	}
 	s.chargeAll()
-	return s.transcripts, nil
+	return s.spending, nil
 }
 
 // costScan is the transcripts read so far, with their messages, so a message
 // Claude Code wrote more than once counts once.
 type costScan struct {
-	transcripts
+	spending
 	owners   spendOwners
+	calls    map[string][]*scannedCall // owners.sessions, with what each call spent
 	messages messages
-	readIn   map[*message]owner      // the owner of the session each was first read in
-	sentBy   map[*message]*ownedCall // the call that sent it, for those a call did
+	readIn   map[*message]owner        // the owner of the session each was first read in
+	sentBy   map[*message]*scannedCall // the call that sent it, for those a call did
+}
+
+// scannedCall is a call and what it spent, as the scan works it out.
+type scannedCall struct {
+	ownedCall
+	// inTranscripts is what the messages it sent cost at crew's rates, as far as
+	// this machine's transcripts hold them, and lastSent is when it sent the last.
+	inTranscripts agent.Usage
+	lastSent      time.Time
+	charged       agent.Usage // what the report says it spent (shareSpend)
+}
+
+// callAt is the call of the session that was under way at a time, or nil when
+// none was: a person may go on with a call's session once it has ended.
+func (s *costScan) callAt(session string, at time.Time) *scannedCall {
+	for _, call := range slices.Backward(s.calls[session]) {
+		if at.Before(call.began) {
+			continue
+		}
+		// A record's time leaves out the part of its second.
+		if call.end.ID != "" && !at.Before(call.end.At.Add(time.Second)) {
+			return nil
+		}
+		return call
+	}
+	return nil
+}
+
+// sentMessage counts a message the call sent.
+func (c *scannedCall) sentMessage(m *message) {
+	if c.inTranscripts.Models == nil {
+		c.inTranscripts.Models = map[string]agent.Spend{}
+	}
+	c.inTranscripts.Models[m.model] = c.inTranscripts.Models[m.model].Plus(m.spend())
+	if m.at.After(c.lastSent) {
+		c.lastSent = m.at
+	}
+}
+
+// shareSpend works out what each call of a session is charged, from the calls,
+// oldest first, so the session's spend counts once.
+//
+// An agent reports its session's totals as a call ends, and the call's record
+// holds those less what the records before it hold (spentAlone). So when a call's
+// own record holds nothing, the next one may hold its spend too. That spend comes
+// off the next call, and the call that spent it is charged what its transcript
+// says.
+func shareSpend(session []*scannedCall) {
+	var unsaid []*scannedCall // whose spend the next record may hold too
+	for _, call := range session {
+		recorded := call.ended().Usage
+		if !call.ended().Exited || call.recordsNothing() {
+			// A stopped call's record may be short, so its transcript comes first.
+			call.charged = call.inTranscripts
+			if len(call.inTranscripts.Models) == 0 {
+				call.charged = recorded
+			}
+			if call.mayBeInNextRecord() {
+				unsaid = append(unsaid, call)
+			}
+			continue
+		}
+		call.charged = recorded
+		extra := recorded.Total().Tokens() - call.inTranscripts.Total().Tokens() // not the call's own
+		for _, earlier := range unsaid {
+			if earlier.isIn(extra) {
+				call.charged = without(call.charged, earlier.inTranscripts)
+				extra -= earlier.inTranscripts.Total().Tokens()
+			}
+		}
+		unsaid = nil
+	}
+}
+
+// recordsNothing is whether the call's record says nothing of what it spent, or
+// it has none.
+func (c *scannedCall) recordsNothing() bool { return c.ended().Usage.Total().Tokens() == 0 }
+
+// mayBeInNextRecord is whether the session's next record may hold what the call
+// spent: its own holds nothing, and the call exited, or may have. Nobody knows
+// whether one did that another driver ended. The agent's totals leave out a call
+// that crew stopped before it exited.
+func (c *scannedCall) mayBeInNextRecord() bool {
+	return c.recordsNothing() && (c.ended().Exited || c.ended().leftByItsDriver())
+}
+
+// isIn is whether the next record does hold what the call spent, when extra of
+// the record's tokens aren't the next call's own. It does if the call exited. If
+// nobody knows whether it did, the record holds it when extra is nearer to what
+// the call sent than to none.
+func (c *scannedCall) isIn(extra int) bool {
+	return c.ended().Exited || extra > c.inTranscripts.Total().Tokens()/2
+}
+
+// without is what a record says was spent, less an earlier call's spend from the
+// transcripts. The record has Claude Code's dollars and the transcripts crew's
+// rates, and both are list prices, but they can differ a little. So what's left of
+// a model may come to no dollars while some tokens remain. It's dropped then, or
+// the report would take the model for one with no rate (charge.priced).
+func without(recorded, earlier agent.Usage) agent.Usage {
+	left := agent.Usage{Models: maps.Clone(recorded.Models)}
+	for model, spend := range earlier.Models {
+		left.Models[model] = left.Models[model].Minus(spend)
+		if left.Models[model].Dollars <= 0 {
+			delete(left.Models, model)
+		}
+	}
+	return left
+}
+
+// charges are what the call spent, all at the time it was last active, so a call
+// counts whole in one range.
+func (c *scannedCall) charges() []charge {
+	at := c.lastSent
+	if c.end.ID != "" {
+		at = c.end.lastActive()
+	}
+	var charges []charge
+	for model, spent := range c.charged.Models {
+		charges = append(charges, charge{c.by, at, model, spent})
+	}
+	return charges
 }
 
 // chargeAll charges each message once all are read: until then, one may still
@@ -455,7 +490,7 @@ func (s *costScan) chargeAll() {
 			s.charges = append(s.charges, m.charge(s.readIn[m]))
 		}
 	}
-	for _, calls := range s.owners.sessions {
+	for _, calls := range s.calls {
 		shareSpend(calls)
 		for _, call := range calls {
 			s.charges = append(s.charges, call.charges()...)
@@ -532,7 +567,7 @@ func (s *costScan) read(path, session string, o owner) error {
 		if isNew {
 			s.readIn[m] = o
 		}
-		if call := s.owners.callAt(session, l.Timestamp); m != nil && call != nil {
+		if call := s.callAt(session, l.Timestamp); m != nil && call != nil {
 			s.sentBy[m] = call
 		}
 		return true
@@ -620,8 +655,8 @@ type costReport struct {
 	total        float64
 	unpriced     map[string]int // the tokens sent in the range of each model there's no rate for
 	rated        []string       // the models counted that there's a rate for
-	// The tasks whose spend in the range is charged to stepUnrecorded.
-	unrecorded map[string]bool
+	// The tasks whose spend in the range is charged to stepBeforeSteps.
+	beforeSteps map[string]bool
 	// What each task the medians count cost in each step it ran, and in all.
 	perTask    map[string][]float64
 	taskTotals []float64
@@ -635,22 +670,22 @@ type costReport struct {
 // leftOut is the tasks that finished in the range but that the medians leave
 // out, by why.
 type leftOut struct {
-	unrecorded int      // begun before crew ran tasks in steps
-	begunEarly int      // begun before the transcripts are complete
-	underWay   int      // under way while another machine ran the crew
-	machines   []string // those other machines
-	unrated    int      // with a message there's no rate for
-	unspent    int      // with no spend on record or in the transcripts: it's somewhere else
+	beforeSteps int      // begun before crew ran tasks in steps
+	begunEarly  int      // begun before the transcripts are complete
+	underWay    int      // under way while another machine ran the crew
+	machines    []string // those other machines
+	unrated     int      // with a message there's no rate for
+	unspent     int      // with no spend on record or in the transcripts: it's somewhere else
 }
 
-// costsIn is the report on the spend in ts from the first day to the last,
+// costsIn is the report on the spend in all from the first day to the last,
 // both included. Its totals count what was spent in the range. Its medians count
 // all that each of the wholeTasks spent, whenever it was sent. For a project,
 // the report counts only what belongs to it, and its tasks.
-func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project string, from, to time.Time) (costReport, error) {
+func costsIn(all spending, tasks map[string]Task, elsewhere []tenure, project string, from, to time.Time) (costReport, error) {
 	end := to.AddDate(0, 0, 1)
-	r := costReport{project: project, from: from, to: to, completeFrom: ts.completeFrom,
-		steps: map[string]float64{}, unpriced: map[string]int{}, unrecorded: map[string]bool{}, noProjectUnpriced: map[string]int{}, perTask: map[string][]float64{}}
+	r := costReport{project: project, from: from, to: to, completeFrom: all.completeFrom,
+		steps: map[string]float64{}, unpriced: map[string]int{}, beforeSteps: map[string]bool{}, noProjectUnpriced: map[string]int{}, perTask: map[string][]float64{}}
 	if project != "" {
 		own := map[string]Task{}
 		for id, t := range tasks {
@@ -660,7 +695,7 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 		}
 		tasks = own
 	}
-	for _, c := range ts.charges {
+	for _, c := range all.charges {
 		if c.at.Before(from) || !c.at.Before(end) {
 			continue
 		}
@@ -677,8 +712,8 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 			}
 			continue
 		}
-		if c.step == stepUnrecorded {
-			r.unrecorded[c.task] = true
+		if c.step == stepBeforeSteps {
+			r.beforeSteps[c.task] = true
 		}
 		r.listRate(c.model)
 		if c.priced() {
@@ -688,11 +723,11 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 			r.unpriced[c.model] += c.Tokens()
 		}
 	}
-	whole, leftOut, err := wholeTasks(tasks, elsewhere, ts.completeFrom, from, end)
+	whole, leftOut, err := wholeTasks(tasks, elsewhere, all.completeFrom, from, end)
 	if err != nil {
 		return costReport{}, err
 	}
-	for _, c := range ts.charges {
+	for _, c := range all.charges {
 		if spend := whole[c.task]; spend != nil {
 			r.listRate(c.model)
 			if c.priced() {
@@ -769,7 +804,7 @@ func wholeTasks(tasks map[string]Task, elsewhere []tenure, completeFrom, from, t
 		}
 		switch {
 		case !ranOnlyInSteps(records):
-			left.unrecorded++
+			left.beforeSteps++
 		case created.Before(completeFrom):
 			left.begunEarly++
 		case len(during) > 0:
@@ -818,7 +853,7 @@ func (r costReport) print(w io.Writer) {
 		fmt.Fprintf(w, "Only project %s's: its tasks, goal leads and gardener, and the sessions of leads started for it alone and their agents.\n\n", r.project)
 	}
 	used := slices.Concat(slices.Collect(maps.Keys(r.steps)), slices.Collect(maps.Keys(r.perTask)))
-	taskRows := slices.Concat(taskSteps, droppedSteps(used, slices.Concat(taskSteps, sharedSteps)))
+	taskRows := slices.Concat(taskSteps, droppedSteps(used))
 	// A row's median, and how many tasks it's over, show only when there are any.
 	row := func(name string, total float64, perTask []float64) []string {
 		cells := []string{name, formatDollars(total), r.share(total)}
@@ -853,10 +888,10 @@ func (r costReport) print(w io.Writer) {
 			fmt.Fprintf(w, "Not priced there, as there's no rate for it: %s, %s tokens.\n", model, thousands(r.noProjectUnpriced[model]))
 		}
 	}
-	fmt.Fprintln(w, "\nEach step's row but Brief review's covers every machine that ran the crew: it's what the step's calls have on record, in Claude Code's own dollars. A call counts whole, on the day it was last active.")
-	fmt.Fprintf(w, "%s, %s and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below. So is a call that was stopped or has no spend on record, if they hold it.\n", stepBriefReview, stepWorktree)
-	if n := len(r.unrecorded); n > 0 {
-		fmt.Fprintf(w, "%s is what was spent in the worktrees of %s crew dispatched before it recorded each call's step: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.\n", stepUnrecorded, plural(n, "task"))
+	fmt.Fprintf(w, "\n%s, %s and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below.\n", stepBriefReview, stepWorktree)
+	fmt.Fprintln(w, "The other steps' rows cover every machine that ran the crew: they're what the steps' calls have on record, in Claude Code's own dollars. A call that was stopped, or has no spend on record, is priced from its transcript instead, when this machine has it. A call counts whole, on the day it was last active.")
+	if n := len(r.beforeSteps); n > 0 {
+		fmt.Fprintf(w, "%s is what was spent in the worktrees of %s begun before crew ran tasks in steps: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.\n", stepBeforeSteps, plural(n, "task"))
 	}
 	fmt.Fprintln(w, "\nA step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.")
 	fmt.Fprintf(w, "It counts only tasks this machine's transcripts hold whole: those begun since %s, from when they're complete, and not under way while another machine ran the crew.",
@@ -882,11 +917,22 @@ func (r costReport) print(w io.Writer) {
 	fmt.Fprintln(w, "A cache write costs 1.25 times input when it's kept for five minutes, and twice input for an hour.")
 }
 
+// droppedSteps are the rows in used of steps this crew no longer has, sorted, each
+// once. A task's records may name one, and its spend still needs a row. Spend is
+// charged only to a step's row or to one listed in taskSteps or sharedSteps, so a
+// row that's in neither list is such a step's.
+func droppedSteps(used []string) []string {
+	dropped := slices.DeleteFunc(slices.Sorted(slices.Values(used)), func(row string) bool {
+		return slices.Contains(taskSteps, row) || slices.Contains(sharedSteps, row)
+	})
+	return slices.Compact(dropped)
+}
+
 // reasons says how many tasks were left out for each reason there is.
 func (l leftOut) reasons() []string {
 	var reasons []string
-	if l.unrecorded > 0 {
-		reasons = append(reasons, fmt.Sprintf("%d begun before crew recorded its steps", l.unrecorded))
+	if l.beforeSteps > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d begun before crew ran tasks in steps", l.beforeSteps))
 	}
 	if l.begunEarly > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d begun before then", l.begunEarly))
