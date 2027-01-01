@@ -267,23 +267,27 @@ func (d driver) noteBaseSHAs() error {
 // another.
 func tips(wt, branch string) (here, there string, err error) {
 	ours, origins := "refs/heads/"+branch, "refs/remotes/origin/"+branch
-	refs, err := git(wt, "for-each-ref", "--format=%(refname) %(objectname)", ours, origins)
-	for line := range strings.Lines(refs) {
-		ref, commit, _ := strings.Cut(strings.TrimSpace(line), " ")
-		switch ref { // git also lists what's under a name, such as ours/more
-		case ours:
-			here = commit
-		case origins:
-			there = commit
-		}
-	}
-	if err == nil && here == "" {
-		here, err = git(wt, "rev-parse", "--verify", ours) // for its error: for-each-ref just leaves the branch out
+	at, err := commitsAt(wt, ours, origins)
+	if err == nil && at[ours] == "" {
+		at[ours], err = git(wt, "rev-parse", "--verify", ours) // for its error, which says what's wrong
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
 	}
-	return here, there, nil
+	return at[ours], at[origins], nil
+}
+
+// commitsAt reads, with one git, the commit each of the refs is at, by the ref's full
+// name. A ref that doesn't exist is left out. git also gives the refs under each name,
+// such as refs/heads/a/b for refs/heads/a.
+func commitsAt(repo string, refs ...string) (map[string]string, error) {
+	out, err := git(repo, append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, refs...)...)
+	at := map[string]string{}
+	for line := range strings.Lines(out) {
+		ref, commit, _ := strings.Cut(strings.TrimSpace(line), " ")
+		at[ref] = commit
+	}
+	return at, err
 }
 
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
