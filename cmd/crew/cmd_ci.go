@@ -145,10 +145,12 @@ func (t Task) ciFixDue() bool {
 	return t.Status().PRTroubleCounts() && t.Get("ci_state") == string(ciFailing)
 }
 
-// redCIReport is how crew ci-fix reported red CI.
+// redCIReport is how crew ci-fix reported red CI: in a round for the worker, or a
+// question for the user. It has neither when there was nothing to report.
 type redCIReport struct {
-	round *Round // the review round that sends it to the worker, or nil when it asked the user
-	fixes int    // the rounds the branch caused before it (ciFixes)
+	round    *Round
+	question *Question
+	fixes    int // the CI rounds the branch caused before this report (ciFixes)
 }
 
 // ciFix does crew ci-fix's work for t. It may return with the ledger lock held.
@@ -222,6 +224,7 @@ func (c *Crew) ciFix(p *Project, t Task) (redCIReport, error) {
 		if _, err := t.ask("crew ci-fix", q); err != nil {
 			return none, fail("%v", err)
 		}
+		reported.question = &q
 		t.Log(fmt.Sprintf("CI still red on %s after %d CI rounds the branch caused; recorded under Open questions for the user", head, reported.fixes))
 		c.printf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d); recorded under Open questions\n", head, reported.fixes, maxFixes)
 	}

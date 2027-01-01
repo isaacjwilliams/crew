@@ -325,7 +325,8 @@ func splitRefusal(stderr string) (rest, why string) {
 
 // tickRecords is the share of a tick that only records, for a task in flight,
 // paused or not: its PR's new comments, red CI and conflicts. It reads no sessions. Each
-// of its steps asks GitHub, so it waits for a tick that GitHub answers.
+// of its steps asks GitHub, so it waits for a tick that GitHub answers. A step that
+// recorded nothing, for whatever reason, returns nothing to tell of.
 func (c *Crew) tickRecords(p *Project, t Task, news *tickNews) {
 	if !t.Status().InFlight() {
 		return
@@ -348,16 +349,15 @@ func (c *Crew) tickRecords(p *Project, t Task, news *tickNews) {
 	}
 	if t.ciFixDue() {
 		var reported redCIReport
-		err := c.callStep("crew ci-fix "+name, func(c *Crew) (err error) {
+		c.callStep("crew ci-fix "+name, func(c *Crew) (err error) {
 			reported, err = c.ciFix(p, t)
 			return err
 		})
-		switch round := reported.round; {
-		case err != nil:
-		case round == nil:
-			news.did(p.Name, "%s: CI still red after %d CI rounds the branch caused, for you", id, reported.fixes)
-		default:
+		if round := reported.round; round != nil {
 			news.did(p.Name, "%s: CI round %d recorded: red on %s", id, round.Number, round.RedCI.Head)
+		}
+		if reported.question != nil {
+			news.did(p.Name, "%s: CI still red after %d CI rounds the branch caused, for you", id, reported.fixes)
 		}
 	}
 	if t.catchUpDue() {
