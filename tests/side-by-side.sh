@@ -4,8 +4,9 @@
 #
 #   go test -exec "$PWD/tests/side-by-side.sh" ./...
 #
-# In one process, cmd/crew's tests run one at a time: they set environment
-# variables, which Go doesn't allow in parallel tests.
+# In one process, the tests that take half of cmd/crew's time still run one at a
+# time: they set environment variables or package variables, which the whole
+# process shares.
 #
 # Every process gets the flags go test gives the binary. -timeout's limit is for
 # all of them together: a process that starts late gets what's left of it, so a
