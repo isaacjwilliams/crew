@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -246,11 +247,10 @@ func TestTickSaysWhatEachStepDid(t *testing.T) {
 			given: func(t *testing.T, h *roundsHistory) {
 				conflicts(h)
 				shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
-				h.fakes.onRun = func(args []string) { // just before catch-up asks origin
-					if strings.Contains(strings.Join(args, " "), catchUpReads) {
-						gitRepo{t, h.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
-					}
-				}
+				// The call catch-up makes just before it asks origin.
+				h.whileRuns([]string{"gh", "pr", "view", testPR, "--json", catchUpReads}, func() {
+					gitRepo{t, h.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+				})
 			},
 			stderr: "crew: stopped 'git ls-remote origin refs/heads/main': it ran past its 300ms limit\n" +
 				"crew: can't read main on origin: timed out after 300ms\n",
@@ -264,28 +264,21 @@ func TestTickSaysWhatEachStepDid(t *testing.T) {
 			}
 			c.given(t, h)
 			ledger := gitRepo{t, h.Home}
-			from, began := ledger.git("rev-parse", "HEAD"), time.Now()
+			from := ledger.git("rev-parse", "HEAD")
 
 			said := watchStreams(t)
-			_, err := h.tickEnded(t)
+			var err error
+			news := h.newsOfDoing(func() { _, err = h.tickEnded(t) })
 			stdout, stderr := said()
 
-			var news strings.Builder
-			for _, item := range h.newsSince(began) {
-				news.WriteString(item.text + "\n")
-			}
 			fails := ""
 			if err != nil {
 				fails = err.Error()
 			}
-			wantNews := c.news
-			if wantNews == "" {
-				wantNews = c.stdout
-			}
 			for _, got := range []struct{ what, is, want string }{
 				{"printed", stdout, c.stdout},
 				{"said on stderr", strings.ReplaceAll(stderr, h.Home, "HOME"), c.stderr},
-				{"told the leads", news.String(), wantNews},
+				{"told the leads", strings.Join(news, "\n"), strings.TrimSuffix(cmp.Or(c.news, c.stdout), "\n")},
 				{"failed with", fails, c.fails},
 				{"committed", ledger.git("log", "--reverse", "--format=%s", from+".."), c.commits},
 			} {

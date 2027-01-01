@@ -122,10 +122,7 @@ func cmdTick(c *Crew, args []string) error {
 	if gitOK(c.Home, "remote", "get-url", "origin") && !c.pushNow(os.Stderr) {
 		warn("couldn't push the ledger to origin; the next tick tries again")
 	}
-	if syncFailed != nil {
-		return syncFailed
-	}
-	return noGitHub
+	return cmp.Or(syncFailed, noGitHub)
 }
 
 // tickProjects is the tick's pass over the projects in scope ("" for every
@@ -336,14 +333,14 @@ func (c *Crew) tickRecords(p *Project, t Task, news *tickNews) {
 	// new comments to read.
 	if t.PR() != "" && (c.commentsReadDue(t) || t.hasUnwrittenRounds()) {
 		var found newFeedback
-		err := c.callStep("crew feedback "+name, func(c *Crew) (err error) {
+		c.callStep("crew feedback "+name, func(c *Crew) (err error) {
 			found, err = c.feedback(p, t, "", "crew feedback", "")
 			return err
 		})
-		if n := len(found.rounds); err == nil && n > 0 {
+		if n := len(found.rounds); n > 0 {
 			news.did(p.Name, "%s: review round %d recorded", id, found.rounds[n-1].Round().Number)
 		}
-		if n := len(found.questions); err == nil && n > 0 {
+		if n := len(found.questions); n > 0 {
 			news.did(p.Name, "%s: %d comment(s) from collaborators, for you", id, n)
 		}
 	}
@@ -363,11 +360,11 @@ func (c *Crew) tickRecords(p *Project, t Task, news *tickNews) {
 	}
 	if t.catchUpDue() {
 		var round *Round
-		err := c.callStep("crew catch-up "+name, func(c *Crew) (err error) {
+		c.callStep("crew catch-up "+name, func(c *Crew) (err error) {
 			round, err = c.catchUp(p, t)
 			return err
 		})
-		if err == nil {
+		if round != nil {
 			news.did(p.Name, "%s: catch-up round %d recorded: conflicts with %s", id, round.Number, round.Conflict.Base)
 		}
 	}
