@@ -68,6 +68,27 @@ func TestALookAtALockOnlyLooks(t *testing.T) {
 	}
 }
 
+// A lock is free once it's closed, though a process crew is starting still has a copy of
+// its file: a second descriptor here, as a child has until it execs.
+func TestAClosedLockIsFreeWhileAnotherProcessStarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	held, err := flock(path, 0, time.Sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := syscall.Dup(int(held.file.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(copied)
+	held.Close()
+	again, err := flock(path, 0, time.Sleep)
+	if err != nil {
+		t.Fatalf("taking the lock once it's closed: %v, want it free", err)
+	}
+	again.Close()
+}
+
 // A look that fails says so: crew pause must not take a lock it can't look at for a free
 // one, and leave a call running.
 func TestALookAtALockSaysWhenItFails(t *testing.T) {

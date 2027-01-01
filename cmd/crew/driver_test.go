@@ -1394,7 +1394,7 @@ func TestDriverListsAQuestionUnderItsMovesLock(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
-	var moved, listed *os.File
+	var moved, listed *heldLock
 	a.during = func() {
 		t.Cleanup(func() { rename = os.Rename })
 		rename = func(old, new string) error {

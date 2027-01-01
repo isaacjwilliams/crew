@@ -246,8 +246,8 @@ func (p *Project) worktreeLog(t Task) string {
 // worktree until the task's first step is on record, so cleanup never removes a
 // worktree that work is starting in. crew hand-over holds it while it writes the
 // PR body, and the driver while it makes the worktree, checks a step's base,
-// merges the base or hands the task over. Close the file to let it go.
-func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
+// merges the base or hands the task over. Close it to let it go.
+func (c *Crew) worktreeLock(p *Project, t Task) (*heldLock, error) {
 	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {
 		return nil, notYet("another crew command is working in %s's worktree; this one can run once it's done", t.ID())

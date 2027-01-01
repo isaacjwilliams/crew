@@ -23,10 +23,10 @@ import (
 func evidenceClone(p *Project) string { return filepath.Join(p.WorkRoot(), p.Name, "_evidence") }
 
 // evidenceLock takes the lock on project's evidence clone, waiting up to 2
-// minutes for it. Close the file to let it go. Never hold it while git talks to
+// minutes for it. Close it to let it go. Never hold it while git talks to
 // the evidence repo. It waits through the tools, so a test can act while a
 // command waits for the lock.
-func (c *Crew) evidenceLock(project string) (*os.File, error) {
+func (c *Crew) evidenceLock(project string) (*heldLock, error) {
 	lock, err := flock(c.path(".crew-evidence-"+project+".lock"), 2*time.Minute, c.tools.sleep)
 	if errors.Is(err, errLocked) {
 		return nil, fail("another crew command has held %s's evidence clone for 2 minutes; try again", project)
@@ -103,7 +103,7 @@ func pastOldRepo(clone string) string {
 type evidenceTalk struct {
 	*Crew
 	project, clone string
-	lock           *os.File
+	lock           *heldLock
 	until          time.Time // when the talk stops waiting for the repo
 }
 

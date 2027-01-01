@@ -336,9 +336,9 @@ func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 }
 
 // driverLock takes t's driver lock, without waiting: one driver runs a task at
-// a time. It fails with errLocked while another holds it. Close the file to let
-// it go.
-func (c *Crew) driverLock(t Task) (*os.File, error) {
+// a time. It fails with errLocked while another holds it. Close it to let it
+// go.
+func (c *Crew) driverLock(t Task) (*heldLock, error) {
 	return flock(c.driverLockPath(t), 0, time.Sleep)
 }
 

@@ -54,7 +54,7 @@ type newsItem struct {
 // lockNews holds back other writers and readers of the day files until the lock
 // is closed. A line is timed and written under it, and a session reads and moves
 // its since under it, so no line can turn up behind a since that's passed it.
-func (c *Crew) lockNews() (*os.File, error) {
+func (c *Crew) lockNews() (*heldLock, error) {
 	return flock(c.path(".crew-news.lock"), 10*time.Second, time.Sleep)
 }
 
