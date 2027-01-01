@@ -82,20 +82,16 @@ func checksToFix(records []Record) []*CriterionEvidence {
 	return nil
 }
 
-// failedWith are the failed checks that made the move someFailed, by criterion.
-// Only a gathering call records failed evidence, and driver.leave appends it with
-// the call's move, in one commit. So in the file's order, which records is in,
-// they're the failed evidence between the move before and this one. Other records
-// of the call, such as a new PR body, may lie between them.
+// failedWith are the failed checks that made the move someFailed, by criterion:
+// those in the result of the last gathering call to return before that move.
 func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
-	at := slices.IndexFunc(records, func(r Record) bool { return r.ID == someFailed.ID })
+	ordered := inOrder(records)
+	at := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == someFailed.ID })
+	gathered, _, _ := lastResult[worker.Gathered](ordered[:at], worker.GatheringEvidence{})
 	var failed []*CriterionEvidence
-	for _, r := range slices.Backward(records[:at]) {
-		if r.Stepped() != nil {
-			break
-		}
-		if e := r.Evidence(); e != nil && e.Failed {
-			failed = append(failed, e)
+	for _, e := range gathered.Evidence {
+		if checkFailed(e) {
+			failed = append(failed, unwordedEvidence(e))
 		}
 	}
 	slices.SortFunc(failed, func(a, b *CriterionEvidence) int { return a.Criterion - b.Criterion })

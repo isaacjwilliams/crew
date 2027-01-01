@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -198,26 +200,127 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	}
 }
 
-// A new body goes on record between a gathering call's evidence and its move. The
-// fix follows all the same, told of that call's failed checks and no earlier one's.
-func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
+// Which checks failed in a gathering is what its call returned, wherever the
+// task's records sit in their file and whatever else is among them.
+func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
 	f, task, wt := gatheringTask(t)
-	calls := f.driveTurns(t, task, takingTurns(t,
-		gathersWithBody(wt, "It pages.", 2), fixes(wt, commitsNothing, "Restarted it."),
-		gathersWithBody(wt, "It pages by 100.", 1), fixes(wt, commitsNothing, "Restarted it.")))
-	wantLastMoves(t, task, "SomeFailed", "FixedOutsideCode", "SomeFailed", "FixedOutsideCode")
-	if len(calls) < 4 {
-		t.Fatalf("crew made %d calls, want each failed check fixed", len(calls))
+	var turns []func() string
+	for _, criteria := range [][]int{{2}, {1}, {1, 2}} {
+		turns = append(turns, failsAndIsFixed(wt, criteria...)...)
 	}
-	head := wt.git("rev-parse", "HEAD")[:12]
-	for call, failed := range map[int]string{
-		1: "### 2. It sorts. (on " + head + ")\n\nthe check of 2: FAIL",
-		3: "### 1. It pages. (on " + head + ")\n\nthe check of 1: FAIL",
-	} {
-		_, told, _ := strings.Cut(calls[call].Prompt, "# The checks that failed\n")
-		if !strings.HasSuffix(strings.TrimSpace(told), "\n\n"+failed) || strings.Count(told, "###") != 1 {
-			t.Errorf("fixing call %d is told of the checks\n%s\nwant only\n%s", call, told, failed)
+	f.driveTurns(t, task, takingTurns(t, turns...))
+	all := recordsAfter(t, task, 0)
+	var moves []int // where each SomeFailed move is in all
+	for i, r := range all {
+		if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
+			moves = append(moves, i)
 		}
+	}
+	if len(moves) != 3 {
+		t.Fatalf("the task made %d SomeFailed moves, want 3", len(moves))
+	}
+
+	head := wt.git("rev-parse", "HEAD")[:12]
+	want := readsOfFailedChecks{
+		told:     "### 1. It pages. (on " + head + ")\n\nthe check of 1: FAIL",
+		question: "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts.",
+		move:     "FixedOutsideCode",
+	}
+	for name, vary := range map[string]func([]Record) []Record{
+		"as written": slices.Clone[[]Record],
+		"other records between a call and its move": withRecordsBeforeEachSomeFailed,
+		"the evidence at the end":                   withEvidenceLast,
+		"the lines shuffled":                        shuffled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := readsOfFailedChecks{}
+			writeRecords(t, task, vary(all[:moves[1]+1])) // two failed gatherings
+			told, err := failedChecks(task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.told = told
+			fix, err := readFixed(worker.FixingEvidence{})([]byte(fixes(wt, commitsNothing, "Restarted it.")()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := driver{Crew: f.Crew, task: task}
+			next, _, err := fix.next(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.move = next.name
+
+			writeRecords(t, task, vary(all[:moves[2]+1])) // three
+			if _, err := d.askAboutFailedChecks(recordsAfter(t, task, 0), worker.FixingEvidence{}); err != nil {
+				t.Fatal(err)
+			}
+			q := openQuestion(t, task)
+			if q == nil {
+				t.Fatal("crew asked nothing")
+			}
+			_, got.question, _ = strings.Cut(q.Text, "What should that step do?")
+			t.Logf("crew reads %+v", got)
+			if got != want {
+				t.Errorf("crew reads\n%+v\nwant\n%+v", got, want)
+			}
+		})
+	}
+}
+
+// readsOfFailedChecks is what crew makes of a task's failed gatherings.
+type readsOfFailedChecks struct {
+	told     string // what the fixing call is told of the checks
+	question string // the checks the question to the lead lists
+	move     string // the move a fix that commits nothing leads to
+}
+
+// withRecordsBeforeEachSomeFailed adds, just before each SomeFailed move, a
+// record crew orders, which the move then comes after, and one it doesn't.
+func withRecordsBeforeEachSomeFailed(records []Record) []Record {
+	var out []Record
+	for _, r := range records {
+		if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
+			ordered := newRecord("test", records)
+			ordered.Payload, ordered.After = &SecurityReview{Findings: "None."}, r.After
+			unordered := newRecord("test", records)
+			unordered.Payload = &Decided{Call: "worker", Text: "Sort in memory."}
+			r.After = []string{ordered.ID}
+			out = append(out, ordered, unordered)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// withEvidenceLast moves the evidence records to the end of the file.
+func withEvidenceLast(records []Record) []Record {
+	isEvidence := func(r Record) bool { return r.Evidence() != nil }
+	others := slices.DeleteFunc(slices.Clone(records), isEvidence)
+	evidence := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !isEvidence(r) })
+	return append(others, evidence...)
+}
+
+// shuffled is records in an order unlike the one they were written in.
+func shuffled(records []Record) []Record {
+	out := slices.Clone(records)
+	rand.New(rand.NewPCG(1, 2)).Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
+// writeRecords makes records the whole of the task's records file.
+func writeRecords(t *testing.T, task Task, records []Record) {
+	t.Helper()
+	var lines []byte
+	for _, r := range records {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(append(lines, b...), '\n')
+	}
+	if err := os.WriteFile(task.RecordsPath(), lines, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -269,18 +372,12 @@ func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
 	}
 }
 
-// gathersWithBody is a gathering call's turn on the head it finds, where the
-// checks of criteria fail and the others hold. A body that isn't "" is the PR's
-// new one.
-func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
-	return func() string {
-		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...), PRBody: body})
-	}
-}
-
-// gathersHere is gathersWithBody with no new body.
+// gathersHere is a gathering call's turn on the head it finds, where the checks
+// of criteria fail and the others hold.
 func gathersHere(wt gitRepo, criteria ...int) func() string {
-	return gathersWithBody(wt, "", criteria...)
+	return func() string {
+		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...)})
+	}
 }
 
 // failsAndIsFixed are a gathering call's turn whose checks of criteria fail, and
