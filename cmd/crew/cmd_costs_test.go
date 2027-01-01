@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
+	"github.com/isaacjwilliams/crew/cmd/crew/proc"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -31,11 +35,6 @@ func assistantLine(id, model string, at time.Time, output int, block string) str
 	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"entrypoint":"cli","message":{"id":%q,"model":%q,"content":[%s],`+
 		`"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":%d}}}`+"\n",
 		at.Format(time.RFC3339Nano), id, model, block, output)
-}
-
-// toolUseBlock is a tool call in an assistant message.
-func toolUseBlock(id, name, input string) string {
-	return fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":%s}`, id, name, input)
 }
 
 // writeTranscript writes lines to path under dir, making its folders.
@@ -72,7 +71,7 @@ func TestCostsCountEachMessageInTheRangeOnce(t *testing.T) {
 	writeTranscript(t, dir, "-crew-lead/s2.jsonl",
 		assistantLine("msg_1", opus, costsDay(t, "2026-11-18 10:00"), 0, `{"type":"text"}`))
 
-	ts, err := scanTranscripts(dir, map[string]owner{"-crew-lead": {step: stepLead}})
+	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +120,9 @@ func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
 	}
 
 	at := costsDay(t, "2026-11-18 10:00")
-	charges := []*charge{
-		{owner{step: stepLead}, &message{"claude-opus-5-5", at, long}},
-		{owner{step: stepLead}, &message{"claude-haiku-5-5", at, long}},
-		{owner{step: stepLead}, &message{"claude-mystery-1", at, long}},
+	var charges []charge
+	for _, model := range []string{"claude-opus-5-5", "claude-haiku-5-5", "claude-mystery-1"} {
+		charges = append(charges, (&message{model, at, long}).charge(owner{step: stepLead}))
 	}
 	r := costs(t, transcripts{charges: charges}, nil, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
 	var out strings.Builder
@@ -140,101 +138,53 @@ func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
 	}
 }
 
-// A subagent is charged to its step: in a task's worktree, /simplify's and
-// /security-review's agents to theirs, crew's review agents to theirs, even
-// when the worker starts them straight after a skill's, and the worker's own
-// to a step named by the agent, whatever it was asked to do, and all of them
-// to the task. A brief review is its own step, charged to the task whose file
-// it was given, whoever ran it, and a lead's or goal lead's other agents are
-// charged to a step for them and to no task.
+// An agent a session starts is charged with its session, except that a brief
+// review is its own step, charged to the task whose file it was given, whoever
+// ran it, and a lead's or goal lead's other agents are charged to a step for them
+// and to no task.
 func TestCostsChargeEachAgentToItsStep(t *testing.T) {
 	dir := t.TempDir()
 	at := costsDay(t, "2026-11-18 10:00")
 	opus := "claude-opus-5-5"
-	task := "-work-p-001-a"
-	// Each message's output tokens say which session it's from.
-	writeTranscript(t, dir, task+"/main.jsonl",
-		assistantLine("m1", opus, at, 1, toolUseBlock("t1", "Agent", `{"subagent_type":"general-purpose","description":"Review the diff"}`)),
-		assistantLine("m2", opus, at, 1, toolUseBlock("t2", "Skill", `{"skill":"simplify"}`)),
-		assistantLine("m3", opus, at, 1, toolUseBlock("t3", "Bash", `{"command":"git diff"}`)),
-		assistantLine("m4", opus, at, 1, toolUseBlock("simplify-1", "Agent", `{}`)),
-		assistantLine("m4", opus, at, 1, toolUseBlock("simplify-2", "Agent", `{}`)),
-		assistantLine("m4", opus, at, 1, toolUseBlock("observer", "Agent", `{}`)),
-		assistantLine("m4", opus, at, 1, toolUseBlock("test-review", "Agent", `{}`)),
-		assistantLine("m5", opus, at, 1, toolUseBlock("t5", "Read", `{}`)),
-		assistantLine("m6", opus, at, 1, toolUseBlock("own-2", "Agent", `{}`)),
-		assistantLine("m7", opus, at, 1, toolUseBlock("t7", "Skill", `{"skill":"security-review"}`)),
-		assistantLine("m8", opus, at, 1, toolUseBlock("security-1", "Task", `{}`)),
-		// A skill that starts no agents leaves its window open: the transcript
-		// doesn't say where its turn ends. The worker's next built-in agent is
-		// charged to the skill, which is a known mischarge.
-		assistantLine("m9", opus, at, 1, toolUseBlock("t9", "Skill", `{"skill":"simplify"}`)),
-		assistantLine("m10", opus, at, 1, toolUseBlock("t10", "Read", `{}`)),
-		assistantLine("m11", opus, at, 1, toolUseBlock("own-3", "Agent", `{}`)),
-	)
-	subagent := func(folder, id, agentType, toolUseID, prompt string, output int) {
+	// Each message's output tokens say which agent it's from.
+	subagent := func(folder, id, agentType, prompt string, output int) {
 		path := folder + "/main/subagents/agent-" + id
-		if agentType != "" {
-			builtIn := agentType == "general-purpose" || agentType == "Explore"
-			writeTranscript(t, dir, path+".meta.json", fmt.Sprintf(`{"agentType":%q,"isBuiltIn":%t,"description":"Review it","toolUseId":%q}`, agentType, builtIn, toolUseID))
-		}
+		writeTranscript(t, dir, path+".meta.json", fmt.Sprintf(`{"agentType":%q}`, agentType))
 		writeTranscript(t, dir, path+".jsonl",
 			fmt.Sprintf(`{"type":"user","timestamp":"2026-11-18T10:00:00Z","message":{"role":"user","content":%q}}`+"\n", prompt),
 			assistantLine(folder+"/"+id, opus, at, output, `{"type":"text"}`))
 	}
-	subagent(task, "own-1", "general-purpose", "t1", "Review the diff for bugs.", 10)
-	subagent(task, "simplify-1", "general-purpose", "simplify-1", "Look for reuse.", 11)
-	subagent(task, "simplify-2", "Explore", "simplify-2", "Look for waste.", 12)
-	subagent(task, "own-2", "general-purpose", "own-2", "Find the callers.", 13)
-	subagent(task, "own-3", "general-purpose", "own-3", "Find the tests.", 24)
-	subagent(task, "security-1", "general-purpose", "security-1", "Check for injection.", 14)
-	subagent(task, "observer", "casual-observer", "observer", "Base origin/main.", 15)
-	subagent(task, "test-review", "test-review", "test-review", "Review the tests.", 19)
-	subagent(task, "reviewer", "reviewer", "t10", "Scope: the PR.", 16)
-	subagent(task, "explore", "Explore", "t11", "Find it.", 17)
-	subagent(task, "unrecorded", "", "", "Do it.", 18)
-	subagent("-crew-lead", "brief", "brief-reviewer", "t12", "/home/u/crew/projects/p/tasks/001-a.md", 20)
-	subagent("-crew-lead", "helper", "general-purpose", "t13", "Look at /home/u/crew/projects/p/tasks/001-a.md.", 21)
-	subagent("-work-p-_goal-g", "helper", "Explore", "t16", "Look around.", 25)
-	subagent("-work-p-_goal-g", "plan", "plan-reviewer", "t14", "Review /home/v/crew/projects/p/tasks/002-b.md.", 22)
-	subagent("-home-u-Code-elsewhere", "reviewer", "reviewer", "t15", "Review it.", 23)
-	subagent("-crew-lead", "unnamed-brief", "brief-reviewer", "t17", "Review the brief I pasted.", 26)
+	subagent("-work-p-001-a", "helper", "general-purpose", "Find the callers.", 10)
+	subagent("-crew-lead", "brief", "brief-reviewer", "/home/u/crew/projects/p/tasks/001-a.md", 20)
+	subagent("-crew-lead", "helper", "general-purpose", "Look at /home/u/crew/projects/p/tasks/001-a.md.", 21)
+	subagent("-crew-lead", "unnamed-brief", "brief-reviewer", "Review the brief I pasted.", 22)
+	subagent("-work-p-_goal-g", "brief", "brief-reviewer", "Review /home/v/crew/projects/p/tasks/002-b.md.", 30)
+	subagent("-work-p-_goal-g", "helper", "Explore", "Look around.", 31)
+	subagent("-home-u-Code-elsewhere", "reviewer", "reviewer", "Review it.", 40)
 
-	ts, err := scanTranscripts(dir, map[string]owner{
-		task:              {stepWorker, "p/001-a", "p"},
+	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{
+		"-work-p-001-a":   {stepWorktree, "p/001-a", "p"},
 		"-crew-lead":      {step: stepLead},
 		"-work-p-_goal-g": {step: stepGoalLead, project: "p"},
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[int]owner{}
 	for _, c := range ts.charges {
-		got[c.usage.Output] = c.owner
+		got[c.Tokens()] = c.owner
 	}
-	for output, want := range map[int]owner{
-		1:  {stepWorker, "p/001-a", "p"},
-		10: {"general-purpose", "p/001-a", "p"},
-		11: {stepExhale, "p/001-a", "p"},
-		12: {stepExhale, "p/001-a", "p"},
-		13: {"general-purpose", "p/001-a", "p"},
-		14: {stepSecurityReview, "p/001-a", "p"},
-		15: {stepPrePRReview, "p/001-a", "p"},
-		16: {stepAutomatedReview, "p/001-a", "p"},
-		17: {"Explore", "p/001-a", "p"},
-		18: {"unnamed agent", "p/001-a", "p"},
-		19: {"test-review", "p/001-a", "p"},
+	want := map[int]owner{
+		10: {stepWorktree, "p/001-a", "p"},
 		20: {stepBriefReview, "p/001-a", "p"},
 		21: {step: stepLeadAgents},
-		22: {stepBriefReview, "p/002-b", "p"},
-		23: {step: stepOther},
-		24: {stepExhale, "p/001-a", "p"},
-		25: {step: stepGoalLeadAgents, project: "p"},
-		26: {step: stepBriefReview},
-	} {
-		if got[output] != want {
-			t.Errorf("the message with %d output tokens is charged to %+v; want %+v", output, got[output], want)
-		}
+		22: {step: stepBriefReview},
+		30: {stepBriefReview, "p/002-b", "p"},
+		31: {step: stepGoalLeadAgents, project: "p"},
+		40: {step: stepOther},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the messages, by their output tokens, are charged to %+v; want %+v", got, want)
 	}
 }
 
@@ -274,7 +224,7 @@ func TestCostsAreCompleteFromTheOldestSessionsLastWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ts, err := scanTranscripts(dir, map[string]owner{"-crew-lead": {step: stepLead}})
+	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +241,7 @@ func TestCostsAreCompleteFromTheOldestSessionsLastWrite(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "-crew-lead", "running.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if ts, err = scanTranscripts(dir, map[string]owner{"-crew-lead": {step: stepLead}}); err != nil {
+	if ts, err = scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}}); err != nil {
 		t.Fatal(err)
 	}
 	if ts.completeFrom.Before(began) {
@@ -328,16 +278,50 @@ func finishedTask(t *testing.T, id, created, merged string) Task {
 
 // ranOnTheMachine gives a task the records the machine leaves of one that was
 // created and merged at those times: the lead's draft and ready, its dispatch
-// to its first step, the merge crew sync saw, and the driver's last move. With
-// a step on record, finishOf reads its history as it does a real task's.
-func ranOnTheMachine(t *testing.T, task Task, created, merged time.Time) {
+// to its first step, its calls, the merge crew sync saw, and the driver's last
+// move. With a step on record, finishOf reads its history as it does a real
+// task's.
+func ranOnTheMachine(t *testing.T, task Task, created, merged time.Time, calls ...machineCall) {
 	t.Helper()
 	c := testCrew{}
 	recordStatus(t, task, Draft, created)
 	recordStatus(t, task, Ready, created)
 	c.movedAt(t, task, created, "dispatch", worker.Implementing{})
+	ran(t, task, calls...)
 	recordStatus(t, task, Merged, merged)
 	c.movedAt(t, task, merged.Add(10*time.Second), "Merged", worker.Delivered{})
+}
+
+// machineCall is a call one of a task's steps made, which took ten minutes.
+type machineCall struct {
+	began   string
+	step    worker.Step
+	session string
+	dollars map[string]float64 // what its record says it spent, by model
+	stopped bool               // crew ended it
+}
+
+func called(began string, step worker.Step, session string, dollars map[string]float64) machineCall {
+	return machineCall{began: began, step: step, session: session, dollars: dollars}
+}
+
+// ran records that the task's steps made the calls, as the driver does.
+func ran(t *testing.T, task Task, calls ...machineCall) {
+	t.Helper()
+	for _, c := range calls {
+		began := costsDay(t, c.began)
+		stepped := add(t, task, Record{At: began, Payload: &Stepped{Step: c.step.Name(), Move: "dispatch"}})
+		called := add(t, task, Record{At: began, Payload: &Called{Step: stepped.ID, Session: c.session, Host: "here"}})
+		usage := agent.Usage{Models: map[string]agent.Spend{}}
+		for model, dollars := range c.dollars {
+			usage.Models[model] = agent.Spend{Output: int(dollars * 50_000), Dollars: dollars}
+		}
+		ended := CallEnded{Call: called.ID, Outcome: callReturned, Usage: usage, Exited: true, Result: json.RawMessage("{}")}
+		if c.stopped {
+			ended.Outcome, ended.Exited, ended.Result = callCutShort, false, nil
+		}
+		add(t, task, Record{At: began.Add(10 * time.Minute), Payload: &ended})
+	}
 }
 
 // A driven spike finished when it reported. Neither its dismissal nor an abandon
@@ -372,17 +356,6 @@ func TestADrivenSpikeFinishedWhenItReported(t *testing.T) {
 	}
 }
 
-// migratedFinish is a task created and merged at the local times given, as
-// "YYYY-MM-DD HH:MM", before crew recorded changes of status: its merge is the
-// one crew migrate read from its Log.
-func migratedFinish(t *testing.T, id, created, merged string) Task {
-	t.Helper()
-	task := taskFile(t, id, "---\nstatus: merged\ncreated: "+costsDay(t, created).Format(time.RFC3339)+
-		"\n---\n## Log\n- "+merged+" — PR merged\n")
-	migrateFromText(t, task)
-	return task
-}
-
 // costs is the report costsIn gives, failing the test if it can't read a
 // task's status history.
 func costs(t *testing.T, ts transcripts, tasks map[string]Task, elsewhere []tenure, from, to time.Time) costReport {
@@ -400,77 +373,329 @@ func dollarsLine(id string, at time.Time, dollars float64, block string) string 
 	return assistantLine(id, "claude-opus-5-5", at, int(dollars*50_000), block)
 }
 
-// A step's median counts all a task spent on it, before the range too, over
-// the tasks that merged or were done in the range and ran the step. A brief
-// review counts toward its task, whichever lead ran it, and a step a task
-// didn't run leaves it out of that step's median only.
-func TestCostsMedianOverTasksThatFinishedInTheRange(t *testing.T) {
-	dir := t.TempDir()
-	text := `{"type":"text"}`
+// A step costs what its calls' records hold, whatever the transcripts of those
+// calls and their agents add up to. All else in the transcripts counts too: a
+// session a person ran in a task's folder, or went on with after its call, and the
+// old sessions of tasks crew dispatched before it ran tasks in steps, which no
+// step's row counts, even for one that has made calls since. A median counts all a
+// task spent, before the range too, over the tasks that merged in the range and
+// ran the step.
+func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
+	f := newTestCrew(t, "git")
+	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
 	at := func(s string) time.Time { return costsDay(t, s) }
-	// a spent $20 before the range and $20 in it, ran /simplify for $3 and had a
-	// brief review from the lead for $1: $44 in all. b spent $60 and had a brief
-	// review from a goal lead for $2: $62. Both brief reviews were before the
-	// range, so their step has a median but nothing spent in it.
-	writeTranscript(t, dir, "-work-p-a/s.jsonl",
-		dollarsLine("a1", at("2026-11-12 09:00"), 20, text),
-		dollarsLine("a2", at("2026-11-17 09:00"), 20, toolUseBlock("t1", "Skill", `{"skill":"simplify"}`)),
-		dollarsLine("a3", at("2026-11-17 09:05"), 0, toolUseBlock("simplify-1", "Agent", `{}`)))
-	writeTranscript(t, dir, "-work-p-a/s/subagents/agent-simplify-1.meta.json", `{"agentType":"general-purpose","isBuiltIn":true,"toolUseId":"simplify-1"}`)
-	writeTranscript(t, dir, "-work-p-a/s/subagents/agent-simplify-1.jsonl", dollarsLine("a4", at("2026-11-17 09:06"), 3, text))
-	writeTranscript(t, dir, "-work-p-b/s.jsonl", dollarsLine("b1", at("2026-11-20 09:00"), 60, text))
-	brief := func(folder, task, id string, sent time.Time, dollars float64) {
-		path := folder + "/s/subagents/agent-" + id
-		writeTranscript(t, dir, path+".meta.json", `{"agentType":"brief-reviewer","isBuiltIn":false}`)
-		writeTranscript(t, dir, path+".jsonl",
+	text := `{"type":"text"}`
+	if err := writeLedgerFormat(f.path("projects", "p")); err != nil {
+		t.Fatal(err)
+	}
+	// task is a task of p's, with its folder of transcripts.
+	task := func(id string, status Status) (Task, string) {
+		worktree := filepath.Join(f.work, "p", id)
+		writeFile(t, f.Crew, fmt.Sprintf("---\nstatus: %s\ncreated: %s\nworktree: %s\n---\n## Log\n",
+			status, at("2026-11-10 08:00").Format(time.RFC3339), worktree), "projects", "p", "tasks", id+".md")
+		return Task{Doc{Path: f.path("projects", "p", "tasks", id+".md")}}, transcriptFolder(worktree)
+	}
+	spend := func(path, id, sent string, dollars float64) {
+		writeTranscript(t, claudeTranscripts(), path, dollarsLine(id, at(sent), dollars, text))
+	}
+	brief := func(folder, task string, dollars float64) {
+		path := folder + "/s/subagents/agent-" + task
+		writeTranscript(t, claudeTranscripts(), path+".meta.json", `{"agentType":"brief-reviewer"}`)
+		writeTranscript(t, claudeTranscripts(), path+".jsonl",
 			fmt.Sprintf(`{"type":"user","message":{"role":"user","content":"/home/u/crew/projects/p/tasks/%s.md"}}`+"\n", task),
-			dollarsLine(id, sent, dollars, text))
+			dollarsLine(task, at("2026-11-10 09:00"), dollars, text))
 	}
-	writeTranscript(t, dir, "-crew-lead/s.jsonl", dollarsLine("lead", at("2026-11-18 09:00"), 5, text))
-	brief("-crew-lead", "a", "brief-a", at("2026-11-10 09:00"), 1)
-	writeTranscript(t, dir, "-work-p-_goal-g/s.jsonl")
-	brief("-work-p-_goal-g", "b", "brief-b", at("2026-11-14 09:00"), 2)
-	// Tasks that finished outside the range, or haven't, count in the totals only.
-	writeTranscript(t, dir, "-work-p-before/s.jsonl", dollarsLine("before", at("2026-11-15 09:00"), 100, text))
-	writeTranscript(t, dir, "-work-p-after/s.jsonl", dollarsLine("after", at("2026-11-20 09:00"), 100, text))
-	writeTranscript(t, dir, "-work-p-open/s.jsonl", dollarsLine("open", at("2026-11-20 09:00"), 100, text))
-	tasks := map[string]Task{
-		"p/a":      finishedTask(t, "a", "2026-11-10 08:00", "2026-11-18 12:00"),
-		"p/b":      finishedTask(t, "b", "2026-11-14 09:00", "2026-11-22 23:59"),
-		"p/before": finishedTask(t, "before", "2026-11-10 09:00", "2026-11-15 23:59"),
-		"p/after":  finishedTask(t, "after", "2026-11-14 09:00", "2026-11-23 00:00"),
-		"p/open":   taskFile(t, "open", "---\nstatus: pr-open\ncreated: 2026-11-15T09:00:00Z\n---\n## Log\n"),
-	}
-	owners := map[string]owner{"-crew-lead": {step: stepLead}, "-work-p-_goal-g": {step: stepGoalLead}}
-	for id := range tasks {
-		owners["-work-"+strings.Replace(id, "/", "-", 1)] = owner{stepWorker, id, "p"}
-	}
-	ts, err := scanTranscripts(dir, owners)
+	writeFile(t, f.Crew, "---\nstatus: working\n---\n", "projects", "p", "goals", "001-g.md")
+	p, err := f.loadProject("p")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts.completeFrom = at("2026-11-01 09:00") // the sessions were written just now
+	lead, goalLead := transcriptFolder(f.path("lead")), transcriptFolder(goalCheckout(p, f.goals("p")[0]))
+	spend(lead+"/s.jsonl", "lead", "2026-11-18 09:00", 5)
 
-	var out strings.Builder
-	costs(t, ts, tasks, nil, at("2026-11-16 00:00"), at("2026-11-22 00:00")).print(&out)
-	want := `Spend from 2026-11-16 to 2026-11-22, at API rates, from this machine's transcripts:
+	// Its worker's session was resumed twice, the last time with an agent on Sonnet,
+	// and the transcripts of its calls are here too. The second call reported no
+	// spend, so the third's record holds what both spent. Its observer and its
+	// reviewer each read a copy of the branch.
+	a, folder := task("001-a", Merged)
+	brief(lead, "001-a", 1)
+	ranOnTheMachine(t, a, at("2026-11-10 08:00"), at("2026-11-18 12:00"),
+		called("2026-11-12 09:00", worker.Implementing{}, "w", map[string]float64{opus: 20}),
+		called("2026-11-17 09:00", worker.Observing{}, "o", map[string]float64{sonnet: 3}),
+		called("2026-11-17 09:30", worker.Exhaling{}, "w", nil),
+		called("2026-11-17 10:00", worker.AddressingObserver{}, "w", map[string]float64{opus: 20, sonnet: 2}),
+		called("2026-11-17 11:00", worker.Reviewing{}, "r", map[string]float64{sonnet: 6}))
+	writeTranscript(t, claudeTranscripts(), folder+"/w.jsonl",
+		dollarsLine("a1", at("2026-11-12 09:05"), 20, text),
+		dollarsLine("a0", at("2026-11-17 09:35"), 5, text),
+		dollarsLine("a2", at("2026-11-17 10:05"), 15, text),
+		dollarsLine("a3", at("2026-11-18 13:00"), 1, text)) // a person went on with it
+	spend(folder+"/w/subagents/agent-a.jsonl", "a4", "2026-11-17 10:06", 2)
+	spend(folder+"/person.jsonl", "a5", "2026-11-18 10:00", 4)
+	reviewed := transcriptFolder(reviewCopy(a, reviewerClaude))
+	spend(transcriptFolder(observersCopy(a))+"/o.jsonl", "a6", "2026-11-17 09:05", 3)
+	spend(reviewed+"/r.jsonl", "a7", "2026-11-17 11:05", 6)
+	spend(reviewed+"/person.jsonl", "a8", "2026-11-17 11:06", 7)
 
-                                          median
-  step             total  share  tasks  per task
-  Brief review     $0.00     0%      2     $1.50
-  Worker sessions   $280    97%      2       $50
-  Exhale           $3.00     1%      1     $3.00
+	// This one's transcripts are on another machine, those of a call crew stopped too.
+	b, _ := task("002-b", Merged)
+	brief(goalLead, "002-b", 2)
+	ranOnTheMachine(t, b, at("2026-11-10 08:00"), at("2026-11-22 23:59"),
+		called("2026-11-20 09:00", worker.Implementing{}, "b", map[string]float64{opus: 60}),
+		machineCall{began: "2026-11-20 10:00", step: worker.Reviewing{}, session: "b-review", dollars: map[string]float64{sonnet: 9}, stopped: true})
 
-  Lead sessions    $5.00   1.7%
+	// Tasks that finished outside the range, or haven't, count in the totals only.
+	before, _ := task("003-before", Merged)
+	ranOnTheMachine(t, before, at("2026-11-10 08:00"), at("2026-11-15 23:59"),
+		called("2026-11-15 09:00", worker.Implementing{}, "before", map[string]float64{opus: 100}))
+	after, _ := task("004-after", Merged)
+	ranOnTheMachine(t, after, at("2026-11-10 08:00"), at("2026-11-23 00:00"),
+		called("2026-11-20 09:00", worker.Implementing{}, "after", map[string]float64{opus: 100}))
+	open, _ := task("005-open", Working)
+	ran(t, open, called("2026-11-20 09:00", worker.Implementing{}, "open", map[string]float64{opus: 100}))
 
-  All               $288   100%      2       $53
+	// One merged before crew ran tasks in steps, and crew migrate put the other on
+	// one, where it has made a call since.
+	old, folder := task("006-old", Merged)
+	recordStatus(t, old, Working, at("2026-11-10 08:00"))
+	recordStatus(t, old, Merged, at("2026-11-17 12:00"))
+	spend(folder+"/old.jsonl", "old", "2026-11-16 09:00", 30)
+	migrated, folder := task("007-migrated", Merged)
+	recordStatus(t, migrated, PROpen, at("2026-11-10 08:00"))
+	f.movedAt(t, migrated, at("2026-11-17 08:00"), moveMigrated, worker.WithUser{})
+	ran(t, migrated, called("2026-11-18 09:00", worker.Answering{}, "new", map[string]float64{opus: 10}))
+	recordStatus(t, migrated, Merged, at("2026-11-19 12:00"))
+	writeTranscript(t, claudeTranscripts(), folder+"/old.jsonl", dollarsLine("migrated", at("2026-11-16 09:00"), 15, text))
+	spend(folder+"/new.jsonl", "answering", "2026-11-18 09:05", 10)
+
+	writtenBeforeTheTasks(t, claudeTranscripts())
+	got := crewPrints(t, f.Crew, "costs", "--from", "2026-11-16", "--to", "2026-11-22")
+	want := `Spend from 2026-11-16 to 2026-11-22, at API rates:
+
+                                                     median
+  step                        total  share  tasks  per task
+  Brief review                $0.00     0%      2     $1.50
+  Implementing                 $260    70%      2       $40
+  Exhaling                    $5.00   1.3%      1     $5.00
+  Observing                   $3.00   0.8%      1     $3.00
+  Addressing observer           $17   4.6%      1       $17
+  Reviewing                     $15     4%      2     $7.50
+  Other worktree sessions     $5.00   1.3%      1     $5.00
+  Tasks begun before steps      $55    15%
+
+  Lead sessions               $5.00   1.3%
+  Other Claude Code sessions  $7.00   1.9%
+
+  All                          $372   100%      2       $64
+
+Each step's row but Brief review's covers every machine that ran the crew: it's what the step's calls have on record, in Claude Code's own dollars. A call counts whole, on the day it was last active.
+Brief review, Other worktree sessions and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below. So is a call that was stopped or has no spend on record, if they hold it.
+Tasks begun before steps is what was spent in the worktrees of 2 tasks crew dispatched before it recorded each call's step: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.
 
 A step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.
-It counts only tasks this machine's transcripts hold whole: those begun since 2026-11-01 09:00, from when they're complete, and not under way while another machine ran the crew.
+It counts only tasks this machine's transcripts hold whole: those begun since 2026-11-01 09:00, from when they're complete, and not under way while another machine ran the crew. Left out: 2 begun before crew recorded its steps.
 
 Anthropic's API rates`
-	if got := out.String(); !strings.HasPrefix(got, want) {
+	if !strings.HasPrefix(got, want) {
 		t.Errorf("report:\n%s\nwant it to start:\n%s", got, want)
+	}
+}
+
+// A session's spend counts once, per model, and each of its calls is charged its
+// own, though the agent reports the session's totals. A call that didn't exit is in
+// none of them, and may send more after its last return, so it's charged what its
+// transcript holds. The next call's record also holds one that exited and reported
+// no totals. So it may when another driver ended a call that had just returned: only
+// the transcript can tell.
+func TestCostsCountAResumedSessionOnce(t *testing.T) {
+	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
+	worked := func(result string) agenttest.Outcome { return agenttest.ReturnsAfterSubagent(sonnet, "looked", result) }
+	for name, c := range map[string]struct {
+		step     worker.Step
+		outcomes []agenttest.Outcome
+		returned []string // what each call returned
+		left     bool     // the first call's driver dies, and the next sees the return only once it ends the call
+		unsaid   int      // the call whose own record doesn't say what it spent, or -1
+		inNext   bool     // the next call's record holds that
+	}{
+		"the second of three killed partway": {worker.AddressingObserver{},
+			[]agenttest.Outcome{worked(foundOne), agenttest.Exits(), agenttest.Returns(asks)}, []string{foundOne, "", asks}, false, 1, false},
+		"the second of three stopped after a turn had ended": {worker.AddressingObserver{},
+			[]agenttest.Outcome{worked(foundOne), agenttest.ReturnsThenDies(foundNone), agenttest.Returns(asks)}, []string{foundOne, foundNone, asks}, false, 1, false},
+		"the second of three exited and reported no totals": {worker.AddressingObserver{},
+			[]agenttest.Outcome{worked(foundOne), agenttest.ReturnsWithNoUsage(foundNone), agenttest.Returns(asks)}, []string{foundOne, foundNone, asks}, false, 1, true},
+		"the first left by its driver, and it had exited": {worker.AddressingObserver{},
+			[]agenttest.Outcome{agenttest.Returns(foundOne), agenttest.Returns(asks)}, []string{foundOne, asks}, true, 0, true},
+		"the first left by its driver, and it was killed": {worker.AddressingObserver{},
+			[]agenttest.Outcome{agenttest.ReturnsThenDies(foundOne), agenttest.Returns(asks)}, []string{foundOne, asks}, true, 0, false},
+		"a side call refused, and its rerun": {worker.SecurityReviewing{},
+			[]agenttest.Outcome{worked(foundAndAsks), agenttest.Returns(asks)}, []string{foundAndAsks, asks}, false, -1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nothingLeftRunning(t)
+			f := newTestCrew(t, "git")
+			task := f.taskAt(t, c.step, "risk: high", "model: "+opus)
+			a := watched(t, c.outcomes...)
+			if c.left {
+				f.leaveAReturnedCall(t, task, a, false)
+				a.returnsAsCrewEndsIt(t)
+			}
+			for range c.outcomes {
+				if f.driveWith(task, a) == nil { // the task waits on its question
+					break
+				}
+			}
+			if len(a.started) != len(c.outcomes) {
+				t.Fatalf("%d calls ran, want %d", len(a.started), len(c.outcomes))
+			}
+			aMinuteApart(t, task)
+
+			records, err := task.Records()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			var want []map[string]agent.Spend
+			for i, call := range stepCalls(records) {
+				spent := map[string]agent.Spend{opus: agenttest.Spent(len(a.started[i].Prompt), len(c.returned[i]))}
+				if i == 0 && !c.left {
+					spent[sonnet] = agenttest.Spent(0, len("looked"))
+				}
+				if i == c.unsaid && !c.inNext {
+					spent[opus] = spent[opus].Plus(agenttest.Spent(5000, 0)) // sent after its last return
+				}
+				for model, s := range spent {
+					lines = append(lines, spendLine(model, call.began.Add(time.Second), s))
+				}
+				want = append(want, spent)
+			}
+			if i := c.unsaid; i >= 0 {
+				priced := atListPrice(opus, want[i][opus])
+				if c.inNext {
+					// The two add up to what the record holds.
+					want[i+1][opus] = want[i+1][opus].Plus(want[i][opus]).Minus(priced)
+				}
+				want[i][opus] = priced
+			}
+			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/"+a.started[0].Session+".jsonl", lines...)
+
+			owners, err := f.spendOwners()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := scanTranscripts(claudeTranscripts(), owners); err != nil {
+				t.Fatal(err)
+			}
+			var got []map[string]agent.Spend
+			for _, call := range owners.sessions[a.started[0].Session] {
+				got = append(got, call.spent.Models)
+			}
+			if !sameSpends(got, want) {
+				t.Errorf("the session's calls spent %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// returnsAsCrewEndsIt hides the return of the agent's first call from the next
+// driver until it ends what the call left running.
+func (a *watchedAgent) returnsAsCrewEndsIt(t *testing.T) {
+	t.Helper()
+	output := a.started[0].Output
+	whole, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewriteOutput(t, output, func(lines []string) []string { return lines[:len(lines)-1] })
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, os.WriteFile(output, whole, 0o644) } // nothingLeftRunning puts it back
+}
+
+// spendLine is a transcript's line for a message that spent those tokens, whatever
+// they cost.
+func spendLine(model string, at time.Time, s agent.Spend) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"model":%q,"content":[],"usage":{"input_tokens":%d,"output_tokens":%d}}}`+"\n",
+		at.Format(time.RFC3339Nano), model, s.Input, s.Output)
+}
+
+// atListPrice is the spend with the dollars its tokens cost at the model's rate.
+func atListPrice(model string, s agent.Spend) agent.Spend {
+	s.Dollars = apiRates[model].usual.dollars(claudeUsage{Input: s.Input, Output: s.Output})
+	return s
+}
+
+// A call counts whole in the range it was last active in, whether its record, or
+// its transcript, says what it spent. One that still runs was last active when it
+// last sent a message.
+func TestCostsCountACallWholeInOneRange(t *testing.T) {
+	const opus = "claude-opus-5-5"
+	twenty := map[string]float64{opus: 20}
+	for name, c := range map[string]struct {
+		call  machineCall
+		runs  bool
+		weeks [2]float64 // what's spent in each
+	}{
+		"one that exited":    {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), false, [2]float64{0, 20}},
+		"one crew stopped":   {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", stopped: true}, false, [2]float64{0, 20}},
+		"one that runs":      {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), true, [2]float64{0, 20}},
+		"one within a range": {called("2026-11-22 23:45", worker.Implementing{}, "s", twenty), false, [2]float64{20, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestCrew(t, "git")
+			task := f.task(t)
+			f.movedAt(t, task, costsDay(t, "2026-11-20 09:00"), "dispatch", worker.Implementing{})
+			ran(t, task, c.call)
+			if c.runs {
+				records, err := task.Records()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(task.RecordsPath()); err != nil {
+					t.Fatal(err)
+				}
+				if err := task.AddRecords(records[:len(records)-1]...); err != nil { // without its end
+					t.Fatal(err)
+				}
+			}
+			began := costsDay(t, c.call.began)
+			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/s.jsonl",
+				dollarsLine("m1", began.Add(time.Minute), 15, `{"type":"text"}`),
+				dollarsLine("m2", began.Add(9*time.Minute), 5, `{"type":"text"}`))
+			owners, err := f.spendOwners()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts, err := scanTranscripts(claudeTranscripts(), owners)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, first := range []string{"2026-11-16 00:00", "2026-11-23 00:00"} {
+				from := costsDay(t, first)
+				r := costs(t, ts, owners.tasks, nil, from, from.AddDate(0, 0, 6))
+				if got := r.steps["Implementing"]; got != c.weeks[i] || r.total != got {
+					t.Errorf("the week from %s: the call cost $%g of $%g, want $%g", first, got, r.total, c.weeks[i])
+				}
+			}
+		})
+	}
+}
+
+// aMinuteApart moves the task's records a minute apart, in their order, as if
+// its calls had taken a while.
+func aMinuteApart(t *testing.T, task Task) {
+	t.Helper()
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for i := range records {
+		records[i].At = begun.Add(time.Duration(i) * time.Minute)
+	}
+	if err := os.Remove(task.RecordsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.AddRecords(records...); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -520,11 +745,11 @@ func TestCostsLeaveOutTasksBegunBeforeTheTranscriptsAreComplete(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ts, err := scanTranscripts(dir, map[string]owner{
+			ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{
 				"-crew-lead":    {step: stepLead},
-				"-work-p-whole": {stepWorker, "p/whole", "p"},
-				"-work-p-early": {stepWorker, "p/early", "p"},
-			})
+				"-work-p-whole": {stepWorktree, "p/whole", "p"},
+				"-work-p-early": {stepWorktree, "p/early", "p"},
+			}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,7 +760,7 @@ func TestCostsLeaveOutTasksBegunBeforeTheTranscriptsAreComplete(t *testing.T) {
 			var out strings.Builder
 			costs(t, ts, tasks, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00")).print(&out)
 			for _, want := range []string{
-				"  All                $40   100%      1       $10\n",
+				"  All                        $40   100%      1       $10\n",
 				"those begun since 2026-11-10 09:00, from when they're complete, and not under way while another machine ran the crew. Left out: 1 begun before then.\n",
 			} {
 				if !strings.Contains(out.String(), want) {
@@ -551,8 +776,8 @@ func TestCostsLeaveOutTasksBegunBeforeTheTranscriptsAreComplete(t *testing.T) {
 // machine. One whose time doesn't touch another machine's stays in.
 func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 	at := func(s string) time.Time { return costsDay(t, s) }
-	spent := func(task string, dollars float64) *charge {
-		return &charge{owner{stepWorker, task, "p"}, &message{"claude-opus-5-5", at("2026-11-18 09:00"), claudeUsage{Output: int(dollars * 50_000)}}}
+	spent := func(task string, dollars float64) charge {
+		return (&message{"claude-opus-5-5", at("2026-11-18 09:00"), claudeUsage{Output: int(dollars * 50_000)}}).charge(owner{stepWorktree, task, "p"})
 	}
 	tasks := map[string]Task{
 		"p/whole":      finishedTask(t, "whole", "2026-11-13 10:00", "2026-11-18 12:00"),
@@ -560,7 +785,7 @@ func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 		"p/also-moved": finishedTask(t, "also-moved", "2026-11-10 08:00", "2026-11-19 12:00"),
 		"p/desk":       finishedTask(t, "desk", "2026-11-13 08:00", "2026-11-20 12:00"),
 	}
-	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []*charge{
+	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []charge{
 		spent("p/whole", 10), spent("p/moved", 30), spent("p/also-moved", 30), spent("p/desk", 30),
 	}}
 	elsewhere := []tenure{
@@ -571,7 +796,7 @@ func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 	var out strings.Builder
 	costs(t, ts, tasks, elsewhere, at("2026-11-16 00:00"), at("2026-11-22 00:00")).print(&out)
 	for _, want := range []string{
-		"  All               $100   100%      1       $10\n",
+		"  All                       $100   100%      1       $10\n",
 		"Left out: 3 under way while desk or laptop ran the crew.\n",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -581,80 +806,30 @@ func TestCostsLeaveOutTasksUnderWayWhileAnotherMachineRanTheCrew(t *testing.T) {
 }
 
 // A task with a message at a model there's no rate for has a cost nobody
-// knows, and one with nothing spent in the transcripts ran somewhere else, so
-// each is left out of every median, and counted.
+// knows, and one with no spend on record or in the transcripts ran somewhere
+// else, so each is left out of every median, and counted.
 func TestCostsLeaveOutTasksWhoseCostIsUnknown(t *testing.T) {
 	at := func(s string) time.Time { return costsDay(t, s) }
-	spent := func(task, model string) *charge {
-		return &charge{owner{stepWorker, task, "p"}, &message{model, at("2026-11-18 09:00"), claudeUsage{Output: 500_000}}}
+	spent := func(task, model string) charge {
+		return (&message{model, at("2026-11-18 09:00"), claudeUsage{Output: 500_000}}).charge(owner{stepWorktree, task, "p"})
 	}
 	tasks := map[string]Task{
 		"p/rated":   finishedTask(t, "rated", "2026-11-13 10:00", "2026-11-18 12:00"),
 		"p/unrated": finishedTask(t, "unrated", "2026-11-13 10:00", "2026-11-18 12:00"),
 		"p/unspent": finishedTask(t, "unspent", "2026-11-13 10:00", "2026-11-18 12:00"),
 	}
-	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []*charge{
+	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []charge{
 		spent("p/rated", "claude-opus-5-5"), spent("p/unrated", "claude-opus-5-5"), spent("p/unrated", "claude-mystery-1"),
 	}}
 	var out strings.Builder
 	costs(t, ts, tasks, nil, at("2026-11-16 00:00"), at("2026-11-22 00:00")).print(&out)
 	for _, want := range []string{
-		"  All                $20   100%      1       $10\n",
-		"Left out: 1 with a message there's no rate for and 1 with nothing spent in this machine's transcripts.\n",
+		"  All                        $20   100%      1       $10\n",
+		"Left out: 1 with a message there's no rate for and 1 with no spend on record or in this machine's transcripts.\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report doesn't say %q:\n%s", want, out.String())
 		}
-	}
-}
-
-// Here, in New York, a task merged at 06:30, and a laptop in Los Angeles took
-// over at 04:00 its time, 07:00 here. A merge crew recorded has its zone, so
-// the task finished before the laptop took over. One crew migrate read from
-// the Log has only the clock time of the machine that wrote it: if the laptop
-// wrote it, the task finished at 06:30 there, after the laptop took over.
-func TestCostsTimeAFinishAroundAnotherMachinesTenureByItsClock(t *testing.T) {
-	local := time.Local
-	time.Local = time.FixedZone("EST", -5*60*60)
-	t.Cleanup(func() { time.Local = local })
-	at := func(s string) time.Time { return costsDay(t, s) }
-	elsewhere := []tenure{{holder: "laptop", from: time.Date(2026, 11, 18, 4, 0, 0, 0, time.FixedZone("PST", -8*60*60))}}
-	for _, c := range []struct {
-		name    string
-		task    Task
-		leftOut bool
-	}{
-		{"recorded", finishedTask(t, "west", "2026-11-13 10:00", "2026-11-18 06:30"), false},
-		{"migrated", migratedFinish(t, "west", "2026-11-13 10:00", "2026-11-18 06:30"), true},
-	} {
-		ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []*charge{
-			{owner{stepWorker, "p/west", "p"}, &message{"claude-opus-5-5", at("2026-11-17 09:00"), claudeUsage{Output: 500_000}}},
-		}}
-		var out strings.Builder
-		costs(t, ts, map[string]Task{"p/west": c.task}, elsewhere, at("2026-11-16 00:00"), at("2026-11-22 00:00")).print(&out)
-		if got := strings.Contains(out.String(), "Left out: 1 under way while laptop ran the crew.\n"); got != c.leftOut {
-			t.Errorf("%s: report leaves the task out = %v, want %v:\n%s", c.name, got, c.leftOut, out.String())
-		}
-	}
-}
-
-// Here, in New York, a task merged at 10:00 before crew recorded changes of
-// status, and a laptop in New York took over at 12:00: the task finished
-// before then, on either clock.
-func TestCostsKeepATaskThatFinishedBeforeAnotherMachineTookOver(t *testing.T) {
-	local := time.Local
-	time.Local = time.FixedZone("EST", -5*60*60)
-	t.Cleanup(func() { time.Local = local })
-	at := func(s string) time.Time { return costsDay(t, s) }
-	tasks := map[string]Task{"p/a": migratedFinish(t, "a", "2026-11-13 10:00", "2026-11-18 10:00")}
-	ts := transcripts{completeFrom: at("2026-11-01 09:00"), charges: []*charge{
-		{owner{stepWorker, "p/a", "p"}, &message{"claude-opus-5-5", at("2026-11-17 09:00"), claudeUsage{Output: 500_000}}},
-	}}
-	elsewhere := []tenure{{holder: "laptop", from: at("2026-11-18 12:00")}}
-	var out strings.Builder
-	costs(t, ts, tasks, elsewhere, at("2026-11-16 00:00"), at("2026-11-22 00:00")).print(&out)
-	if strings.Contains(out.String(), "Left out") {
-		t.Errorf("report leaves out a task that finished before the laptop took over:\n%s", out.String())
 	}
 }
 
@@ -736,14 +911,21 @@ func costsFixture(t *testing.T) (testCrew, []string) {
 	subagent("all-leads", "brief-p", "brief-reviewer", "/home/u/crew/projects/p/tasks/001-a.md", 1)
 	subagent("p-lead", "brief-q", "brief-reviewer", "/home/u/crew/projects/q/tasks/001-b.md", 2)
 	writeTranscript(t, transcripts, "-home-u-elsewhere/s.jsonl", dollarsLine("elsewhere", sent, 11, text))
-	// Every session was last written before the tasks began.
-	filepath.WalkDir(transcripts, func(path string, d os.DirEntry, err error) error {
+	writtenBeforeTheTasks(t, transcripts)
+	return f, []string{"--from", "2026-11-16", "--to", "2026-11-22"}
+}
+
+// writtenBeforeTheTasks has every session under dir last written before the
+// fixtures' tasks began, so the transcripts hold all of them.
+func writtenBeforeTheTasks(t *testing.T, dir string) {
+	t.Helper()
+	at := costsDay(t, "2026-11-01 09:00")
+	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
-			os.Chtimes(path, at("2026-11-01 09:00"), at("2026-11-01 09:00"))
+			os.Chtimes(path, at, at)
 		}
 		return nil
 	})
-	return f, []string{"--from", "2026-11-16", "--to", "2026-11-22"}
 }
 
 // The spend that's no task's has a row for each who spent it.
@@ -767,7 +949,7 @@ func TestCostsPrintARowForEachWhoSpentOutsideTasks(t *testing.T) {
 
 // crew costs --project P reports P's spend alone and says how much it left out
 // as no project's. The rules that decide whose spend each message is are tested
-// where they're kept: transcriptOwners, scanTranscripts and costsIn.
+// where they're kept: spendOwners, scanTranscripts and costsIn.
 func TestCostsForAProjectReportsItsSpendAndWhatItLeftOut(t *testing.T) {
 	c, dates := costsFixture(t)
 	got := crewPrints(t, c.Crew, append([]string{"costs", "--project", "p"}, dates...)...)
@@ -785,21 +967,21 @@ func TestCostsForAProjectReportsItsSpendAndWhatItLeftOut(t *testing.T) {
 // The folders of a project's gardener, goal leads and tasks are
 // owned by it, and the lead's folder by no project: a lead's sessions belong to
 // a project by their names.
-func TestTranscriptOwnersBelongToTheirProject(t *testing.T) {
+func TestTranscriptFoldersBelongToTheirProject(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t)
 	writeFile(t, f.Crew, "---\nstatus: working\n---\n", "projects", "p", "goals", "001-g.md")
-	owners, _, err := f.transcriptOwners()
+	owners, err := f.spendOwners()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for folder, want := range map[string]owner{
 		transcriptFolder(filepath.Join(f.work, "p", "_gardener")):   {step: stepGardener, project: "p"},
 		transcriptFolder(filepath.Join(f.work, "p", "_goal-001-g")): {step: stepGoalLead, project: "p"},
-		transcriptFolder(filepath.Join(f.work, "p", testTask)):      {stepWorker, "p/" + testTask, "p"},
+		transcriptFolder(filepath.Join(f.work, "p", testTask)):      {stepUnrecorded, "p/" + testTask, "p"},
 		transcriptFolder(f.path("lead")):                            {step: stepLead},
 	} {
-		if got := owners[folder]; got != want {
+		if got := owners.folders[folder]; got != want {
 			t.Errorf("%s is owned by %+v; want %+v", folder, got, want)
 		}
 	}
@@ -830,13 +1012,13 @@ func TestCostsChargeALeadsSpendToTheProjectInItsName(t *testing.T) {
 	subagent("brief-none", "brief-reviewer", "Review the brief I pasted.", 6)
 	writeTranscript(t, dir, "-elsewhere/s.jsonl", assistantLine("m7", "claude-opus-5-5", at, 7, text))
 
-	ts, err := scanTranscripts(dir, map[string]owner{"-crew-lead": {step: stepLead}})
+	ts, err := scanTranscripts(dir, spendOwners{folders: map[string]owner{"-crew-lead": {step: stepLead}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[int]string{}
 	for _, c := range ts.charges {
-		got[c.usage.Output] = c.project
+		got[c.Tokens()] = c.project
 	}
 	want := map[int]string{1: "p", 2: "", 3: "", 4: "p", 5: "q", 6: "p", 7: ""}
 	if !maps.Equal(got, want) {
@@ -850,16 +1032,16 @@ func TestCostsChargeALeadsSpendToTheProjectInItsName(t *testing.T) {
 // tokens it couldn't price.
 func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T) {
 	at := costsDay(t, "2026-11-18 10:00")
-	sent := func(project, task, model string, output int) *charge {
-		return &charge{owner{step: stepWorker, task: task, project: project}, &message{model, at, claudeUsage{Output: output}}}
+	sent := func(project, task, model string, output int) charge {
+		return (&message{model, at, claudeUsage{Output: output}}).charge(owner{stepWorktree, task, project})
 	}
-	ts := transcripts{completeFrom: costsDay(t, "2026-11-01 09:00"), charges: []*charge{
+	ts := transcripts{completeFrom: costsDay(t, "2026-11-01 09:00"), charges: []charge{
 		sent("p", "p/a", "claude-opus-5-5", 500_000),   // $10
 		sent("q", "q/b", "claude-opus-5-5", 1_500_000), // $30, another project's
 		sent("", "", "claude-opus-5-5", 250_000),       // $5, no project's
 		sent("", "", "claude-mystery-1", 4_000),        // no project's, no rate
 		// no project's, $0.50: a long prompt's price
-		{owner{step: stepOther}, &message{"claude-haiku-5-5", at, claudeUsage{Input: 1_000_000}}},
+		(&message{"claude-haiku-5-5", at, claudeUsage{Input: 1_000_000}}).charge(owner{step: stepOther}),
 	}}
 	tasks := map[string]Task{
 		"p/a": finishedTask(t, "a", "2026-11-10 08:00", "2026-11-18 12:00"),
