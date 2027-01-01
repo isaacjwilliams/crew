@@ -528,7 +528,7 @@ func TestShowPrintsTheFocusedView(t *testing.T) {
 	if err := writeLedgerFormat(filepath.Join(c.Home, "projects", "p")); err != nil {
 		t.Fatal(err)
 	}
-	const text = "---\nid: 001-a\nworker_job: 12ab\n---\n# A\n<!-- Guidance. -->\n"
+	const text = "---\nid: 001-a\nlead_job: 12ab\n---\n# A\n<!-- Guidance. -->\n"
 	for kind, dir := range map[string]string{"task": "tasks", "goal": "goals", "proposal": "proposals"} {
 		writeFile(t, c.Crew, text, "projects", "p", dir, "001-a.md")
 		printed := watchTerminal(t)

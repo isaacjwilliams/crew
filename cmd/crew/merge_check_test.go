@@ -102,7 +102,6 @@ func TestMergeCheck(t *testing.T) {
 		{name: "nothing in the way", want: "can merge"},
 		{name: "worker busy", call: taskCall{state: callAtWork}, want: "not yet: worker busy"},
 		{name: "worker's turn over, with background work running", call: taskCall{state: callIdle}, want: "can merge"},
-		{name: "review round not sent", fields: map[string]string{"review_rounds": "2", "last_round_sent": "1"}, want: "not yet: round 2 not sent yet"},
 		{name: "a driver's rounds, one not taken up", fields: map[string]string{"review_rounds": "2"}, driven: []Payload{comment, answered, withYou, &Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}}, want: "not yet: round 2 not sent yet"},
 		{name: "a driver's rounds, two not taken up", fields: map[string]string{"review_rounds": "3"}, driven: []Payload{comment, answered, withYou, &Round{Number: 2, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}, &Round{Number: 3, RedCI: RedCI{Head: "aaa1111", Checks: []string{"test"}}}}, want: "not yet: rounds 2 to 3 not sent yet"},
 		{name: "GitHub still checking for conflicts", pr: func(p *gitHubPR) { p.Mergeable = mergeableUnknown }, want: "not yet: GitHub still checking for conflicts"},

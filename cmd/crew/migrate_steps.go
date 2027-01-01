@@ -104,7 +104,7 @@ func (c *Crew) migrateTaskSteps(t Task) (taskMigration, error) {
 // job that hasn't reported that session yet, or only a passing one (waitForLaunch), is
 // refused, and keeps its place in the file.
 func (c *Crew) recordOldSession(t Task) error {
-	job, session := t.WorkerJob(), t.Get("worker_session")
+	job, session := t.Get("worker_job"), t.Get("worker_session")
 	if job == "" || strings.HasPrefix(session, job) {
 		return nil
 	}

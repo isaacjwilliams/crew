@@ -28,15 +28,7 @@ pr_updated:
 ci_state:
 mergeable:
 merge_state:
-worker_name:
-worker_job:
-worker_session:
-worker_fingerprint:
-worker_model:
-worker_effort:
 review_rounds: 0
-last_round_sent: 0
-interrupted:
 feedback_since:
 report_sent:
 created: {{NOW}}

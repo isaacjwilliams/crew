@@ -431,8 +431,8 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 			if _, err := f.migrateTaskSteps(task); err != nil {
 				t.Fatal(err)
 			}
-			if got := task.Get("worker_session"); got != c.want || task.WorkerJob() != "" {
-				t.Errorf("the task has session %q and job %q, want session %q and no job", got, task.WorkerJob(), c.want)
+			if got := task.Get("worker_session"); got != c.want || task.Get("worker_job") != "" {
+				t.Errorf("the task has session %q and job %q, want session %q and no job", got, task.Get("worker_job"), c.want)
 			}
 		})
 	}
@@ -452,7 +452,7 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 			if _, err := f.migrateTaskSteps(task); err == nil || !strings.HasPrefix(err.Error(), c.want) {
 				t.Errorf("crew migrate said %v, want %q", err, c.want)
 			}
-			if task.WorkerJob() != "w1" {
+			if task.Get("worker_job") != "w1" {
 				t.Error("the task lost its job")
 			}
 		})
@@ -462,8 +462,8 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 		f.workers("failed", false)
 		f.fakes.claude.Jobs[0].SessionID = ""
 		task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: "}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
-		if _, err := f.migrateTaskSteps(task); err != nil || task.WorkerJob() != "" {
-			t.Errorf("crew migrate said %v and left job %q, want the job dropped", err, task.WorkerJob())
+		if _, err := f.migrateTaskSteps(task); err != nil || task.Get("worker_job") != "" {
+			t.Errorf("crew migrate said %v and left job %q, want the job dropped", err, task.Get("worker_job"))
 		}
 	})
 }

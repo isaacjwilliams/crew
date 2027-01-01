@@ -825,9 +825,6 @@ func (s *statusView) notes(t Task) []wording {
 	if d := dismissalNote(s.Crew, t); d != (wording{}) {
 		notes = append(notes, d)
 	}
-	if t.Get("interrupted") != "" {
-		notes = append(notes, standing("interrupted by a pause", pausedSign))
-	}
 	if t.AutomatedReviewOff() {
 		notes = append(notes, stripOnly("automated review off"))
 	}

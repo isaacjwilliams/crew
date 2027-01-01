@@ -48,9 +48,8 @@ func TestShownHeader(t *testing.T) {
 	}
 	left := []string{
 		"title", "base_sha", "earlier_base_shas", "worktree", "pr_state", "pr_base",
-		"pr_updated", "ci_state", "mergeable", "merge_state", "worker_name", "worker_job", "worker_session",
-		"worker_fingerprint", "worker_model", "worker_effort", "review_rounds", "last_round_sent", "interrupted",
-		"feedback_since", "report_sent", "created", "updated", "checkout", "lead_name", "lead_job", "lead_session",
+		"pr_updated", "ci_state", "mergeable", "merge_state", "worker_session",
+		"review_rounds", "interrupted", "feedback_since", "report_sent", "created", "updated", "checkout", "lead_name", "lead_job", "lead_session",
 		"lead_fingerprint", "unsent_notes",
 	}
 	text, want := "---\n", "---\n"
@@ -121,7 +120,7 @@ func TestShownTaskWithEverything(t *testing.T) {
 	} {
 		sections += heading + "\n" + guide + "- under " + heading + "\n\n"
 	}
-	task := learnTask(t, "---\nid: 001-a\nkind: spike\nworker_job: 12ab\n---\n# A\n\n"+sections+
+	task := learnTask(t, "---\nid: 001-a\nkind: spike\nworktree: /w/001-a\n---\n# A\n\n"+sections+
 		"## Report\n<!--\nTwo lines of\nguidance.\n-->\nFound it. <!-- aside -->\n\n## Log\n- x\n")
 	at := time.Date(2026, 11, 25, 10, 0, 0, 0, time.Local)
 	record := func(p Payload) string { return add(t, task, Record{At: at, Payload: p}).ID }
