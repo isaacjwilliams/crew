@@ -335,7 +335,7 @@ func (c *Crew) tickRecords(p *Project, t Task, news *tickNews) {
 	// crew feedback also writes any round a stopped run recorded, even with no
 	// new comments to read.
 	if t.PR() != "" && (c.commentsReadDue(t) || t.hasUnwrittenRounds()) {
-		var found newFeedback
+		var found recordedFeedback
 		c.callStep("crew feedback "+name, func(c *Crew) (err error) {
 			found, err = c.feedback(p, t, "", "crew feedback", "")
 			return err

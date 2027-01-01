@@ -142,7 +142,7 @@ func cmdCIFix(c *Crew, args []string) error {
 // crew sends its worker. It's crew tick's filter, which saves asking GitHub about
 // every PR: crew ci-fix reads the checks again, and decides.
 func (t Task) ciFixDue() bool {
-	return t.Status().PRTroubleCounts() && t.Get("ci_state") == string(ciFailing)
+	return t.Status().CIAndConflictsGoToWorker() && t.Get("ci_state") == string(ciFailing)
 }
 
 // redCIReport is how crew ci-fix reported red CI: in a round for the worker, or a
@@ -203,7 +203,7 @@ func (c *Crew) ciFix(p *Project, t Task) (redCIReport, error) {
 	switch st := t.Status(); {
 	case st.Finished():
 		return none, c.nothingToDo("%s is %s", t.ID(), st)
-	case !st.PRTroubleCounts():
+	case !st.CIAndConflictsGoToWorker():
 		return none, c.nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
 	if ciReported(records, head) {

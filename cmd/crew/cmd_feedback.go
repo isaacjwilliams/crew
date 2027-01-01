@@ -366,8 +366,8 @@ func cmdFeedback(c *Crew, args []string) error {
 	return err
 }
 
-// newFeedback is what a read of a PR's comments recorded on its task.
-type newFeedback struct {
+// recordedFeedback is what a read of a PR's comments recorded on its task.
+type recordedFeedback struct {
 	rounds    []Record // the review rounds it wrote: any a stopped run recorded, then its own
 	questions []Record // the collaborators' comments it put to the user
 }
@@ -399,8 +399,8 @@ func (c *Crew) noteCommentsRead(t Task, at time.Time) {
 // that records them. It exits 3 when there was nothing new, which never
 // happens with a note: the note is new. It reports a task past
 // MAX_REVIEW_ROUNDS, and returns with the ledger lock held.
-func (c *Crew) feedback(p *Project, t Task, since, by, note string) (newFeedback, error) {
-	var none newFeedback
+func (c *Crew) feedback(p *Project, t Task, since, by, note string) (recordedFeedback, error) {
+	var none recordedFeedback
 	pr := t.PR()
 	if pr == "" {
 		found, err := p.prOfBranch(t.Branch())
@@ -572,7 +572,7 @@ func (c *Crew) feedback(p *Project, t Task, since, by, note string) (newFeedback
 	if feedbackIn(written) {
 		c.reportManyRounds(p, t)
 	}
-	return newFeedback{rounds: written, questions: rs}, nil
+	return recordedFeedback{rounds: written, questions: rs}, nil
 }
 
 func init() {

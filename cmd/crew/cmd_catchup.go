@@ -53,9 +53,10 @@ func cmdCatchUp(c *Crew, args []string) error {
 
 // catchUpDue: the PR conflicts with its base, as far as the last crew sync knows, and
 // crew sends its worker its conflicts. It's crew tick's filter, which saves asking
-// GitHub about every PR: crew catch-up reads the PR again, and decides.
+// GitHub about every PR: crew catch-up reads the PR again, and decides. It's true of
+// a stacked task too, which catchUp turns away before it asks GitHub anything.
 func (t Task) catchUpDue() bool {
-	return t.Status().PRTroubleCounts() && t.Get("mergeable") == conflicting
+	return t.Status().CIAndConflictsGoToWorker() && t.Get("mergeable") == conflicting
 }
 
 // catchUp does crew catch-up's work for t, and gives back the review round it
@@ -118,7 +119,7 @@ func (c *Crew) catchUp(p *Project, t Task) (*Round, error) {
 	switch st := t.Status(); {
 	case st.Finished():
 		return nil, c.nothingToDo("%s is %s", t.ID(), st)
-	case !st.PRTroubleCounts():
+	case !st.CIAndConflictsGoToWorker():
 		return nil, c.nothingToDo("%s is %s, and its conflicts are its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
 	conflict := BaseConflict{Base: base, At: shortSHA(sha)}
