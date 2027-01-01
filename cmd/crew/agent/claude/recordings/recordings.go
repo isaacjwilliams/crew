@@ -32,7 +32,7 @@ type Call struct {
 // that sent it chose, and how the call exited.
 type Sent struct {
 	Session string   `json:"session"`
-	Scratch string   `json:"scratch"` // the directory the case ran in
+	Scratch string   `json:"scratch"` // the directory the case ran in; a recording names it as in /tmp (inTmp)
 	Args    []string `json:"args"`    // the command line, as the call's group was given it
 	Exit    int      `json:"exit"`    // claude's exit status
 	// Files are what a check's call had in its directory's .claude for Claude
@@ -123,15 +123,16 @@ func Make(dir string, makeCalls func(scratch string) ([]Call, error)) error {
 	if err != nil {
 		return err
 	}
-	return write(dir, calls)
+	return write(dir, scratch, calls)
 }
 
 // write writes calls to dir, in place of what it held: for each call, the
 // command line (n.json), what crew wrote to stdin (n.stdin) and the call's
 // output file (n.output), with Claude Code's stderr in it as crew gets it, less
-// what tells of the account or the machine (public). It writes nothing if
+// what tells of the account or the machine (public). Each file names the calls'
+// scratch directory as though it were in /tmp (inTmp). It writes nothing if
 // anything it would write names this machine's home directory.
-func write(dir string, calls []Call) error {
+func write(dir, scratch string, calls []Call) error {
 	var files []file
 	for i, c := range calls {
 		recorded, err := json.MarshalIndent(c.Sent, "", "  ")
@@ -146,7 +147,10 @@ func write(dir string, calls []Call) error {
 			return err
 		}
 		n := fmt.Sprint(i + 1)
-		files = append(files, file{n + ".json", append(recorded, '\n')}, file{n + ".output", output}, file{n + ".stdin", c.Stdin})
+		files = append(files,
+			file{n + ".json", inTmp(append(recorded, '\n'), scratch)},
+			file{n + ".output", inTmp(output, scratch)},
+			file{n + ".stdin", inTmp(c.Stdin, scratch)})
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -158,6 +162,20 @@ func write(dir string, calls []Call) error {
 		}
 	}
 	return replace(dir, files)
+}
+
+// notInFolderNames is what Claude Code replaces with a dash when it names a
+// project's folder for the project's path.
+var notInFolderNames = regexp.MustCompile(`[^a-zA-Z0-9]`)
+
+// inTmp is data with scratch named as though it were in /tmp, both as a path and
+// with dashes, as in the name of a project's folder. Where it really is can be in
+// the home directory, as a task's temp folder is, and would name the user.
+func inTmp(data []byte, scratch string) []byte {
+	tmp := "/tmp/" + filepath.Base(scratch)
+	dashed := func(path string) []byte { return notInFolderNames.ReplaceAll([]byte(path), []byte("-")) }
+	data = bytes.ReplaceAll(data, []byte(scratch), []byte(tmp))
+	return bytes.ReplaceAll(data, dashed(scratch), dashed(tmp))
 }
 
 // A file is one file of a recording.
