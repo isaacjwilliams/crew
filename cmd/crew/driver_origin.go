@@ -334,7 +334,7 @@ func (d driver) originHolds(commit string) bool {
 // holds says whether tip, in the worktree wt's repo, holds commit. It's false
 // when either doesn't exist.
 func holds(wt, tip, commit string) bool {
-	return gitOK(wt, "merge-base", "--is-ancestor", commit, tip)
+	return isAncestor(wt, commit, tip)
 }
 
 // ahead says whether origin's copy of a branch, at there, holds every commit the
@@ -358,7 +358,7 @@ func newestOf(wt, here, there string) worker.Commit {
 // never held: crew can't tell how to bring the two together. It's nil when they
 // haven't diverged. here and there are tips'.
 func waitIfDiverged(wt, branch, here, there string) error {
-	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
+	if there == "" || there == here || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}
 	if mergePushedHere(wt, branch, there) {
@@ -420,7 +420,7 @@ func (d driver) hasWorkToPush(p *Project, place taskPlace) bool {
 		return false
 	}
 	commit, there, err := toPush(p.Repo(), d.task.Branch(), unsettledConflict(place.step))
-	return err == nil && !deletedOnOrigin(d.task, there) && !holds(p.Repo(), there, commit)
+	return err == nil && !deletedOnOrigin(d.task, there) && there != commit && !holds(p.Repo(), there, commit)
 }
 
 // deletedOnOrigin says whether t's branch, at there on origin, is gone from it since the
@@ -450,7 +450,7 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 	if err != nil {
 		return err
 	}
-	if holds(p.Repo(), there, commit) {
+	if there == commit || holds(p.Repo(), there, commit) {
 		return nil
 	}
 	if err := d.refuseIfOver(); err != nil {

@@ -236,17 +236,16 @@ func ownWork(t Task, repo string) ([]branchWork, error) {
 // a rebased parent, or a merged one whose branch is gone, leaves the merge base
 // behind the parent's work.
 func workIn(t Task, repo, c string) (branchWork, error) {
-	if !gitOK(repo, "rev-parse", "--verify", "--quiet", c+"^{commit}") {
-		return branchWork{}, fmt.Errorf("%s isn't a commit in %s", c, repo)
-	}
 	base := "refs/remotes/origin/" + t.Base()
 	since, err := git(repo, "merge-base", base, c)
 	if err != nil {
+		if !gitOK(repo, "rev-parse", "--verify", "--quiet", c+"^{commit}") {
+			return branchWork{}, fmt.Errorf("%s isn't a commit in %s", c, repo)
+		}
 		since = ""
 	}
 	for _, cut := range strings.Fields(t.Get("base_sha") + " " + t.Get("earlier_base_shas")) {
-		if gitOK(repo, "merge-base", "--is-ancestor", cut, c) &&
-			(since == "" || !gitOK(repo, "merge-base", "--is-ancestor", cut, since)) {
+		if cut != since && isAncestor(repo, cut, c) && !isAncestor(repo, cut, since) {
 			since = cut
 		}
 	}
@@ -518,7 +517,7 @@ func noteBaseSHA(t, parent Task, repo string) (bool, error) {
 func startOn(t Task, base, repo string) string {
 	old := t.Get("base_sha")
 	start := lastCommitOf(t, base, repo)
-	if start == "" || isAncestor(repo, old, "refs/heads/"+t.Branch()) && !isAncestor(repo, old, start) {
+	if start == "" || start == old || isAncestor(repo, old, "refs/heads/"+t.Branch()) && !isAncestor(repo, old, start) {
 		return old
 	}
 	return start
