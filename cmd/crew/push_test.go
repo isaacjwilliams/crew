@@ -126,8 +126,8 @@ func TestCommitLedgerLeavesNothingStagedWhenGitRefusesTheCommit(t *testing.T) {
 	}
 }
 
-// A home with nothing new in its ledger gets no commit, even when its hook would
-// refuse one, and a file staged by hand outside the ledger stays staged.
+// A home with nothing new in its ledger gets no commit and no warning, even when its
+// hook would hang, and a file staged by hand outside the ledger stays staged.
 func TestCommitLedgerMakesNoCommitWhenNothingChanged(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.inProcess = true
@@ -135,9 +135,12 @@ func TestCommitLedgerMakesNoCommitWhenNothingChanged(t *testing.T) {
 	before := home.git("rev-parse", "HEAD")
 	writeFile(t, f.Crew, "by hand\n", "notes")
 	home.git("add", "notes")
-	gitHook(t, f.Home, "pre-commit", "exit 1")
-	if err := f.commitLedger("nothing"); err != nil || len(f.warnings) > 0 {
-		t.Errorf("commitLedger = %v, and warned %q; want neither", err, f.warnings)
+	gitHook(t, f.Home, "pre-commit", "exec "+sleepPath+" 600")
+	shorten(t, &gitHookLimit, time.Second)
+	said := watchTerminal(t)
+	err := f.commitLedger("nothing")
+	if printed := said(); err != nil || printed != "" || len(f.warnings) > 0 {
+		t.Errorf("commitLedger = %v, printed %q and warned %q; want none of them", err, printed, f.warnings)
 	}
 	if got := home.git("rev-parse", "HEAD"); got != before {
 		t.Errorf("commitLedger committed %s, though nothing changed", got)
