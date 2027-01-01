@@ -241,9 +241,8 @@ const maxCommandTimeout = 4 * time.Hour
 // takes as no limit: left unset, its default of 10 minutes would hold.
 //
 // A spec's Temp goes in two variables. Commands go by TMPDIR. Claude Code keeps its
-// own files, the session's scratchpad and its background commands' output, in a
-// claude-<uid> directory under CLAUDE_CODE_TMPDIR, which goes by TMPDIR only on
-// Linux when it's unset.
+// own files, such as its background commands' output, in a claude-<uid> directory
+// under CLAUDE_CODE_TMPDIR, which goes by TMPDIR only on Linux when it's unset.
 func env(base []string, spec agent.Spec) []string {
 	var env []string
 	for _, e := range base {

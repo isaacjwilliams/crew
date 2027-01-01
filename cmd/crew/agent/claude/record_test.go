@@ -47,7 +47,8 @@ func (rc recordedCase) record(play func() player) error {
 
 // prepare makes the scratch directory a case runs in: a work directory that
 // holds the profiles named, but for "", copied from agents/,
-// and wait.log, and a directory to add to the call's. wait.log is for the
+// and wait.log, a directory to add to the call's, and one for its temporary
+// files. wait.log is for the
 // cases that run a long command: Claude Code refuses a foreground sleep, so
 // they tail it.
 func prepare(scratch string, profiles ...string) error {
@@ -55,8 +56,10 @@ func prepare(scratch string, profiles ...string) error {
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		return err
 	}
-	if err := os.Mkdir(filepath.Join(scratch, "home"), 0o755); err != nil {
-		return err
+	for _, dir := range []string{filepath.Join(scratch, "home"), tempDir(scratch)} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(scratch, "work", "wait.log"), nil, 0o644); err != nil {
 		return err
