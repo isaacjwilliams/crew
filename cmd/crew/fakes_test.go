@@ -1716,6 +1716,30 @@ func watchTerminal(t *testing.T) func() string {
 	}
 }
 
+// watchStreams is watchTerminal with what was written to stdout and to stderr
+// kept apart.
+func watchStreams(t *testing.T) func() (stdout, stderr string) {
+	t.Helper()
+	was := [2]*os.File{os.Stdout, os.Stderr}
+	var files [2]*os.File
+	for i := range files {
+		var err error
+		if files[i], err = os.CreateTemp(t.TempDir(), "stream"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Stdout, os.Stderr = files[0], files[1]
+	return func() (string, string) {
+		os.Stdout, os.Stderr = was[0], was[1]
+		var said [2]string
+		for i, f := range files {
+			said[i] = contents(t, Doc{Path: f.Name()})
+			f.Close()
+		}
+		return said[0], said[1]
+	}
+}
+
 func lastLog(task Task) string {
 	es := task.LogEntries()
 	if len(es) == 0 {

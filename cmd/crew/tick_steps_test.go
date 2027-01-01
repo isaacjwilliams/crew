@@ -1,0 +1,287 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// gitHubFails has GitHub answer every gh call but those whose command line
+// holds words.
+func (f testCrew) gitHubFails(words string) {
+	f.fakes.onRun = func(args []string) {
+		if args[0] == "gh" {
+			down := strings.Contains(strings.Join(args, " "), words)
+			f.fakes.change(func() { f.fakes.gh.Down = down })
+		}
+	}
+}
+
+// gitHubHangs has gh never answer the command that begins with words.
+func (f testCrew) gitHubHangs(t *testing.T, words ...string) {
+	shorten(t, &ghLimit, 100*time.Millisecond)
+	shorten(t, &ghPagesLimit, 100*time.Millisecond)
+	f.fakes.hang(append([]string{"gh"}, words...)...)
+}
+
+// What gh asks GitHub for, in the calls only one step makes.
+const (
+	syncReads    = "state,isDraft,reviewDecision,updatedAt,baseRefName,statusCheckRollup,mergeable,mergeStateStatus,mergeCommit"
+	ciFixReads   = "state,headRefOid,statusCheckRollup"
+	catchUpReads = "state,mergeable,baseRefName"
+	reviewsRead  = "repos/{owner}/{repo}/pulls/12/reviews"
+)
+
+// What a tick says of each of its steps, for whoever ran it and for the leads,
+// for each way the step can end: what it printed, its news, its own error, and
+// the ledger commits that were made.
+func TestTickSaysWhatEachStepDid(t *testing.T) {
+	const tooMany = "001-task has had 1 rounds of review (MAX_REVIEW_ROUNDS=0); consider whether the brief or the design needs a rethink\n"
+	const noRound1 = "crew: 001-task has review round 5 recorded, but no round 1\n"
+	roundsOutOfOrder := func(t *testing.T, h *roundsHistory) {
+		add(t, h.task, Record{Payload: &Round{Number: 5, PR: "12", ReviewRequests: []string{"crew review"}}})
+	}
+	theirs := func(id int, text string) fakeComment {
+		cm := userComment(id, text)
+		cm.Login, cm.Collaborator = "them", true
+		return cm
+	}
+	conflicts := func(h *roundsHistory) { h.pr.Mergeable = "CONFLICTING" }
+	for name, c := range map[string]struct {
+		given          func(t *testing.T, h *roundsHistory)
+		stdout, stderr string
+		news           string // when it isn't stdout
+		fails          string
+		commits        string
+	}{
+		"sync records a merge": {
+			given:   func(t *testing.T, h *roundsHistory) { h.pr.State, h.pr.MergeCommit = "MERGED", "aaa1111" },
+			stdout:  "001-task: merged; worktree cleaned up\n",
+			commits: "sync p\ncleanup",
+		},
+		"sync can't read a PR": {
+			given:  func(t *testing.T, h *roundsHistory) { h.gitHubFails(syncReads) },
+			stderr: "crew: 001-task: couldn't read " + testPR + "\n",
+		},
+		"sync can't fetch origin": {
+			given:   func(t *testing.T, h *roundsHistory) { cutOff(gitRepo{t, h.repo}) },
+			stderr:  "crew: couldn't sync p: git fetch failed\n",
+			fails:   "couldn't sync p: git fetch failed",
+			commits: "sync p",
+		},
+		"GitHub doesn't answer sync": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.gitHubHangs(t, "pr", "view", testPR, "--json", syncReads)
+			},
+			stderr: "crew: stopped 'gh pr view https://github.com/o/r/pull/12 --json state,isDr…': it ran past its 100ms limit\n" +
+				"crew: GitHub didn't answer within 100ms, so crew asks it for no more PRs until the next sync\n" +
+				"crew: 001-task: couldn't read " + testPR + "\n",
+		},
+		"origin doesn't answer sync": {
+			given: func(t *testing.T, h *roundsHistory) {
+				shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+				gitRepo{t, h.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+			},
+			stderr: "crew: stopped 'git ls-remote origin HEAD': it ran past its 300ms limit\n" +
+				"crew: couldn't sync p: git fetch failed\n",
+			fails:   "couldn't sync p: git fetch failed",
+			commits: "sync p",
+		},
+		"mcp sync can't read a project's mcp.json": {
+			given: func(t *testing.T, h *roundsHistory) {
+				writeFile(t, h.Crew, "{", "projects", "p", "mcp.json")
+			},
+			stderr:  "crew: HOME/projects/p/mcp.json isn't valid JSON: unexpected end of JSON input\n",
+			commits: "sync p",
+		},
+		"feedback has nothing new": {
+			given:   func(*testing.T, *roundsHistory) {},
+			commits: "sync p",
+		},
+		"feedback records a round": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way.")}
+			},
+			stdout:  "001-task: review round 1 recorded\n",
+			commits: "sync p\nfeedback p/001-task",
+		},
+		"feedback records a round past the limit": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.setting(t, "MAX_REVIEW_ROUNDS=0")
+				h.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way.")}
+			},
+			stdout:  "001-task: review round 1 recorded\n",
+			stderr:  "crew: " + tooMany,
+			news:    tooMany + "001-task: review round 1 recorded\n",
+			commits: "sync p\nfeedback p/001-task",
+		},
+		"feedback writes a stopped run's round": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way.")}
+				h.stopAfterRecord(t, "feedback", testTask)
+			},
+			stdout:  "001-task: review round 1 recorded\n",
+			commits: "sync p\nreview rounds p/001-task\nfeedback p/001-task",
+		},
+		"feedback has a round and a collaborator's questions": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.fakes.gh.Comments = []fakeComment{userComment(100, "Not this way."), theirs(101, "Why?"), theirs(102, "And this?")}
+			},
+			stdout:  "001-task: review round 1 recorded\n001-task: 2 comment(s) from collaborators, for you\n",
+			commits: "sync p\nfeedback p/001-task",
+		},
+		"feedback refuses": {
+			given:   roundsOutOfOrder,
+			stderr:  noRound1,
+			commits: "sync p",
+		},
+		"GitHub fails feedback": {
+			given:   func(t *testing.T, h *roundsHistory) { h.gitHubFails(reviewsRead) },
+			stderr:  "error connecting to api.github.com\n",
+			commits: "sync p",
+		},
+		"GitHub doesn't answer feedback": {
+			given: func(t *testing.T, h *roundsHistory) { h.gitHubHangs(t, "api", reviewsRead) },
+			stderr: "crew: stopped 'gh api repos/{owner}/{repo}/pulls/12/reviews --paginate --j…': it ran past its 100ms limit\n" +
+				"crew: timed out after 100ms\n",
+			commits: "sync p",
+		},
+		"ci-fix records a round": {
+			given:   func(t *testing.T, h *roundsHistory) { h.ciFails("aaaa111", "test") },
+			stdout:  "001-task: CI round 1 recorded: red on aaaa111\n",
+			commits: "sync p\nci-fix p/001-task",
+		},
+		"ci-fix asks the user": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.ciFails("aaaa111", "test")
+				h.mustRun(t, "ci-fix", testTask)
+				h.ciFails("bbbb222", "test")
+			},
+			stdout:  "001-task: CI still red after 1 CI rounds the branch caused, for you\n",
+			commits: "sync p\nci-fix p/001-task",
+		},
+		"ci-fix has reported it already": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.ciFails("aaaa111", "test")
+				h.mustRun(t, "ci-fix", testTask)
+			},
+			commits: "sync p",
+		},
+		"ci-fix refuses": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.ciFails("aaaa111", "test")
+				h.setting(t, "MAX_CI_FIXES=some")
+			},
+			stderr:  "crew: MAX_CI_FIXES must be a whole number, not 'some'\n",
+			commits: "sync p",
+		},
+		"GitHub fails ci-fix": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.ciFails("aaaa111", "test")
+				h.gitHubFails(ciFixReads)
+			},
+			stderr:  "error connecting to api.github.com\n",
+			commits: "sync p",
+		},
+		"GitHub doesn't answer ci-fix": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.ciFails("aaaa111", "test")
+				h.gitHubHangs(t, "pr", "view", testPR, "--json", ciFixReads)
+			},
+			stderr: "crew: stopped 'gh pr view https://github.com/o/r/pull/12 --json state,head…': it ran past its 100ms limit\n" +
+				"crew: timed out after 100ms\n",
+			commits: "sync p",
+		},
+		"catch-up records a round": {
+			given:   func(t *testing.T, h *roundsHistory) { conflicts(h) },
+			stdout:  "001-task: catch-up round 1 recorded: conflicts with main\n",
+			commits: "sync p\ncatch-up p/001-task",
+		},
+		"catch-up has reported it already": {
+			given: func(t *testing.T, h *roundsHistory) {
+				conflicts(h)
+				h.mustRun(t, "catch-up", testTask)
+			},
+			commits: "sync p",
+		},
+		"catch-up refuses": {
+			given: func(t *testing.T, h *roundsHistory) {
+				conflicts(h)
+				h.pr.Base = "gone"
+				h.set(t, h.task, "base", "gone")
+			},
+			stderr:  "crew: origin has no branch gone\n",
+			commits: "sync p",
+		},
+		"GitHub fails catch-up": {
+			given: func(t *testing.T, h *roundsHistory) {
+				conflicts(h)
+				h.gitHubFails(catchUpReads)
+			},
+			stderr:  "error connecting to api.github.com\n",
+			commits: "sync p",
+		},
+		"GitHub doesn't answer catch-up": {
+			given: func(t *testing.T, h *roundsHistory) {
+				conflicts(h)
+				h.gitHubHangs(t, "pr", "view", testPR, "--json", catchUpReads)
+			},
+			stderr: "crew: stopped 'gh pr view https://github.com/o/r/pull/12 --json state,merg…': it ran past its 100ms limit\n" +
+				"crew: timed out after 100ms\n",
+			commits: "sync p",
+		},
+		"origin doesn't answer catch-up": {
+			given: func(t *testing.T, h *roundsHistory) {
+				conflicts(h)
+				shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+				h.fakes.onRun = func(args []string) { // just before catch-up asks origin
+					if strings.Contains(strings.Join(args, " "), catchUpReads) {
+						gitRepo{t, h.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+					}
+				}
+			},
+			stderr: "crew: stopped 'git ls-remote origin refs/heads/main': it ran past its 300ms limit\n" +
+				"crew: can't read main on origin: timed out after 300ms\n",
+			commits: "sync p",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRoundsHistory(t)
+			if err := os.Mkdir(h.path("lead"), 0o755); err != nil { // for mcp sync
+				t.Fatal(err)
+			}
+			c.given(t, h)
+			ledger := gitRepo{t, h.Home}
+			from, began := ledger.git("rev-parse", "HEAD"), time.Now()
+
+			said := watchStreams(t)
+			_, err := h.tickEnded(t)
+			stdout, stderr := said()
+
+			var news strings.Builder
+			for _, item := range h.newsSince(began) {
+				news.WriteString(item.text + "\n")
+			}
+			fails := ""
+			if err != nil {
+				fails = err.Error()
+			}
+			wantNews := c.news
+			if wantNews == "" {
+				wantNews = c.stdout
+			}
+			for _, got := range []struct{ what, is, want string }{
+				{"printed", stdout, c.stdout},
+				{"said on stderr", strings.ReplaceAll(stderr, h.Home, "HOME"), c.stderr},
+				{"told the leads", news.String(), wantNews},
+				{"failed with", fails, c.fails},
+				{"committed", ledger.git("log", "--reverse", "--format=%s", from+".."), c.commits},
+			} {
+				if got.is != got.want {
+					t.Errorf("the tick %s\n%s\nwant\n%s", got.what, got.is, got.want)
+				}
+			}
+		})
+	}
+}
