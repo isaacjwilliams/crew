@@ -102,7 +102,8 @@ func cmdTick(c *Crew, args []string) error {
 	// A sync that fails, on a project it can't load or fetch, holds back none of
 	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
 	// with sync's refusal as its last line, which names those projects, so the
-	// service that ran it shows the tick as failing, and why (tickService).
+	// service that ran it shows the tick as failing, and why (tickService). It needs
+	// no quiet: callStep has a step print nothing of what it did.
 	syncFailed := c.callStep("crew sync", func(c *Crew) error {
 		return (&syncRun{Crew: c}).sync(scope)
 	})
@@ -205,13 +206,14 @@ func (c *Crew) tickEvidence(scope string) {
 // callStep runs op, an operation (operation.go), as a step of the tick in the tick's
 // own process. name is the crew command whose work it is. op gets a Crew of its own, so
 // it takes the ledger lock as another crew command would, and the lock is free once it
-// returns. Its warnings are shown as they come, and its error once it ends. A panic
-// ends only the step: it's an error that says the step crashed.
+// returns. What it did isn't printed: the tick says it, from what op returned. Its
+// warnings are shown as they come, and its error once it ends. A panic ends only the
+// step: it's an error that says the step crashed.
 func (c *Crew) callStep(name string, op func(*Crew) error) (err error) {
 	stepCalled.Store(&name)
 	defer stepCalled.Store(nil)
 	step := c.withOwnLock()
-	step.inTick = true
+	step.noOutput = true
 	defer step.unlock()
 	defer func() {
 		if crash := recover(); crash != nil {

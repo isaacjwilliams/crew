@@ -62,10 +62,10 @@ func (c *Crew) warn(format string, a ...any) {
 	warn(format, a...)
 }
 
-// out is where an operation says what it did: stdout, or nowhere in-process and
-// in a tick, where its result says it instead.
+// out is where an operation says what it did: stdout, or nowhere in-process or
+// with noOutput, where its result says it instead.
 func (c *Crew) out() io.Writer {
-	if c.inProcess || c.inTick {
+	if c.inProcess || c.noOutput {
 		return io.Discard
 	}
 	return os.Stdout
