@@ -378,6 +378,26 @@ func TestCommitLedgerSaysWhenGitFailedAfterTheCommit(t *testing.T) {
 	}
 }
 
+// crew unstages the ledger after any commit that failed, one git made included, and the
+// home's post-index-change hook hears of it.
+func TestCommitLedgerUnstagesWhenGitFailedAfterTheCommit(t *testing.T) {
+	f := uncommittableHome(t, func(t *testing.T, f testCrew) {
+		gitHook(t, f.Home, "post-index-change", "echo index >>hooks-ran")
+		gitHook(t, f.Home, "post-commit", "echo post-commit >>hooks-ran; kill -9 $PPID")
+	})
+	err := f.commitLedger("change the memory")
+	if _, made := errors.AsType[failedAfterCommit](err); !made {
+		t.Fatalf("commitLedger = %v, want a failedAfterCommit", err)
+	}
+	ran, err := os.ReadFile(f.path("hooks-ran"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, after, _ := strings.Cut(string(ran), "post-commit\n"); after != "index\n" {
+		t.Errorf("after git failed, the home's hooks logged %q, want the index written once", after)
+	}
+}
+
 // A git that failed, in a home whose HEAD can't be read after it, isn't taken to have
 // committed.
 func TestCommitLedgerTakesNoCommitAsMadeWhenItCantReadHEAD(t *testing.T) {
