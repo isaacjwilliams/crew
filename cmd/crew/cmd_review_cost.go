@@ -75,7 +75,10 @@ type claudeUsage struct {
 	} `json:"cache_creation"`
 }
 
-func (u claudeUsage) total() int { return u.Input + u.CacheWrite + u.CacheRead + u.Output }
+func (u claudeUsage) total() int { return u.prompt() + u.Output }
+
+// prompt is the tokens of the prompt sent, cached ones included.
+func (u claudeUsage) prompt() int { return u.Input + u.CacheWrite + u.CacheRead }
 
 func (u claudeUsage) add(v claudeUsage) claudeUsage {
 	sum := claudeUsage{Input: u.Input + v.Input, CacheWrite: u.CacheWrite + v.CacheWrite,
