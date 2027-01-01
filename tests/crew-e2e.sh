@@ -2846,21 +2846,20 @@ paused_task() {
   local f; f=$(new_in_flight "$2" --project "$1")
   crew set "$f" pr https://github.com/isaac/webapp/pull/12; crew set "$f" feedback_since 2099-01-01T00:00:00Z; echo "$f"; }
 echo OPEN >"$HOME/gh-pr-state"
-PT=$(paused_task "$PJ" "Busy when paused"); TPT=$(basename "$PT" .md)
 Q2=$(ready_task "Shop goes on" --project "$P2"); crew set "$Q2" go_ahead "001 merged"   # P2's first task has merged
-PI=$(paused_task "$PJ" "Idle when paused"); TPI=$(basename "$PI" .md)
+PI=$(paused_task "$PJ" "In review when paused"); TPI=$(basename "$PI" .md)
 check "lead/.claude/settings.json has no pause hook, so the user's own leads never wrap up" '! grep -q "pause --hook" "$L/lead/.claude/settings.json"'
 setstate "done" null
-jobstate "$(crew get "$PT" worker_job)" working 4242 busy; jobstate "$(gget "$GPF" lead_job)" working 4242 busy; jobstate "$(crew get "$PI" worker_job)" idle 4242; jobstate "$(gget "$GPI" lead_job)" idle 4242
+jobstate "$(gget "$GPF" lead_job)" working 4242 busy; jobstate "$(gget "$GPI" lead_job)" idle 4242
 echo "WRAP_UP_SECONDS=60" >>"$L/config/crew.env"
 n=$(calls)
 # timeout can't run the crew function above, so name the crew on PATH (shellcheck SC2033).
 out=$(timeout 3 "$(type -P crew)" pause --project "$PJ" 2>&1)
 check "crew pause marks the project paused by crew pause, on this host, and commits the mark" \
   '[[ $(sed -n "s/^by: //p" "$MARK") == "crew pause" && $(sed -n "s/^host: //p" "$MARK") == tower && -z $(git -C "$L" status --porcelain -- projects) && $(git -C "$L" log -1 --format=%s -- "$MARK") == "pause $PJ" ]]'
-check "it waits for the sessions mid-turn to wrap up, naming them" '[[ $out == *"paused $PJ"*"waiting up to 1 minute for 2 session(s) to wrap up: $TPT, goal $TGP"* ]]'
-check "a pause cut short in its wait has already marked the busy sessions interrupted, and stopped none" \
-  '[[ -n $(crew get "$PT" interrupted) && -n $(gget "$GPF" interrupted) && -z $(crew get "$PI" interrupted) && $(since "$n") != *"claude stop"* ]]'
+check "it waits for the sessions mid-turn to wrap up, naming them" '[[ $out == *"paused $PJ"*"waiting up to 1 minute for 1 session(s) to wrap up: goal $TGP"* ]]'
+check "a pause cut short in its wait has already marked the busy goal lead's goal interrupted, and stopped none" \
+  '[[ -n $(gget "$GPF" interrupted) && -z $(gget "$GPI" interrupted) && $(since "$n") != *"claude stop"* ]]'
 out=$(cd "$HOME" && CREW_PROJECT=$PJ bash -c "$hook" </dev/null); st=$?
 check "the pause hook, run as a goal lead's settings give it, tells a session of a paused project to wrap up, as PostToolUse context" \
   '((st == 0)) && [[ $(jq -r .hookSpecificOutput.hookEventName <<<"$out") == PostToolUse && $(jq -r .hookSpecificOutput.additionalContext <<<"$out") == "crew is pausing project $PJ. "*"Log"*"end your turn now." ]]'
@@ -2868,15 +2867,13 @@ out=$(CREW_PROJECT=$P2 crew pause --hook); st=$?
 check "the pause hook says nothing to a session of a project that isn't paused, or of every project, and exits 0" \
   '((st == 0)) && [[ -z $out && -z $(CREW_PROJECT=all crew pause --hook) ]] && CREW_PROJECT=nope crew pause --hook'
 out=$(crew status --project "$PJ")
-check "status shows the project paused, and the task a pause interrupted" \
-  '[[ $out == *"$NL$PJ  paused (crew resume --project $PJ)$NL"* && $(grep "$TPT" <<<"$out") == *"interrupted by a pause"* && $(grep "$TPI" <<<"$out") != *interrupted* ]]'
+check "status shows the project paused" '[[ $out == *"$NL$PJ  paused (crew resume --project $PJ)$NL"* ]]'
 sed -i 's/^WRAP_UP_SECONDS=60$/WRAP_UP_SECONDS=0/' "$L/config/crew.env"
 n=$(calls)
 out=$(crew pause --project "$PJ" 2>&1)
-check "when the wait runs out, crew pause stops the sessions still mid-turn, and logs it on their files" \
-  '[[ $out == *"$PJ was already paused"*"stopped 2 session(s): $TPT, goal $TGP"* && $(since "$n") == *"claude stop $(crew get "$PT" worker_job)"* && $(since "$n") == *"claude stop $(gget "$GPF" lead_job)"* ]] &&
-   [[ $(tail -1 "$PT") == *"stopped by crew pause before it ended its turn" && $(tail -1 "$GPF") == *"stopped by crew pause before it ended its turn" ]]'
-check "an idle session isn't stopped or marked interrupted" '[[ $(since "$n") != *"claude stop $(crew get "$PI" worker_job)"* && -z $(crew get "$PI" interrupted) ]]'
+check "when the wait runs out, crew pause stops the goal lead still mid-turn, and logs it on its goal's file" \
+  '[[ $out == *"$PJ was already paused"*"stopped 1 session(s): goal $TGP"* && $(since "$n") == *"claude stop $(gget "$GPF" lead_job)"* ]] &&
+   [[ $(tail -1 "$GPF") == *"stopped by crew pause before it ended its turn" ]]'
 check "crew pause says how to undo it" '[[ $out == *"'"'"'crew resume --project $PJ'"'"' lets the work go on" ]]'
 before=$(gget "$GPI" interrupted)
 out=$(jq -n --arg s "$(gget "$GPI" lead_session)" '{session_id: $s}' | (cd "$HOME" && CREW_PROJECT=$PJ bash -c "$hook"))
@@ -2919,7 +2916,7 @@ check "crew gardener skips a paused project" '[[ $out == "$PJ: paused; skipped" 
 setstate "done" null; n=$(launches)
 out=$(crew tick 2>&1)
 check "while paused, crew tick sends the project's goal leads nothing and dispatches none of its tasks, saying why, but serves another project" \
-  '[[ $out == *"$(basename "$Q2" .md): dispatched on its go-ahead"* && $out == *"goal $TGP: input waits: $PJ is paused"* && $out == *"$(basename "$GPT" .md): dispatch waits: $PJ is paused"* && $(launches) == "$n" && $(crew get "$GPT" status) == ready && -n $(crew get "$PT" interrupted) && -n $(gget "$GPF" interrupted) ]]'
+  '[[ $out == *"$(basename "$Q2" .md): dispatched on its go-ahead"* && $out == *"goal $TGP: input waits: $PJ is paused"* && $out == *"$(basename "$GPT" .md): dispatch waits: $PJ is paused"* && $(launches) == "$n" && $(crew get "$GPT" status) == ready && -n $(gget "$GPF" interrupted) ]]'
 out=$(prompt held)
 check "a lead hears what a paused project's work waits for" \
   '[[ $out == *"$HELD"*"$NL- $PJ: goal $TGP: input waits: $PJ is paused"* && $out == *"$NL- $PJ: $(basename "$GPT" .md): dispatch waits: $PJ is paused"* ]]'
@@ -2944,37 +2941,6 @@ check "each time a lead hears news, it's under one heading, with each line timed
   '[[ $out != *"status → abandoned"* ]] && awk -v did="$DID" -v held="$HELD" '"'"'BEGIN { RS = ""; FS = "\n" }
     index($0, did "\n") != 1 && index($0, held "\n") != 1 { exit 1 }
     index($0, did) == 1 { for (i = 2; i <= NF && $i != held; i++) if ($i !~ /^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} /) exit 1 }'"'"' "$HOME/news-heard"'
-setstate "done" null; jobstate "$(crew get "$PT" worker_job)" working 4242 busy; touch "$HOME/stop-noop"; log=$(section "$PT" "## Log")
-out=$(crew pause --project "$PJ" 2>&1); st=$?
-check "crew pause fails when a session doesn't stop, names it, and logs nothing on its file" \
-  '((st == 1)) && [[ $out == *"1 session(s) didn'"'"'t stop: $TPT"* && $out != *"stopped 1"* && $(section "$PT" "## Log") == "$log" ]]'
-rm -f "$HOME/stop-noop"; crew resume --project "$PJ" >/dev/null
-sed -i 's/^WRAP_UP_SECONDS=0$/WRAP_UP_SECONDS=60/' "$L/config/crew.env"
-setstate "done" null; jobstate "$(crew get "$PT" worker_job)" working 4242 busy; n=$(calls)
-timeout 20 "$(type -P crew)" pause --project "$PJ" >"$HOME/pause.out" 2>&1 &
-pid=$!
-for _ in {1..50}; do [[ -e $MARK ]] && break; sleep 0.1; done
-crew resume --project "$PJ" >/dev/null; wait "$pid"; st=$?
-check "a pause still waiting when its project is resumed stops nothing, and says the session goes on" \
-  '((st == 0)) && [[ $(<"$HOME/pause.out") == *"$PJ was resumed; $TPT goes on"* && $(since "$n") != *"claude stop"* ]]'
-sed -i 's/^WRAP_UP_SECONDS=60$/WRAP_UP_SECONDS=0/' "$L/config/crew.env"
-PF=$(paused_task "$PJ" "Abandoned but running"); crew set "$PF" status abandoned
-setstate "done" null; jobstate "$(crew get "$PT" worker_job)" working 4242 busy; jobstate "$(crew get "$PI" worker_job)" idle 4242
-jobstate "$(crew get "$PF" worker_job)" working 4242 busy; n=$(calls)
-(cd "$(crew get "$PT" worktree)" && exec setsid sleep 300) & IN_PT=$!
-(cd "$(gget "$GPF" checkout)" && exec setsid sleep 300) & IN_GPF=$!
-out=$(crew pause --project "$PJ" --force 2>&1)
-check "crew pause --force stops the project's sessions at once, busy or idle, and logs it" \
-  '[[ $(sed -n "s/^by: //p" "$MARK") == "crew pause --force" && $out != *waiting* && $(since "$n") == *"claude stop $(crew get "$PT" worker_job)"* && $(since "$n") == *"claude stop $(crew get "$PI" worker_job)"* ]] &&
-   [[ $(tail -1 "$PT") == *"stopped by crew pause --force" && $(tail -1 "$PI") == *"stopped by crew pause --force" && -n $(drivers "$Q2") ]]'
-check "stopping a session also ends what it left running in its worktree" '[[ $out == *"stopping 1 process(es) still running in $(crew get "$PT" worktree)"* && ! -e /proc/$IN_PT/cwd ]]'
-check "--force also ends what a session that had already closed left running in its checkout" \
-  '[[ $out == *"stopping 1 process(es) still running in $(gget "$GPF" checkout)"* && ! -e /proc/$IN_GPF/cwd && $(tail -1 "$GPF") != *"stopped by crew pause --force" ]]'
-kill "$IN_PT" "$IN_GPF" 2>/dev/null || true
-check "--force marks the work of every session it stops interrupted, idle ones too" '[[ -n $(crew get "$PT" interrupted) && -n $(crew get "$PI" interrupted) ]]'
-check "--force also stops a worker still running for an abandoned task, without marking its work interrupted" \
-  '[[ $(since "$n") == *"claude stop $(crew get "$PF" worker_job)"* && -z $(crew get "$PF" interrupted) ]]'
-crew resume --project "$PJ" >/dev/null
 touch "$HOME/agents-fail"
 out=$(crew pause --project "$PJ" 2>&1); st=$?
 check "crew pause fails, changing nothing, when claude agents can't say which sessions are mid-turn" \
