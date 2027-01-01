@@ -230,7 +230,7 @@ func TestADriverFixesACheckRecordedBeforeANewBody(t *testing.T) {
 	add(t, task, Record{Payload: &PRBody{Text: "It pages."}})
 	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
 	calls := f.driveTurns(t, task, takingTurns(t))
-	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL\n") {
+	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL") {
 		t.Errorf("crew made the calls %+v, want the fix of the failed check", calls)
 	}
 }
