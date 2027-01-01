@@ -461,11 +461,12 @@ func newFakes(t *testing.T) *fakes {
 }
 
 // fakedTools are the tools the fakes stand in for, those that read and turn off
-// crew's services among them (fakeServices). Every other tool is the real one, even in
-// tests: need looks it up for real, and run runs it for real, so crew doctor
-// reads the installed git's version. start answers only what crew starts and
+// crew's services among them (fakeServices), with the /bin/sh that reloads one
+// on a Mac. Every other tool is the real one, even in tests: need looks it up
+// for real, and run runs it for real, so crew doctor reads the installed git's
+// version. start answers only what crew starts and
 // watches, codex exec and the agent's claude -p: any other command is a miss.
-var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl"}
+var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl", "/bin/sh"}
 
 func (f *fakes) need(tool string) error {
 	if !slices.Contains(fakedTools, tool) {
@@ -525,8 +526,8 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	return err
 }
 
-// runAtTerminal answers cmd as run does, with no limit.
-func (f *fakes) runAtTerminal(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
+// runUnwatched answers cmd as run does, with no limit.
+func (f *fakes) runUnwatched(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
 
 // execClaude answers cmd as run does, with no limit, and crew carries on.
 func (f *fakes) execClaude(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }

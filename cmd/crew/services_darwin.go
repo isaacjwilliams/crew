@@ -105,7 +105,7 @@ func (in *installer) installServices() error {
 			return err
 		}
 		if !bytes.Equal(old, content) && in.tools.serviceEnabled(job) {
-			reload(job)
+			in.tools.reload(job)
 		}
 	}
 	in.prune("launchd", launchAgents(), func(path string) {
@@ -125,13 +125,13 @@ func (t tools) turnOff(job string) {
 // reload loads a job again, so launchd reads its new plist. A shell in a
 // session of its own does it, so it bootstraps the job even when the bootout
 // ends crew.
-func reload(job string) {
+func (t tools) reload(job string) {
 	script := `/bin/launchctl bootout "$1"
 for i in 1 2 3 4 5; do /bin/launchctl bootstrap "$2" "$3" && exit; sleep 1; done
 exit 1`
 	sh := exec.Command("/bin/sh", "-c", script, "sh", target(job), domain(), plistFile(job))
 	sh.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if sh.Run() != nil {
+	if t.runUnwatched(sh) != nil {
 		warn("couldn't load %s again (launchctl bootout, bootstrap)", job)
 	}
 }

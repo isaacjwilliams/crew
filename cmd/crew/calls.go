@@ -62,7 +62,7 @@ type limit struct {
 
 // The limits of crew's calls to claude, gh, wt, codex, rex and tmux, by what
 // each does. A call at the terminal has no limit, for a person to answer it
-// (tools.runAtTerminal, tools.execClaude), and a call in a group has the one
+// (tools.runUnwatched, tools.execClaude), and a call in a group has the one
 // its starter gives it, or none (startInGroup).
 var (
 	// claude agents, stop and rm, which ask the background-session daemon.

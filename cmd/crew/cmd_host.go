@@ -119,7 +119,7 @@ func (c *Crew) trustWorkRoot() {
 	// they're claude's: crew lends them, so they end only claude, as git does around
 	// an editor. Ignoring them instead would make claude ignore them too.
 	defer lendSignals(os.Interrupt, syscall.SIGHUP)()
-	c.tools.runAtTerminal(cmd)
+	c.tools.runUnwatched(cmd)
 }
 
 // runSelf runs another crew command in a process of its own, with its output to w.

@@ -97,11 +97,11 @@ func (c *Crew) runTimersTick() error {
 	var said bytes.Buffer
 	start := exec.Command("systemctl", "--user", "start", tickServiceUnit)
 	start.Stderr = &said
-	err := start.Run()
+	err := c.tools.runUnwatched(start)
 	if err == nil {
 		return nil
 	}
-	show, _ := exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", tickRunProperties).Output()
+	show, _ := c.tools.output(exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", tickRunProperties), limit{})
 	run := tickRunOf(unitProperties(string(show)))
 	if !run.failed {
 		// No run failed, so systemctl couldn't start one: say why, as it did.
@@ -110,7 +110,7 @@ func (c *Crew) runTimersTick() error {
 		}
 		return err
 	}
-	lines, _ := exec.Command("journalctl", "--user", "_SYSTEMD_INVOCATION_ID="+run.invocation, "--output=cat", "--no-pager").Output()
+	lines, _ := c.tools.output(exec.Command("journalctl", "--user", "_SYSTEMD_INVOCATION_ID="+run.invocation, "--output=cat", "--no-pager"), limit{})
 	return whyTickFailed(string(lines), run.ended, run.exited)
 }
 
@@ -155,8 +155,8 @@ func (in *installer) installServices() error {
 		}
 	}
 	in.prune("systemd", dir, func(path string) {
-		exec.Command("systemctl", "--user", "disable", "--now", filepath.Base(path)).Run()
+		in.tools.runUnwatched(exec.Command("systemctl", "--user", "disable", "--now", filepath.Base(path)))
 	})
-	exec.Command("systemctl", "--user", "daemon-reload").Run()
+	in.tools.runUnwatched(exec.Command("systemctl", "--user", "daemon-reload"))
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,4 +203,34 @@ func readTickServiceWithin(t *testing.T, c *Crew, d time.Duration) (s tickServic
 	}
 	t.Logf("the read took %s", time.Since(started).Round(time.Millisecond))
 	return s, err
+}
+
+// crew starts, stops and reloads its services through its tools, so a test on the
+// fakes that gets there fails, and never touches the machine's own.
+func TestTheFakesRefuseToStartStopOrReloadAService(t *testing.T) {
+	f := newTestCrew(t, "git")
+	installTickTimer(t)
+	// This home ships no units, so crew install drops the timer an earlier one put there.
+	in := &installer{Crew: f.Crew, backups: t.TempDir(), pruned: map[string]bool{}, old: []string{"systemd\t" + unitFile(tickTimerUnit)}}
+	for name, c := range map[string]struct {
+		do   func()
+		want []string
+	}{
+		"turning them on": {func() { f.tools.enableServices() }, []string{"systemctl --user enable --now crew-tick.timer crew-gardener.timer"}},
+		"running a tick":  {func() { f.runTimersTick() }, []string{"systemctl --user start crew-tick.service"}},
+		"installing them": {func() { in.installServices() }, []string{"systemctl --user disable --now crew-tick.timer", "systemctl --user daemon-reload"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.fakes.misses = nil
+			printed := watchTerminal(t)
+			c.do()
+			printed()
+			for _, line := range c.want {
+				if !slices.Contains(f.fakes.misses, fmt.Sprintf("%q", strings.Fields(line))) {
+					t.Errorf("the fakes refused %q, want %s among them", f.fakes.misses, line)
+				}
+			}
+		})
+	}
+	f.fakes.misses = nil // what they refused is what this test is for
 }

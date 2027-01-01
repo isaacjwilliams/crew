@@ -11,8 +11,8 @@ import (
 
 // tools runs the claude, gh, wt, codex, rex and tmux commands crew builds and the
 // reads of the service that runs crew tick, each with its limit (calls.go), and
-// looks the tools up. It turns crew's services on and off too, with no limit.
-// crew waits through it as well: between looks at what the tools report, and for
+// looks the tools up. It starts, stops and reloads crew's services too, with no
+// limit. crew waits through it as well: between looks at what the tools report, and for
 // the ledger lock (takeLock). What it does, it does through a toolset: the real
 // tools, or a test's fakes, which answer each command line in memory as the tool
 // would and only count the time crew waits, so crew's own reading of what the
@@ -24,9 +24,9 @@ type tools struct{ toolset toolset }
 type toolset interface {
 	// run runs cmd with limit l, as exec.Cmd.Run does.
 	run(cmd *exec.Cmd, l limit) error
-	// runAtTerminal runs cmd with the terminal and no limit, for a person to
-	// answer it.
-	runAtTerminal(cmd *exec.Cmd) error
+	// runUnwatched runs cmd exactly as exec.Cmd.Run does: with crew's terminal and
+	// no limit, and left running if crew ends.
+	runUnwatched(cmd *exec.Cmd) error
 	// start begins cmd with limit l and returns at once.
 	start(cmd *exec.Cmd, l limit) (running, error)
 	// startInGroup begins cmd, which g.Command made, in g with limit l, and
@@ -62,9 +62,10 @@ func (t tools) combinedOutput(cmd *exec.Cmd, l limit) ([]byte, error) {
 	return combinedOutputOf(cmd, func() error { return t.run(cmd, l) })
 }
 
-// runAtTerminal runs cmd with the terminal and no limit, for a person to
-// answer it: what it does, and how long it takes, is theirs.
-func (t tools) runAtTerminal(cmd *exec.Cmd) error { return t.use().runAtTerminal(cmd) }
+// runUnwatched runs cmd exactly as exec.Cmd.Run does: with crew's terminal and no
+// limit, and left running if crew ends. It's for a command a person answers, and
+// for one that starts, stops or reloads a service, which has to finish.
+func (t tools) runUnwatched(cmd *exec.Cmd) error { return t.use().runUnwatched(cmd) }
 
 // need fails unless tool is installed.
 func (t tools) need(tool string) error { return t.use().need(tool) }
@@ -117,7 +118,7 @@ type realTools struct{}
 
 func (realTools) run(cmd *exec.Cmd, l limit) error { return runWithin(cmd, l) }
 
-func (realTools) runAtTerminal(cmd *exec.Cmd) error { return cmd.Run() }
+func (realTools) runUnwatched(cmd *exec.Cmd) error { return cmd.Run() }
 
 func (realTools) start(cmd *exec.Cmd, l limit) (running, error) {
 	c, err := startWithin(cmd, l)
