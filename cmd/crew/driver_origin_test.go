@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,94 @@ func (f testCrew) driveLog(t *testing.T) string {
 
 // reconnect points the worktree's origin back at the test's origin, after cutOff.
 func (f testCrew) reconnect(wt gitRepo) { wt.git("remote", "set-url", "origin", f.origin) }
+
+// Origin may not have the branch yet, but without it here there's nothing to go by.
+func TestTips(t *testing.T) {
+	g := gitRepo{t, stackRepo(t, "pushed")}
+	pushed := g.git("rev-parse", "pushed")
+	g.git("checkout", "-q", "pushed")
+	ahead := g.commit("unpushed")
+	g.git("branch", "unpushed")
+	g.git("update-ref", "refs/remotes/origin/only-there", pushed)
+	g.git("branch", "parent/child") // parent is no branch, though git lists what's under it
+	unreadable := t.TempDir()
+	if err := os.WriteFile(filepath.Join(unreadable, ".git"), []byte("gitdir: gone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		repo, branch, here, there string
+		fails                     bool
+	}{
+		"a branch ahead of origin's":   {repo: g.repo, branch: "pushed", here: ahead, there: pushed},
+		"a branch origin lacks":        {repo: g.repo, branch: "unpushed", here: ahead},
+		"a branch only origin has":     {repo: g.repo, branch: "only-there", fails: true},
+		"a name only other ones start": {repo: g.repo, branch: "parent", fails: true},
+		"a missing folder":             {repo: filepath.Join(g.repo, "gone"), branch: "pushed", fails: true},
+		"a repo git can't read":        {repo: unreadable, branch: "pushed", fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantErr := "<nil>"
+			if c.fails {
+				wantErr = "crew can't find the branch " + c.branch + " here: exit status 128"
+			}
+			here, there, err := tips(c.repo, c.branch)
+			if here != c.here || there != c.there || fmt.Sprint(err) != wantErr {
+				t.Errorf("tips = %q, %q, %v; want %q, %q, %s", here, there, err, c.here, c.there, wantErr)
+			}
+		})
+	}
+}
+
+// Two tips at one commit are level only when the clone has it: in a damaged clone crew
+// can't tell, so the step waits for a person.
+func TestWaitIfDivergedAtACommitTheCloneLacks(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	lacked := strings.Repeat("1", 40)
+	if err := waitIfDiverged(g.repo, "main", lacked, lacked); err == nil {
+		t.Error("crew took a commit the clone lacks for a level branch")
+	}
+	head := g.git("rev-parse", "HEAD")
+	if err := waitIfDiverged(g.repo, "main", head, head); err != nil {
+		t.Errorf("a level branch: %v", err)
+	}
+}
+
+// A driver asks these again and again, mostly of a branch that's level with origin's and
+// starts at its base_sha. Each git counts: starting one is most of what a read costs.
+func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	start := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "-b", testBranch)
+	head := g.commit("own work")
+	g.git("update-ref", "refs/remotes/origin/"+testBranch, head)
+	task := stackTask(t, t.TempDir(), testTask, "base: main", "branch: "+testBranch, "base_sha: "+start)
+	p := &Project{Settings: Settings{"REPO": g.repo}}
+
+	calls := logCalls(t, newFakes(t))
+	for _, c := range []struct {
+		name string
+		gits int
+		read func() bool
+	}{
+		{"its tips", 1, func() bool {
+			here, there, err := tips(g.repo, testBranch)
+			return here == head && there == head && err == nil
+		}},
+		{"its own work", 1, func() bool {
+			work, err := workIn(task, g.repo, head)
+			return work == branchWork{start, head} && err == nil
+		}},
+		{"where it starts on its base", 1, func() bool { return startOn(task, "main", g.repo) == start }},
+		{"whether its folder is a worktree", 1, func() bool { return p.isWorktree(g.repo) }},
+	} {
+		if !c.read() {
+			t.Errorf("%s: crew reads it wrong", c.name)
+		}
+		if gits := calls.next(t); len(gits) != c.gits {
+			t.Errorf("%s: crew started %d gits, want %d: %q", c.name, len(gits), c.gits, gits)
+		}
+	}
+}
 
 // Whichever way the driver exits, origin's branch is the branch here after it:
 // crew pushed the commits origin lacked. Each case readies the worktree and

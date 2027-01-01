@@ -105,6 +105,46 @@ func begunWorktrees(t *testing.T, task Task) (n int) {
 	return n
 }
 
+// Only the top folder of a worktree the clone still knows is one of the project's.
+func TestIsWorktree(t *testing.T) {
+	g, dir := gitRepo{t, stackRepo(t)}, t.TempDir()
+	in := func(name string) string { return filepath.Join(dir, name) }
+	g.git("worktree", "add", "-q", "--detach", in("ours"))
+	g.git("worktree", "add", "-q", "--detach", in("forgotten"))
+	g.git("worktree", "add", "-q", "--detach", in("unreadable"))
+	gitOut(t, stackRepo(t), "worktree", "add", "-q", "--detach", in("another clone's"))
+	for _, err := range []error{
+		os.Mkdir(in("ours/inside"), 0o755),
+		os.Symlink(in("ours"), in("link")),
+		os.RemoveAll(filepath.Join(g.repo, ".git", "worktrees", "forgotten")),
+		os.Chmod(in("unreadable"), 0),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { os.Chmod(in("unreadable"), 0o755) })
+
+	p := &Project{Settings: Settings{"REPO": g.repo}}
+	for name, c := range map[string]struct {
+		dir  string
+		want bool
+	}{
+		"a worktree":                    {in("ours"), true},
+		"a symlink to a worktree":       {in("link"), true},
+		"a folder inside a worktree":    {in("ours/inside"), false},
+		"another clone's worktree":      {in("another clone's"), false},
+		"one the clone no longer knows": {in("forgotten"), false},
+		"a missing folder":              {in("missing"), false},
+		"no folder":                     {"", false},
+		"a folder crew may not look in": {in("unreadable"), os.Geteuid() == 0}, // root may look in any folder
+	} {
+		if got := p.isWorktree(c.dir); got != c.want {
+			t.Errorf("%s: isWorktree = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // A task that moved here carries on in a worktree made here, on its branch as
 // origin has it, or started over from its base when origin has none of it.
 func TestDriverMakesTheWorktreeOfATaskThatMovedHere(t *testing.T) {

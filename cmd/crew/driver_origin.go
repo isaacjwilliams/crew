@@ -266,12 +266,28 @@ func (d driver) noteBaseSHAs() error {
 // helper that takes them: what was worked out for one branch never goes to
 // another.
 func tips(wt, branch string) (here, there string, err error) {
-	here, err = git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
+	ours, origins := "refs/heads/"+branch, "refs/remotes/origin/"+branch
+	at, err := commitsAt(wt, ours, origins)
+	if err == nil && at[ours] == "" {
+		at[ours], err = git(wt, "rev-parse", "--verify", ours) // for its error, which says what's wrong
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
 	}
-	there, _ = git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
-	return here, there, nil
+	return at[ours], at[origins], nil
+}
+
+// commitsAt reads, with one git, the commit each of the refs is at, by the ref's full
+// name. A ref that doesn't exist is left out. git also gives the refs under each name,
+// such as refs/heads/a/b for refs/heads/a.
+func commitsAt(repo string, refs ...string) (map[string]string, error) {
+	out, err := git(repo, append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, refs...)...)
+	at := map[string]string{}
+	for line := range strings.Lines(out) {
+		ref, commit, _ := strings.Cut(strings.TrimSpace(line), " ")
+		at[ref] = commit
+	}
+	return at, err
 }
 
 // catchUp fast-forwards the task's branch here to origin's, as last fetched,
@@ -319,12 +335,6 @@ func (d driver) originHolds(commit string) bool {
 	return holds(d.task.Worktree(), "refs/remotes/origin/"+d.task.Branch(), commit)
 }
 
-// holds says whether tip, in the worktree wt's repo, holds commit. It's false
-// when either doesn't exist.
-func holds(wt, tip, commit string) bool {
-	return gitOK(wt, "merge-base", "--is-ancestor", commit, tip)
-}
-
 // ahead says whether origin's copy of a branch, at there, holds every commit the
 // branch here, at here, has and more. there and here are tips'.
 func ahead(wt, there, here string) bool {
@@ -346,6 +356,8 @@ func newestOf(wt, here, there string) worker.Commit {
 // never held: crew can't tell how to bring the two together. It's nil when they
 // haven't diverged. here and there are tips'.
 func waitIfDiverged(wt, branch, here, there string) error {
+	// Equal tips get no shortcut: when the clone lacks that commit, git says no, and a
+	// person has to look.
 	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}

@@ -236,17 +236,18 @@ func ownWork(t Task, repo string) ([]branchWork, error) {
 // a rebased parent, or a merged one whose branch is gone, leaves the merge base
 // behind the parent's work.
 func workIn(t Task, repo, c string) (branchWork, error) {
-	if !gitOK(repo, "rev-parse", "--verify", "--quiet", c+"^{commit}") {
-		return branchWork{}, fmt.Errorf("%s isn't a commit in %s", c, repo)
-	}
 	base := "refs/remotes/origin/" + t.Base()
 	since, err := git(repo, "merge-base", base, c)
 	if err != nil {
+		if !gitOK(repo, "rev-parse", "--verify", "--quiet", c+"^{commit}") {
+			return branchWork{}, fmt.Errorf("%s isn't a commit in %s", c, repo)
+		}
 		since = ""
 	}
 	for _, cut := range strings.Fields(t.Get("base_sha") + " " + t.Get("earlier_base_shas")) {
-		if gitOK(repo, "merge-base", "--is-ancestor", cut, c) &&
-			(since == "" || !gitOK(repo, "merge-base", "--is-ancestor", cut, since)) {
+		// With no merge base, since is empty and holds no cut, so any cut c contains is
+		// later. A cut at since would change nothing, so git isn't asked about it.
+		if cut != since && isAncestor(repo, cut, c) && !isAncestor(repo, cut, since) {
 			since = cut
 		}
 	}
@@ -346,10 +347,14 @@ func startsOnBase(t Task, repo string) bool {
 	return isAncestor(repo, t.Get("base_sha"), "refs/remotes/origin/"+t.Base())
 }
 
-// isAncestor: commit is one of's commits. It's false when either is empty.
+// isAncestor: commit is one of's commits. It's false when either is empty or isn't in
+// the clone. holds asks the same with the two the other way round.
 func isAncestor(repo, commit, of string) bool {
 	return commit != "" && of != "" && gitOK(repo, "merge-base", "--is-ancestor", commit, of)
 }
+
+// holds: tip has commit in its history, or is at it. It's isAncestor, asked of the tip.
+func holds(repo, tip, commit string) bool { return isAncestor(repo, commit, tip) }
 
 // lastCommitOf is the last commit of origin/<base>, as last fetched, that t's branch
 // has, or empty when origin has no such branch.
@@ -518,6 +523,9 @@ func noteBaseSHA(t, parent Task, repo string) (bool, error) {
 func startOn(t Task, base, repo string) string {
 	old := t.Get("base_sha")
 	start := lastCommitOf(t, base, repo)
+	if start == old {
+		return old // nothing moved, so there's no need to ask git about history
+	}
 	if start == "" || isAncestor(repo, old, "refs/heads/"+t.Branch()) && !isAncestor(repo, old, start) {
 		return old
 	}
