@@ -464,6 +464,41 @@ func TestUnchangedSince(t *testing.T) {
 	}
 }
 
+// Without a merge base, the work starts at the cut on record. Without that either,
+// workIn says what's missing.
+func TestWorkInWithoutAMergeBase(t *testing.T) {
+	g := gitRepo{t, stackRepo(t, "agent/t")}
+	cut := g.git("rev-parse", "HEAD")
+	g.git("checkout", "-q", "--orphan", "unrelated")
+	g.commit("another history")
+	g.git("update-ref", "refs/remotes/origin/unrelated", "HEAD")
+	lacked := strings.Repeat("1", 40)
+	for name, c := range map[string]struct {
+		base, baseSHA, commit string
+		since, fails          string
+	}{
+		"a base that's gone, with a cut":      {base: "gone", baseSHA: cut, commit: "agent/t", since: cut},
+		"another history, with a cut":         {base: "unrelated", baseSHA: cut, commit: "agent/t", since: cut},
+		"a base that's gone":                  {base: "gone", commit: "agent/t", fails: "origin/gone is gone, and no base_sha says where agent/t starts"},
+		"another history":                     {base: "unrelated", commit: "agent/t", fails: "agent/t has no merge base with origin/unrelated"},
+		"a cut the clone lacks":               {base: "unrelated", baseSHA: lacked, commit: "agent/t", fails: "agent/t has no merge base with origin/unrelated"},
+		"a commit the clone lacks":            {base: "main", commit: lacked, fails: lacked + " isn't a commit in " + g.repo},
+		"a commit and a base the clone lacks": {base: "gone", baseSHA: cut, commit: lacked, fails: lacked + " isn't a commit in " + g.repo},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task := stackTask(t, t.TempDir(), "001-t", "base: "+c.base, "branch: agent/t", "base_sha: "+c.baseSHA)
+			var said string
+			work, err := workIn(task, g.repo, c.commit)
+			if err != nil {
+				said = err.Error()
+			}
+			if work.since != c.since || said != c.fails {
+				t.Errorf("workIn starts at %q, and fails with %q; want %q and %q", work.since, said, c.since, c.fails)
+			}
+		})
+	}
+}
+
 // Where the work conflicts with what it's replayed onto, the tree has each side and what
 // both started from.
 func TestReplayOnto(t *testing.T) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,67 @@ func (f testCrew) driveLog(t *testing.T) string {
 
 // reconnect points the worktree's origin back at the test's origin, after cutOff.
 func (f testCrew) reconnect(wt gitRepo) { wt.git("remote", "set-url", "origin", f.origin) }
+
+// Origin may not have the branch yet, but without it here there's nothing to go by.
+func TestTips(t *testing.T) {
+	g := gitRepo{t, stackRepo(t, "pushed")}
+	pushed := g.git("rev-parse", "pushed")
+	g.git("checkout", "-q", "pushed")
+	ahead := g.commit("unpushed")
+	g.git("branch", "unpushed")
+	g.git("update-ref", "refs/remotes/origin/only-there", pushed)
+	g.git("branch", "parent/child") // parent is no branch, though git lists what's under it
+	unreadable := t.TempDir()
+	if err := os.WriteFile(filepath.Join(unreadable, ".git"), []byte("gitdir: gone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		repo, branch, here, there string
+		fails                     bool
+	}{
+		"a branch ahead of origin's":   {repo: g.repo, branch: "pushed", here: ahead, there: pushed},
+		"a branch origin lacks":        {repo: g.repo, branch: "unpushed", here: ahead},
+		"a branch only origin has":     {repo: g.repo, branch: "only-there", fails: true},
+		"a name only other ones start": {repo: g.repo, branch: "parent", fails: true},
+		"a missing folder":             {repo: filepath.Join(g.repo, "gone"), branch: "pushed", fails: true},
+		"a repo git can't read":        {repo: unreadable, branch: "pushed", fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantErr := "<nil>"
+			if c.fails {
+				wantErr = "crew can't find the branch " + c.branch + " here: exit status 128"
+			}
+			here, there, err := tips(c.repo, c.branch)
+			if here != c.here || there != c.there || fmt.Sprint(err) != wantErr {
+				t.Errorf("tips = %q, %q, %v; want %q, %q, %s", here, there, err, c.here, c.there, wantErr)
+			}
+		})
+	}
+}
+
+// A clone holds its own commits, and nothing holds one it lacks, not even itself.
+func TestHolds(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	first := g.git("rev-parse", "HEAD")
+	second := g.commit("second")
+	lacked := strings.Repeat("1", 40)
+	for name, c := range map[string]struct {
+		tip, commit string
+		want        bool
+	}{
+		"an earlier commit":               {second, first, true},
+		"a later commit":                  {first, second, false},
+		"itself":                          {second, second, true},
+		"a commit the clone lacks":        {second, lacked, false},
+		"a tip the clone lacks":           {lacked, first, false},
+		"a commit the clone lacks itself": {lacked, lacked, false},
+		"a branch origin lacks":           {"", first, false},
+	} {
+		if got := holds(g.repo, c.tip, c.commit); got != c.want {
+			t.Errorf("%s: holds = %v, want %v", name, got, c.want)
+		}
+	}
+}
 
 // Whichever way the driver exits, origin's branch is the branch here after it:
 // crew pushed the commits origin lacked. Each case readies the worktree and
