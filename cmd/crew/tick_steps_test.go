@@ -352,8 +352,11 @@ func TestAStepThatEndsBadlyStopsNothingElse(t *testing.T) {
 		"feedback fails":   {writeBy("crew feedback p/001-task", fails), []string{ciFix, catchUp}, "disk full\n", ""},
 		"feedback crashes": {writeBy("crew feedback p/001-task", crashes), []string{ciFix, catchUp}, "crew: crew feedback p/001-task crashed: a bug\n", ""},
 		"ci-fix refuses": {func(t *testing.T, f testCrew, first Task) {
-			f.fakes.gh.PRs[0].State = "CLOSED"
-		}, []string{feedback}, "", ""},
+			// Written once feedback is through, so ci-fix is the first to meet it.
+			f.whileRuns([]string{"gh", "pr", "view", testPR, "--json", ciFixReads}, func() {
+				add(t, first, Record{Payload: &Round{Number: 5, PR: "12", ReviewRequests: []string{"crew review"}}})
+			})
+		}, []string{feedback}, "crew: 001-task has review round 5 recorded, but no round 2\n", ""},
 		"ci-fix fails":   {writeBy("crew ci-fix p/001-task", fails), []string{feedback, catchUp}, "disk full\n", ""},
 		"ci-fix crashes": {writeBy("crew ci-fix p/001-task", crashes), []string{feedback, catchUp}, "crew: crew ci-fix p/001-task crashed: a bug\n", ""},
 		"catch-up refuses": {func(t *testing.T, f testCrew, first Task) {
