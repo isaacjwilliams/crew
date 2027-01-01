@@ -356,17 +356,18 @@ NL=$'\n'
 committed() { git -C "$H" cat-file -e "HEAD:$1" 2>/dev/null; }  # PATH: the home's last commit has it
 paused() { compgen -G "$H/projects/*/paused" >/dev/null; }      # some project has a pause mark
 mkdir -p "$H/reports"; echo "a note" >"$H/reports/n.md"
-# Three projects: one with a worker mid-turn and one idle, one the user pauses,
+# Three projects: one with a goal lead mid-turn and one idle, one the user pauses,
 # and one an upgrade cut short left paused. Each has a clone here, which crew
 # migrate reads the commits their evidence names in.
 git init -q "$SB/clone"
 for p in busy mine left; do mkdir -p "$H/projects/$p"; touch "$H/projects/$p/project.env"; echo "REPO=$SB/clone" >"$H/projects/$p/local.env"; done
-BT=$H/projects/busy/tasks/001-busy.md; mkdir -p "${BT%/*}"
-printf -- '---\nid: 001-busy\nstatus: working\nworker_job: b0b0b0b0\nworker_session: b0b0b0b0-s\n---\n# Busy\n\n## Log\n' >"$BT"
-printf -- '---\nid: 002-wakes\nstatus: working\nworker_job: w0w0w0w0\nworker_session: w0w0w0w0-s\n---\n# Wakes\n\n## Log\n' >"${BT%/*}/002-wakes.md"
+mkdir "$H/projects/busy/goals"
+for g in 001-busy:b0b0b0b0 002-wakes:w0w0w0w0; do
+  printf -- '---\nid: %s\nproject: busy\nstatus: running\nlead_job: %s\nlead_session: %s-s\n---\n# A goal\n\n## Log\n' "${g%:*}" "${g#*:}" "${g#*:}" >"$H/projects/busy/goals/${g%:*}.md"
+done
 hcrew commit "a ledger note" >/dev/null
 echo "WRAP_UP_SECONDS=60" >>"$H/config/crew.env"; git -C "$H" commit -qam "a minute to wrap up"
-busy() {  # STATE [STATE]: what claude agents says 001-busy's worker is doing, and 002-wakes's (idle)
+busy() {  # STATE [STATE]: what claude agents says 001-busy's goal lead is doing, and 002-wakes's (idle)
   echo "[{\"id\":\"b0b0b0b0\",\"kind\":\"background\",\"state\":\"$1\",\"pid\":4242,\"sessionId\":\"b0b0b0b0-s\"},
          {\"id\":\"w0w0w0w0\",\"kind\":\"background\",\"state\":\"${2:-idle}\",\"pid\":4242,\"sessionId\":\"w0w0w0w0-s\"}]" >"$HOME/agents.json"; }
 busy working
@@ -380,7 +381,7 @@ release_binary 9.9.9
 echo "unreleased" >>"$SB/public-tree/README.md"; git -C "$SB/public-tree" commit -qam "after 9.9.9" && git -C "$SB/public-tree" push -q "$SB/public.git" main
 rc=0; out=$(up) || rc=$?
 check "without a terminal or --yes, upgrade says what it will do to the sessions working now, and stops" \
-  '[[ $rc == 1 && $out == "crew $old → 9.9.9$NL""Working now: 001-busy. They'"'"'ll be asked to wrap up, and stopped after up to 1 minute.$NL""Workers and goal leads whose instructions changed start fresh"*"crew: nothing has changed; run crew upgrade --yes to go ahead" ]]'
+  '[[ $rc == 1 && $out == "crew $old → 9.9.9$NL""Working now: goal 001-busy. They'"'"'ll be asked to wrap up, and stopped after up to 1 minute.$NL""Workers and goal leads whose instructions changed start fresh"*"crew: nothing has changed; run crew upgrade --yes to go ahead" ]]'
 check "and changes nothing" '[[ $(git -C "$H" rev-parse @) == "$before" ]] && ! paused'
 (exec 9>"$H/.crew-upgrade.lock"; flock 9; exec sleep 10) & holder=$!
 wait_for '! flock -n "$H/.crew-upgrade.lock" true'; rc=0; out=$(up --yes) || rc=$?; kill "$holder"; wait "$holder" 2>/dev/null
@@ -394,7 +395,7 @@ up --yes >"$HOME/up.out" & upgrading=$!
 wait_for '[[ -e $H/projects/busy/paused ]]'
 busy idle working; rc=0; wait "$upgrading" || rc=$?; out=$(<"$HOME/up.out")
 check "a session that starts a turn while the upgrade waits stops it before the merge, and its pause is lifted" \
-  '[[ $rc == 1 && $out == *"001-busy ended its turn"*"002-wakes started working while sessions wrapped up, so crew upgrade stopped before merging"* && $(cat "$H/VERSION") == "$old" ]] && ! paused'
+  '[[ $rc == 1 && $out == *"goal 001-busy ended its turn"*"goal 002-wakes started working while sessions wrapped up, so crew upgrade stopped before merging"* && $(cat "$H/VERSION") == "$old" ]] && ! paused'
 busy working
 up --yes >"$HOME/up.out" & upgrading=$!
 wait_for '[[ -e $H/projects/busy/paused ]]'
@@ -409,11 +410,9 @@ check "crew doctor names a project whose ledger isn't migrated, and says to run 
   '[[ $doctor_out == *"FAIL busy: ledger in this crew'"'"'s format — busy'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate"* ]]'
 up --yes >"$HOME/up.out" & upgrading=$!
 wait_for '[[ -e $H/projects/busy/paused ]]'
-logged=0; hcrew log "$BT" "noted where I stopped" >/dev/null 2>&1 && kill -0 "$upgrading" 2>/dev/null && logged=1
 busy idle; wait "$upgrading"; out=$(<"$HOME/up.out")
-check "a session's crew log goes through while the upgrade waits for it to wrap up" '((logged)) && grep -q "noted where I stopped" "$BT"'
 check "upgrade pauses every project, and waits for the sessions mid-turn" \
-  '[[ $out == *"paused busy"* && $out == *"paused left"* && $out == *"mine was already paused"* && $out == *"waiting up to 1 minute for 1 session(s) to wrap up: 001-busy"*"001-busy ended its turn"* ]]'
+  '[[ $out == *"paused busy"* && $out == *"paused left"* && $out == *"mine was already paused"* && $out == *"waiting up to 1 minute for 1 session(s) to wrap up: goal 001-busy"*"goal 001-busy ended its turn"* ]]'
 check "upgrade merges the newest release into a home with ledger commits, and names it" '[[ $out == *"crew upgraded to 9.9.9"* ]] && git -C "$H" merge-base --is-ancestor "$before" @ && grep -q "# new in v2" "$H/agents/lead.md" && [[ -f $H/reports/n.md ]]'
 check "then lifts its pause, also the one an upgrade cut short left, and commits" \
   '[[ ! -e $H/projects/busy/paused && ! -e $H/projects/left/paused ]] && ! committed projects/busy/paused && ! committed projects/left/paused'
@@ -459,12 +458,11 @@ chmod a-w "$HOME/.claude/agents"; rc=0; out=$(up --yes) || rc=$?; chmod u+w "$HO
 check "an install that fails after the merge keeps the crew paused, and says to run upgrade again" \
   '[[ $rc == 1 && $out == *"couldn'"'"'t install the new version, so the crew stays paused; run crew upgrade again to finish" && -e $H/projects/busy/paused ]]'
 release 9.9.11; release_binary 9.9.11
-hcrew set "$BT" worker_job b0b0b0b0; hcrew set "${BT%/*}/002-wakes.md" worker_job w0w0w0w0   # crew migrate dropped them
 busy idle working; up --yes >"$HOME/up.out" & upgrading=$!
 wait_for 'grep -q "waiting up to" "$HOME/up.out"'
 busy working idle; rc=0; wait "$upgrading" || rc=$?; out=$(<"$HOME/up.out")
 check "a run for a newer release that stops before its merge keeps the pause the failed install left" \
-  '[[ $rc == 1 && $out == *"001-busy started working while sessions wrapped up"* && $(sed -n "s/^by: //p" "$H/projects/busy/paused") == "crew upgrade" ]] && committed projects/busy/paused'
+  '[[ $rc == 1 && $out == *"goal 001-busy started working while sessions wrapped up"* && $(sed -n "s/^by: //p" "$H/projects/busy/paused") == "crew upgrade" ]] && committed projects/busy/paused'
 busy idle; out=$(up --yes)
 check "and a later run that goes through installs the newer release, and lifts the pause" \
   '[[ $out == *"crew upgraded to 9.9.11"* && ! -e $H/projects/busy/paused ]] && ! committed projects/busy/paused && committed projects/mine/paused'

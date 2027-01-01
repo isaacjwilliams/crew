@@ -11,8 +11,9 @@ Environment=PATH=%h/crew/bin:%h/.local/bin:%h/.local/share/mise/shims:/usr/local
 # %h/crew paths above and below, and this line, uncommented:
 # Environment=CREW_HOME=/path/to/crew
 ExecStart=%h/crew/bin/crew tick
-# A tick can start the background-session daemon (`claude --bg`). Stop only crew
-# itself when the run ends, so the workers it resumed keep running.
+# A tick can start the background-session daemon (`claude --bg`), and tasks'
+# drivers. Stop only crew itself when the run ends, so the goal leads it resumed
+# and the drivers it started keep running.
 KillMode=process
 # crew stops a tick itself after 30 minutes, with its steps, so the next one
 # starts on time. In case crew can't, systemd stops it 5 minutes later: crew

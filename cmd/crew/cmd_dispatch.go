@@ -145,11 +145,12 @@ func cmdDispatch(c *Crew, args []string) error {
 	if err := c.dispatchChecks(p, t, by); err != nil {
 		return err
 	}
-	// With --force, the task may still have the background session of a dispatch from
-	// before crew ran tasks through drivers. Close it before the driver starts.
-	if err := c.refuseWhileRestacking(t.Doc); err != nil {
+	if err := c.refuseWhileRestacking(t); err != nil {
 		return err
 	}
+	// With --force, the task may still have a background session from before crew
+	// ran tasks through drivers. Close it before the driver starts (closeOldSession
+	// says when this can go).
 	if err := c.closeRecorded(t.Get("worker_session"), false); err != nil {
 		return err
 	}
@@ -220,6 +221,16 @@ func (c *Crew) begin(t Task) error {
 		return err
 	}
 	return driver{Crew: c, task: t}.commitRecords("dispatched", []Record{r})
+}
+
+// refuseWhileRestacking refuses to start work in t's worktree while a clean restack
+// of it is open. That works there without the ledger lock, so work started meanwhile
+// would be on a detached HEAD.
+func (c *Crew) refuseWhileRestacking(t Task) error {
+	if t.restacking() {
+		return fail("crew is making %s's restack, or was stopped in it, so it started nothing; try again once the restack is through: 'crew restack %s --finish' finishes one crew was stopped in", t.ID(), c.taskArg(t))
+	}
+	return nil
 }
 
 // refuseIfBegun refuses to dispatch a task that has a step on record, with --force

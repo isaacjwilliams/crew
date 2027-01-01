@@ -13,9 +13,6 @@ package main
 // told to wrap up by its pause hook (crew pause --hook), and stopped if it's still
 // mid-turn when the wait runs out. Its goal's file gets an interrupted key, which crew
 // goal followup delivers once the project is resumed.
-//
-// The code here also marks and stops a task's background session, which has no pause
-// hook. crew starts none now, and that goes with the old worker path.
 
 import (
 	"encoding/json"
@@ -208,62 +205,54 @@ func (c *Crew) ledgerProjects(scope string) ([]*Project, error) {
 	return ps, nil
 }
 
-// A session is the background session a ledger file records: a task's worker
-// or a goal's goal lead. (Not a session ID, like worker_session: its job is
-// what crew stops and asks claude agents about.)
-type session struct {
-	Doc              // the task or goal file
-	project *Project // the project it works on
-	job     string   // its job in claude agents
-	label   string   // the task's ID, or "goal <ID>"
-	id      string   // its session ID (worker_session or lead_session)
-	dir     string   // where it works: the task's worktree, or the goal lead's checkout
-	// finished: its task is merged or abandoned, or its goal isn't running, so
-	// nothing will carry its work on. Its process may still be running.
-	finished bool
+// A goalLead is a goal's goal lead that has a background session on record. The goal's
+// lead_job is what crew stops and asks claude agents about.
+type goalLead struct {
+	Goal
+	project *Project
 }
 
-// sessions are the sessions recorded for the projects' tasks and goals,
-// finished or not.
-func (c *Crew) sessions(projects []*Project) []session {
-	var ss []session
+func (l goalLead) label() string { return "goal " + l.ID() }
+
+// finished: its goal isn't running, so nothing will carry its work on. Its process
+// may still be running.
+func (l goalLead) finished() bool { return l.Status() != GoalRunning }
+
+// goalLeads are the goal leads of the projects' goals, finished or not.
+func (c *Crew) goalLeads(projects []*Project) []goalLead {
+	var ls []goalLead
 	for _, p := range projects {
-		for _, t := range c.tasks(p.Name) {
-			if t.WorkerJob() != "" {
-				ss = append(ss, session{t.Doc, p, t.WorkerJob(), t.ID(), t.Get("worker_session"), t.Worktree(), t.Status().Finished()})
-			}
-		}
 		for _, g := range c.goals(p.Name) {
 			if g.LeadJob() != "" {
-				ss = append(ss, session{g.Doc, p, g.LeadJob(), "goal " + g.ID(), g.Get("lead_session"), g.Get("checkout"), g.Status() != GoalRunning})
+				ls = append(ls, goalLead{g, p})
 			}
 		}
 	}
-	return ss
+	return ls
 }
 
-// busySessions are the projects' sessions that are mid-turn, or holding a
+// busyGoalLeads are the projects' goal leads that are mid-turn, or holding a
 // prompt open (see busy). It fails if claude agents can't say.
-func (c *Crew) busySessions(projects []*Project) ([]session, error) {
+func (c *Crew) busyGoalLeads(projects []*Project) ([]goalLead, error) {
 	as, err := c.listAgents()
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(c.sessions(projects), func(s session) bool { return !as.jobBusy(s.job) }), nil
+	return slices.DeleteFunc(c.goalLeads(projects), func(l goalLead) bool { return !as.jobBusy(l.LeadJob()) }), nil
 }
 
-func labels(ss []session) string {
-	var ls []string
-	for _, s := range ss {
-		ls = append(ls, s.label)
+func labels(leads []goalLead) string {
+	var names []string
+	for _, l := range leads {
+		names = append(names, l.label())
 	}
-	return strings.Join(ls, ", ")
+	return strings.Join(names, ", ")
 }
 
 // pause marks the projects paused, by by (markPaused). Then it ends the calls their
-// tasks' drivers run (pauseCalls), and stops their background sessions
-// (pauseSessions), both at once. Each has up to WRAP_UP_SECONDS to end its turn
-// first, or no time with force. It fails if a call or a session didn't stop.
+// tasks' drivers run (pauseCalls), and stops their goal leads (pauseGoalLeads), both
+// at once. Each has up to WRAP_UP_SECONDS to end its turn first, or no time with
+// force. It fails if a call or a goal lead didn't stop.
 func (c *Crew) pause(projects []*Project, by string, force bool) error {
 	secs, err := intSetting(c.Settings, "WRAP_UP_SECONDS")
 	if err != nil {
@@ -279,47 +268,53 @@ func (c *Crew) pause(projects []*Project, by string, force bool) error {
 	}
 	calls, beside := make(chan error), c.withOwnLock()
 	go func() { calls <- beside.pauseCalls(projects, wait) }()
-	sessions := c.pauseSessions(projects, busy, by, wait, force)
-	return errors.Join(<-calls, sessions)
+	leads := c.pauseGoalLeads(projects, busy, by, wait, force)
+	return errors.Join(<-calls, leads)
 }
 
-// pauseSessions gives the busy sessions up to wait to end their turn, and stops the
-// ones that haven't. With force, it stops every open session of the projects at
+// pauseGoalLeads gives the busy goal leads up to wait to end their turn, and stops the
+// ones that haven't. With force, it stops every open goal lead of the projects at
 // once instead, busy or idle, and ends what closed ones left running in the
 // background. It holds the ledger lock only while it writes, never while it waits,
-// so workers can log where they stopped.
-func (c *Crew) pauseSessions(projects []*Project, busy []session, by string, wait time.Duration, force bool) error {
+// so a goal lead can log where it stopped.
+func (c *Crew) pauseGoalLeads(projects []*Project, busy []goalLead, by string, wait time.Duration, force bool) error {
 	if force {
 		as, err := c.listAgents()
 		if err != nil {
 			return err
 		}
-		ss := c.sessions(projects)
-		open := slices.DeleteFunc(slices.Clone(ss), func(s session) bool { return !as.jobOpen(s.job) })
-		if err := c.stopSessions(open, "stopped by "+by); err != nil {
+		var open, closed []goalLead
+		for _, l := range c.goalLeads(projects) {
+			if as.jobOpen(l.LeadJob()) {
+				open = append(open, l)
+			} else {
+				closed = append(closed, l)
+			}
+		}
+		if err := c.stopGoalLeads(open, "stopped by "+by); err != nil {
 			return err
 		}
-		return c.endBackgroundWork(slices.DeleteFunc(ss, func(s session) bool { return as.jobOpen(s.job) }))
+		return c.endBackgroundWork(closed)
 	}
 	if len(busy) == 0 {
 		return nil
 	}
 	fmt.Printf("waiting up to %s for %d session(s) to wrap up: %s\n", plainDuration(wait), len(busy), labels(busy))
 	left := c.waitForTurnsToEnd(busy, wait)
-	return c.stopSessions(left, "stopped by "+by+" before it ended its turn")
+	return c.stopGoalLeads(left, "stopped by "+by+" before it ended its turn")
 }
 
 // markPaused writes the projects' marks and commits them, and returns the
-// sessions mid-turn. It sets interrupted on their files, unless their work is
-// finished, before any wait, so a pause cut short still leaves the record. It
-// changes nothing if claude agents can't say which sessions are mid-turn.
-func (c *Crew) markPaused(projects []*Project, by string) ([]session, error) {
+// goal leads mid-turn. It sets interrupted on their goals, unless they're finished,
+// before any wait, so a pause cut short still leaves the record. It changes nothing
+// if claude agents can't say which goal leads are mid-turn.
+func (c *Crew) markPaused(projects []*Project, by string) ([]goalLead, error) {
 	if err := c.lock(); err != nil {
 		return nil, err
 	}
 	defer c.unlock()
 	// Under the lock, so no goal followup starts a turn between this and the mark.
-	busy, err := c.busySessions(projects)
+	busy, err := c.busyGoalLeads(projects)
 	if err != nil {
 		return nil, err
 	}
@@ -338,21 +333,21 @@ func (c *Crew) markPaused(projects []*Project, by string) ([]session, error) {
 		}
 		fmt.Printf("paused %s\n", p.Name)
 	}
-	for _, s := range busy {
-		if !s.finished {
-			s.Set("interrupted", now())
-			s.Touch()
+	for _, l := range busy {
+		if !l.finished() {
+			l.Set("interrupted", now())
+			l.Touch()
 		}
 	}
 	c.commit("pause " + strings.Join(names, " "))
 	return busy, nil
 }
 
-// waitForTurnsToEnd waits up to wait for the sessions to end their turn, saying
-// so as each one does, and returns those still mid-turn. It stops waiting for a
-// session whose project is resumed meanwhile. A poll claude agents fails counts
-// for nothing: those sessions are still mid-turn as far as it knows.
-func (c *Crew) waitForTurnsToEnd(busy []session, wait time.Duration) []session {
+// waitForTurnsToEnd waits up to wait for the goal leads to end their turn, saying
+// so as each one does, and returns those still mid-turn. It stops waiting for one
+// whose project is resumed meanwhile. A poll claude agents fails counts for
+// nothing: those goal leads are still mid-turn as far as it knows.
+func (c *Crew) waitForTurnsToEnd(busy []goalLead, wait time.Duration) []goalLead {
 	deadline := time.Now().Add(wait)
 	for len(busy) > 0 && time.Now().Before(deadline) {
 		time.Sleep(min(5*time.Second, time.Until(deadline)))
@@ -360,12 +355,12 @@ func (c *Crew) waitForTurnsToEnd(busy []session, wait time.Duration) []session {
 		if err != nil {
 			continue
 		}
-		busy = slices.DeleteFunc(busy, func(s session) bool {
+		busy = slices.DeleteFunc(busy, func(l goalLead) bool {
 			switch {
-			case !s.project.Paused():
-				fmt.Printf("%s was resumed; %s goes on\n", s.project.Name, s.label)
-			case !as.jobBusy(s.job):
-				fmt.Printf("%s ended its turn\n", s.label)
+			case !l.project.Paused():
+				fmt.Printf("%s was resumed; %s goes on\n", l.project.Name, l.label())
+			case !as.jobBusy(l.LeadJob()):
+				fmt.Printf("%s ended its turn\n", l.label())
 			default:
 				return false
 			}
@@ -375,45 +370,45 @@ func (c *Crew) waitForTurnsToEnd(busy []session, wait time.Duration) []session {
 	return busy
 }
 
-// stopSessions stops the sessions whose project is still paused, and logs why
-// on each file, with interrupted set unless the work is finished. It holds the
-// ledger lock throughout, so no resume or goal followup comes between the check
-// and the stop. Their conversations and worktrees are kept, but what they left
-// running in the background there (a crew codex review, a dev server) is ended,
-// as crew cleanup does: a stopped session's background shells would otherwise
-// run on. It fails if any of them didn't stop.
-func (c *Crew) stopSessions(ss []session, why string) error {
+// stopGoalLeads stops the goal leads whose project is still paused, and logs why
+// on each goal, with interrupted set unless it's finished. It holds the ledger lock
+// throughout, so no resume or goal followup comes between the check and the stop.
+// Their conversations and checkouts are kept, but what they left running in the
+// background there (a dev server, say) is ended, as crew cleanup does: a stopped
+// session's background shells would otherwise run on. It fails if any of them
+// didn't stop.
+func (c *Crew) stopGoalLeads(leads []goalLead, why string) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
 	defer c.unlock()
-	ss = slices.DeleteFunc(ss, func(s session) bool { return !s.project.Paused() })
-	if len(ss) == 0 {
+	leads = slices.DeleteFunc(leads, func(l goalLead) bool { return !l.project.Paused() })
+	if len(leads) == 0 {
 		return nil
 	}
 	var jobs []string
-	for _, s := range ss {
-		jobs = append(jobs, s.job)
+	for _, l := range leads {
+		jobs = append(jobs, l.LeadJob())
 	}
 	open := c.stopJobs(jobs)
-	var stopped, failed []session
-	var dirs []string
-	for _, s := range ss {
-		if slices.Contains(open, s.job) {
-			failed = append(failed, s)
+	var stopped, failed []goalLead
+	var checkouts []string
+	for _, l := range leads {
+		if slices.Contains(open, l.LeadJob()) {
+			failed = append(failed, l)
 			continue
 		}
-		stopped = append(stopped, s)
-		dirs = append(dirs, s.dir)
-		// An idle session too: it may have been waiting on a background
-		// review, which the stop ends.
-		if !s.finished && s.Get("interrupted") == "" {
-			s.Set("interrupted", now())
+		stopped = append(stopped, l)
+		checkouts = append(checkouts, l.Get("checkout"))
+		// An idle one too: it may have been waiting on background work, which the
+		// stop ends.
+		if !l.finished() && l.Get("interrupted") == "" {
+			l.Set("interrupted", now())
 		}
-		s.Log(why)
-		s.Touch()
+		l.Log(why)
+		l.Touch()
 	}
-	stopProcessesIn(dirs...)
+	stopProcessesIn(checkouts...)
 	if len(stopped) > 0 {
 		c.commit("pause: stopped " + labels(stopped))
 		fmt.Printf("stopped %d session(s): %s\n", len(stopped), labels(stopped))
@@ -424,22 +419,21 @@ func (c *Crew) stopSessions(ss []session, why string) error {
 	return nil
 }
 
-// endBackgroundWork ends what the sessions, already closed, left running in the
-// background in their worktrees, if their project is still paused: a session's
-// background shells outlive its process, so a crew codex review can run on after
-// the session that started it is gone.
-func (c *Crew) endBackgroundWork(closed []session) error {
+// endBackgroundWork ends what the goal leads, already closed, left running in the
+// background in their checkouts, if their project is still paused: a session's
+// background shells outlive its process.
+func (c *Crew) endBackgroundWork(closed []goalLead) error {
 	if err := c.lock(); err != nil {
 		return err
 	}
 	defer c.unlock()
-	var dirs []string
-	for _, s := range closed {
-		if s.project.Paused() {
-			dirs = append(dirs, s.dir)
+	var checkouts []string
+	for _, l := range closed {
+		if l.project.Paused() {
+			checkouts = append(checkouts, l.Get("checkout"))
 		}
 	}
-	stopProcessesIn(dirs...)
+	stopProcessesIn(checkouts...)
 	return nil
 }
 
@@ -485,7 +479,7 @@ func (c *Crew) resume(projects []*Project) error {
 // crew pause --hook, the PostToolUse hook of every goal lead (added by
 // addPauseHook, and in no settings file): once the session's project is
 // paused, Claude Code hands the session the text it prints, telling it to wrap
-// up, and the hook marks the session's work interrupted (markInterrupted). Until
+// up, and the hook marks its goal interrupted (markInterrupted). Until
 // then it reads only the environment and the mark, as it runs after every tool
 // call.
 func (c *Crew) pauseHook(in io.Reader) {
@@ -507,31 +501,30 @@ func (c *Crew) pauseHook(in io.Reader) {
 		AdditionalContext string `json:"additionalContext"`
 	}
 	b, _ := json.Marshal(map[string]output{"hookSpecificOutput": {"PostToolUse", fmt.Sprintf(
-		"crew is pausing project %s. Stop at the next safe point. Write in your task file's Log (a goal lead: the goal file's Log) "+
-			"where you are and what comes next, so a fresh session can pick up from there. Leave uncommitted work in your worktree: "+
-			"it's kept. Start nothing new, and end your turn now.", name)}})
+		"crew is pausing project %s. Stop at the next safe point. Write in the goal file's Log where you are and what comes next, "+
+			"so a fresh session can pick up from there. Start nothing new, and end your turn now.", name)}})
 	fmt.Println(string(b))
 }
 
-// markInterrupted sets interrupted on the file of the session the pause hook
-// tells to stop, once, unless its work is finished. The pause marks the
-// sessions mid-turn when it starts, but one that was idle then can start a turn
-// later, when a background review it waited on reports back.
-func (c *Crew) markInterrupted(p *Project, id string) {
-	if id == "" {
+// markInterrupted sets interrupted on the goal of the goal lead the pause hook
+// tells to stop, once, unless it's finished. session is the goal lead's. The pause
+// marks the goal leads mid-turn when it starts, but one that was idle then can start
+// a turn later, when background work it waited on reports back.
+func (c *Crew) markInterrupted(p *Project, session string) {
+	if session == "" {
 		return
 	}
-	for _, s := range c.sessions([]*Project{p}) {
-		if s.id != id || s.finished || s.Get("interrupted") != "" {
+	for _, l := range c.goalLeads([]*Project{p}) {
+		if l.Get("lead_session") != session || l.finished() || l.Get("interrupted") != "" {
 			continue
 		}
 		if c.lock() != nil {
 			return
 		}
 		defer c.unlock()
-		s.Set("interrupted", now())
-		s.Touch()
-		c.commit("pause: " + s.label + " interrupted")
+		l.Set("interrupted", now())
+		l.Touch()
+		c.commit("pause: " + l.label() + " interrupted")
 		return
 	}
 }

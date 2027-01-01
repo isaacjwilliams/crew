@@ -49,7 +49,7 @@ func TestHostDownRefusesWhileClaudeCantListTheSessions(t *testing.T) {
 func TestHostDownStopsASessionThatStartedMeanwhile(t *testing.T) {
 	f := newTestCrew(t, "git")
 	allowGroups(t)
-	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
+	task := f.taskAt(t, worker.AddressingObserver{})
 	f.homeOrigin(t)
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() { <-a.exited })
@@ -73,7 +73,7 @@ func TestHostDownStopsASessionThatStartedMeanwhile(t *testing.T) {
 func TestHostDownKeepsTheLeaseWhenTheSessionsCantBeListedAnyMore(t *testing.T) {
 	f := newTestCrew(t, "git")
 	allowGroups(t)
-	task := f.taskAt(t, worker.AddressingObserver{}, drivenTask)
+	task := f.taskAt(t, worker.AddressingObserver{})
 	f.homeOrigin(t)
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() { <-a.exited })

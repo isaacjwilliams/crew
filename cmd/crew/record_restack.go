@@ -9,8 +9,8 @@ import (
 // the rebase it makes of the task's branch, on a detached HEAD. A step's base
 // check (driver.checkBase) records the new base once the branch here has the
 // rebase. The driver writes this record under the ledger lock before the rebase
-// starts, and a restack_ended record settles it. While it's open, no session
-// starts in the task's worktree (launchSession), nor does a step's call
+// starts, and a restack_ended record settles it. While it's open, no dispatch
+// starts work in the task's worktree (refuseWhileRestacking), nor does a step's call
 // (mayCall). The next driver (settleRestack) or crew restack --finish
 // (finishCutShort) settles it, so a restack crew was stopped in is never lost
 // and never made twice.
@@ -110,10 +110,10 @@ func openRestack(records []Record) (Item, bool) {
 	return Item{}, false
 }
 
-// restacking says whether a restack is open in d. Records crew can't read
+// restacking says whether a restack of t is open. Records crew can't read
 // hold none: a driver can't start one in them either (rebaseHere).
-func (d Doc) restacking() bool {
-	records, _ := d.Records()
+func (t Task) restacking() bool {
+	records, _ := t.Records()
 	_, open := openRestack(records)
 	return open
 }

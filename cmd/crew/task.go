@@ -19,16 +19,15 @@ var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 type Task struct{ Doc }
 
-func (t Task) Project() string   { return t.Get("project") }
-func (t Task) Branch() string    { return t.Get("branch") }
-func (t Task) Base() string      { return t.Get("base") }
-func (t Task) PR() string        { return t.Get("pr") }
-func (t Task) Worktree() string  { return t.Get("worktree") }
-func (t Task) WorkerJob() string { return t.Get("worker_job") }
-func (t Task) Goal() string      { return t.Get("goal") }
-func (t Task) Risk() Risk        { return Risk(t.Get("risk")) }
-func (t Task) Model() string     { return t.Get("model") }
-func (t Task) Effort() string    { return t.Get("effort") }
+func (t Task) Project() string  { return t.Get("project") }
+func (t Task) Branch() string   { return t.Get("branch") }
+func (t Task) Base() string     { return t.Get("base") }
+func (t Task) PR() string       { return t.Get("pr") }
+func (t Task) Worktree() string { return t.Get("worktree") }
+func (t Task) Goal() string     { return t.Get("goal") }
+func (t Task) Risk() Risk       { return Risk(t.Get("risk")) }
+func (t Task) Model() string    { return t.Get("model") }
+func (t Task) Effort() string   { return t.Get("effort") }
 
 // autoReviewOff, as a task's auto_review, turns its automated review off, while
 // the task isn't high risk: a high-risk PR is always reviewed. It's the only
@@ -157,9 +156,6 @@ func (t Task) PRNumber() string {
 	_, n := splitLast(t.PR())
 	return n
 }
-
-// Dispatched: crew records a worker or a worktree for it.
-func (t Task) Dispatched() bool { return t.WorkerJob() != "" || t.Worktree() != "" }
 
 // HasOpenPR: the task is in flight and has a PR that wasn't closed unmerged.
 // crew sync leaves the status of a task whose PR was closed as it was.

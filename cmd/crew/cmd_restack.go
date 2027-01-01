@@ -58,9 +58,6 @@ func cmdRestack(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !t.Dispatched() {
-		return fail("%s has no branch yet; dispatch it first", t.ID())
-	}
 	if st := t.Status(); st.Finished() {
 		return fail("%s is %s; not restacking it", t.ID(), st)
 	}
@@ -130,7 +127,7 @@ func (d driver) finishCutShort(p *Project) error {
 func (d driver) restackNow(p *Project) error {
 	t := d.task
 	if !t.stepStatus().driven {
-		return fail("%s has no step on record, so it has no driver: its worker is a background session", t.ID())
+		return fail("%s hasn't been dispatched, so there's nothing to restack; dispatch it first", t.ID())
 	}
 	at, err := d.current()
 	if err != nil {

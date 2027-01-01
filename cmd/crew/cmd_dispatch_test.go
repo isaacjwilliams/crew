@@ -416,8 +416,8 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 // that is in the middle of a turn.
 func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.workers("working", true)
-	task := f.task(t)
+	f.listsOldSession("working", true)
+	task := f.task(t, oldSession)
 
 	refuses(t, f, task, "job w1 is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again",
 		"dispatch", testTask, "--force")
@@ -425,6 +425,35 @@ func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
 	if st := task.Status(); st != Working {
 		t.Errorf("the task is '%s' now, want it as it was", st)
 	}
+}
+
+// A clean restack works in the task's worktree without the ledger lock, so while one is
+// open no dispatch starts work there, even with --force.
+func TestDispatchStartsNothingWhileARestackIsOpen(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	restackOpen(t, task)
+
+	refuses(t, f, task, "crew is making 001-task's restack, or was stopped in it, so it started nothing; try again once the restack is through: 'crew restack 001-task --finish' finishes one crew was stopped in",
+		"dispatch", testTask, "--force")
+}
+
+// The default project's task would win a bare ID, so the command names this one by path.
+func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
+	f := newTestCrew(t, "git")
+	reportTask(t, f.Crew, "p", testTask, false, "project: p")
+	theirs := reportTask(t, f.Crew, "q", testTask, false, "project: q")
+	restackOpen(t, theirs)
+	t.Setenv("CREW_PROJECT", "p")
+	if err, want := f.refuseWhileRestacking(theirs), "'crew restack '"+theirs.Path+"' --finish' finishes"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the refusal is %v, want %q in it", err, want)
+	}
+}
+
+// restackOpen records a clean restack of task as started, and not as ended.
+func restackOpen(t *testing.T, task Task) {
+	t.Helper()
+	add(t, task, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: "a", Base: "main", Cut: "b", Onto: "c", NewBase: "main"}})
 }
 
 // A dispatch puts the task on its kind's first step, which gives its status, and
@@ -448,7 +477,7 @@ func TestDispatchPutsATaskOnItsFirstStepAndStartsItsDriver(t *testing.T) {
 	if r, want := records[0], (Stepped{Step: "trying", Move: "dispatch", Head: main}); r.By != "crew dispatch" || r.Stepped().Step != want.Step || r.Stepped().Move != want.Move || r.Stepped().Head != want.Head {
 		t.Errorf("dispatch recorded %+v by %s, want %+v by crew dispatch", *r.Stepped(), r.By, want)
 	}
-	for key, want := range map[string]string{"worktree": f.worktree(), "base_sha": main, "worker_job": "", "worker_session": "", "go_ahead": ""} {
+	for key, want := range map[string]string{"worktree": f.worktree(), "base_sha": main, "go_ahead": ""} {
 		if got := task.Get(key); got != want {
 			t.Errorf("the task has %s %q, want %q", key, got, want)
 		}

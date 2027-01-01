@@ -18,18 +18,17 @@ done spikes`,
 	})
 }
 
-// crew cleanup TASK|--merged [--force]: stops a finished task's worker and
-// removes it from agent view, ends what it left running in the worktree,
-// removes the worktree, and deletes the local branch of a task that delivered
-// (merged, or a spike done). --merged cleans up every task that delivered.
-// A task it leaves alone is warned of last, "<task>: worktree stays: <why>", and
-// the exit code is exitNotYet. crew tick runs it for one task and reads that
-// warning, the last line of stderr, to tell the leads why.
+// crew cleanup TASK|--merged [--force]: ends what a finished task's worker left
+// running in the worktree, removes the worktree, and deletes the local branch of a
+// task that delivered (merged, or a spike done). --merged cleans up every task that
+// delivered. A task it leaves alone is warned of last, "<task>: worktree stays:
+// <why>", and the exit code is exitNotYet. crew tick runs it for one task and reads
+// that warning, the last line of stderr, to tell the leads why.
 func cmdCleanup(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err
 	}
-	// It stops workers and removes worktrees before it takes the ledger lock,
+	// It ends processes and removes worktrees before it takes the ledger lock,
 	// which checks the host too late for that.
 	if err := c.requireHost(); err != nil {
 		return err
@@ -100,16 +99,17 @@ func cmdCleanup(c *Crew, args []string) error {
 	return nil
 }
 
-// cleanUp stops a task's worker, ends what it left running in its worktree,
-// removes the worktree and any copies made for a review, and deletes the branch
-// of a task that delivered. It says why when it leaves the worktree. While a
-// driven task's driver or call runs, it leaves it even with force. Each of those
-// can wait a long time, on the session, the processes or the worktree tool's
-// hooks, so they run without the ledger lock. t reads its file afresh for each
-// value, so each check after a wait sees the task as it is then.
+// cleanUp closes the background session of a task from before crew ran tasks through
+// drivers, ends what the task's worker left running in its worktree, removes the
+// worktree and any copies made for a review, and deletes the branch of a task that
+// delivered. It says why when it leaves the worktree. While a driven task's driver
+// or call runs, it leaves it even with force. Each of those can wait a long time, on
+// the session, the processes or the worktree tool's hooks, so they run without the
+// ledger lock. t reads its file afresh for each value, so each check after a wait
+// sees the task as it is then.
 func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	// Held until the worktree is gone, so no restack works in it and no session
-	// starts in it meanwhile. The worker it stops is the one on record now.
+	// starts in it meanwhile.
 	held, err := c.worktreeLock(p, t)
 	var busy *exitError
 	if errors.As(err, &busy) && busy.code == exitNotYet {
@@ -139,8 +139,9 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 	if why := cleanupBlocked(p, t, force); why != "" {
 		return why, nil
 	}
-	// The worker goes first, so it doesn't carry on in a deleted directory, and
-	// the worktree tool's remove hooks run without it or the processes it left.
+	// The old session goes first, so it doesn't carry on in a deleted directory, and
+	// the worktree tool's remove hooks run without it or the processes it left
+	// (closeOldSession says when this can go).
 	if session := t.Get("worker_session"); session != "" {
 		as, err := c.listAgents()
 		if err != nil {
@@ -151,7 +152,7 @@ func (c *Crew) cleanUp(p *Project, t Task, force bool) (why string, err error) {
 				return fmt.Sprintf("worker %s is still running (stop it in claude agents)", a.ID), nil
 			}
 		}
-		// The task, or its worktree, may have changed before the worker stopped.
+		// The task, or its worktree, may have changed before the session stopped.
 		if why := cleanupBlocked(p, t, force); why != "" {
 			return why, nil
 		}

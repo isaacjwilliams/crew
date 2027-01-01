@@ -195,15 +195,14 @@ var (
 
 // The signs for where a line stands, in its notes.
 var (
-	underWaySign         = sign{"⧗", lipgloss.Yellow}  // something else is at work on it: its worker, crew tick or a review
-	waitingSign          = sign{"⋯", lipgloss.Blue}    // it waits on other tasks
-	goAheadSign          = sign{"»", lipgloss.Green}   // its go-ahead is met, so crew tick dispatches it
-	mustMoveSign         = sign{"↻", lipgloss.Cyan}    // its branch or its PR has to move to another base
-	learningSign         = sign{"⌕", lipgloss.Blue}    // a spike that informs it is still finding out
-	pausedSign           = sign{"ǁ", lipgloss.Magenta} // a pause stopped its worker
-	goalFullSign         = sign{"▮", lipgloss.Yellow}  // its goal has as many tasks in flight as it allows
-	noSecurityReviewSign = sign{"⚷", lipgloss.Red}     // it's high risk and its security review hasn't run
-	lastSyncSign         = sign{"◷", lipgloss.Yellow}  // GitHub couldn't be read, so its merge check goes by the last sync
+	underWaySign         = sign{"⧗", lipgloss.Yellow} // something else is at work on it: its worker, crew tick or a review
+	waitingSign          = sign{"⋯", lipgloss.Blue}   // it waits on other tasks
+	goAheadSign          = sign{"»", lipgloss.Green}  // its go-ahead is met, so crew tick dispatches it
+	mustMoveSign         = sign{"↻", lipgloss.Cyan}   // its branch or its PR has to move to another base
+	learningSign         = sign{"⌕", lipgloss.Blue}   // a spike that informs it is still finding out
+	goalFullSign         = sign{"▮", lipgloss.Yellow} // its goal has as many tasks in flight as it allows
+	noSecurityReviewSign = sign{"⚷", lipgloss.Red}    // it's high risk and its security review hasn't run
+	lastSyncSign         = sign{"◷", lipgloss.Yellow} // GitHub couldn't be read, so its merge check goes by the last sync
 )
 
 // The signs the live view marks a line with, at the screen's left edge, for

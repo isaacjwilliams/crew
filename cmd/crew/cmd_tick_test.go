@@ -153,7 +153,7 @@ func TestTickHoldsBackWhatGoesByTheSessionsWhileClaudeCantListThem(t *testing.T)
 				t.Fatal(err)
 			}
 			round := f.task(t, "goal: 001-g", "status: pr-open", "pr: https://github.com/o/r/pull/7", "review_rounds: 1")
-			reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir(), "worker_job: w2")
+			reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "worktree: "+t.TempDir(), "worker_session: w2-session")
 			ready := reportTask(t, f.Crew, "p", "003-ready", false, "project: p", "status: ready", "goal: 001-g")
 			b.breaks(f.fakes)
 
@@ -390,22 +390,13 @@ func TestSaveLostWorkLetsAHookTakeAsLongAsAHookMay(t *testing.T) {
 	}
 }
 
-// A task whose worker is a background session is sent nothing by a tick, and its status
-// stays as it is: a tick starts only drivers, and it has none.
-func TestTickSendsABackgroundWorkerNothing(t *testing.T) {
+// A tick starts no driver for a task with no step on record, and leaves its status as it
+// is, whatever has happened to it.
+func TestTickStartsNoDriverForATaskWithNoStepOnRecord(t *testing.T) {
 	for name, made := range map[string]makesTask{
 		"a round it hasn't had": func(t *testing.T) (testCrew, Task) {
 			f := newTestCrew(t, "git")
 			return f, f.task(t, "status: pr-open", "pr: "+testPR, "review_rounds: 1")
-		},
-		"a turn that a pause cut short": func(t *testing.T) (testCrew, Task) {
-			f := newTestCrew(t, "git")
-			return f, f.task(t, "interrupted: 2026-12-26 10:00")
-		},
-		"a turn that ended mid-task": func(t *testing.T) (testCrew, Task) {
-			f := newTestCrew(t, "git")
-			f.workers("done", false)
-			return f, f.task(t)
 		},
 		"an open question": func(t *testing.T) (testCrew, Task) {
 			f := newTestCrew(t, "git")
@@ -431,9 +422,6 @@ func TestTickSendsABackgroundWorkerNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := made(t)
-			if len(f.fakes.claude.Jobs) == 0 {
-				f.workers("done", false)
-			}
 			before := task.Status()
 			if drivers := f.startsDrivers(t); len(drivers) > 0 {
 				t.Errorf("the tick started the drivers %q, want none", drivers)
@@ -450,7 +438,6 @@ func TestTickSendsABackgroundWorkerNothing(t *testing.T) {
 func TestTickTellsTheLeadOfARoundPastTheLimit(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.setting(t, "MAX_REVIEW_ROUNDS=0")
-	f.workers("done", false)
 	task := f.task(t, "status: pr-open", "pr: "+testPR)
 	if err := task.AppendToSection("## Review rounds", ""); err != nil {
 		t.Fatal(err)
@@ -494,7 +481,6 @@ func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			f.workers("done", false)
 			tc.setUp(t, f)
 			failed, err := f.tickEnded(t)
 			t.Logf("the steps that failed:\n%s", failed)
@@ -514,12 +500,11 @@ func TestTickFailsOnlyWhenItsSyncDoes(t *testing.T) {
 // service's journal keeps as why (tickService).
 func TestTickDoesItsOtherWorkBeforeItFailsWithSyncsLastLine(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.workers("done", false)
 	f.task(t, "status: pr-open", "pr: "+testPR)
 	merged := filepath.Join(f.work, "p", "002-merged")
 	runIn(t, f.repo, "git", "worktree", "add", "-q", "-b", "agent/merged", merged)
 	reportTask(t, f.Crew, "p", "002-merged", false, "project: p", "status: merged", "base: main",
-		"branch: agent/merged", "worktree: "+merged, "worker_job: w1", "pr: "+testPR)
+		"branch: agent/merged", "worktree: "+merged, "pr: "+testPR)
 	runIn(t, f.repo, "git", "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
 	failed, err := f.tickEnded(t)
 	t.Logf("the steps that failed:\n%s", failed)

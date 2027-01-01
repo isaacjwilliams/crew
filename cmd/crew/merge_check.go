@@ -92,7 +92,7 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 	// On a machine that doesn't run the crew, the worker may have started a call
 	// that isn't in the ledger here yet, even just after a pull.
 	unseen := call.state == callUnseen || s.holder() != s.Host
-	unsent := unsentRounds(t)
+	waiting := waitingRounds(t)
 	questions := questionsNote(t)
 	reviews, reviewsUnread := t.AutomatedReviews()
 	awaitsSecurity, securityUnread := t.AwaitsSecurityReview()
@@ -107,7 +107,7 @@ func (s *statusView) mergeCheck(t Task, call taskCall) *mergeCheck {
 		{!known, stripOnly("branches not read yet")},
 		// Clears by itself, within minutes: the worker, crew tick, GitHub or CI.
 		{call.state == callAtWork, standing("worker busy", underWaySign)},
-		{unsent != "", standing(unsent+" not sent yet", underWaySign)},
+		{waiting != "", standing(waiting+" not sent yet", underWaySign)},
 		{pr.Mergeable == mergeableUnknown, stripOnly("GitHub still checking for conflicts")},
 		{pr.CI == ciRunning, stripOnly("CI running")},
 		{reviewsUnread == nil && atoiOr0(t.AutoReviews(s.settings["AUTO_REVIEWS"])) > 0 && len(reviews) == 0, standing("no automated review yet", underWaySign)},
@@ -220,19 +220,12 @@ func (c *Crew) readPRs(projects []string) prReads {
 	return prs
 }
 
-// unsentRounds names the review rounds the task's worker hasn't been sent yet:
-// "round 3", or "rounds 2 to 4" when several piled up while it was busy, or "" when
-// there are none. For a task with a driver, those are the rounds no step has taken up.
-//
-// A task in flight has no driver only until crew migrate puts it on a step. Its rounds
-// are counted from last_round_sent, which crew no longer writes, and that goes with
-// the old worker path.
-func unsentRounds(t Task) string {
-	from, to := atoiOr0(t.Get("last_round_sent"))+1, atoiOr0(t.Get("review_rounds"))
-	if t.stepStatus().driven {
-		records, _ := t.Records() // when crew can't read them, the task's status says so
-		from, to = roundsNotTakenUp(records)
-	}
+// waitingRounds names the review rounds no step of the task has taken up yet: "round 3",
+// or "rounds 2 to 4" when several piled up while its worker was busy, or "" when there
+// are none.
+func waitingRounds(t Task) string {
+	records, _ := t.Records() // when crew can't read them, the task's status says so
+	from, to := roundsNotTakenUp(records)
 	switch {
 	case from > to:
 		return ""

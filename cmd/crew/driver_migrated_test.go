@@ -18,7 +18,7 @@ import (
 func (f testCrew) migrated(t *testing.T, task Task, old oldTask) {
 	t.Helper()
 	f.set(t, task, "base_sha", f.tipOf(t, "main"))
-	for _, field := range old.fields {
+	for _, field := range append([]string{oldSession}, old.fields...) {
 		k, v, _ := strings.Cut(field, ": ")
 		f.set(t, task, k, v)
 	}
@@ -140,7 +140,7 @@ func TestAMigratedTasksOldSessionNeverRunsBesideItsDriver(t *testing.T) {
 	t.Run("idle", func(t *testing.T) {
 		f, task, _ := unreviewedTask(t, "2")
 		f.migrated(t, task, old)
-		f.workers("idle", true)
+		f.listsOldSession("idle", true)
 		f.firstCall(t, task)
 		if f.fakes.claude.job("w1").Open {
 			t.Error("the old session's process is still open")
@@ -155,7 +155,7 @@ func TestAMigratedTasksOldSessionNeverRunsBesideItsDriver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := unreviewedTask(t, "2")
 			f.migrated(t, task, old)
-			f.workers("working", true)
+			f.listsOldSession("working", true)
 			commit(t, f, wt)
 			here, origins := wt.git("rev-parse", "HEAD"), f.originsBranch(t)
 			err := f.driveWith(task, watched(t))

@@ -58,18 +58,15 @@ func cmdProcedure(c *Crew, args []string) error {
 	return nil
 }
 
-// procedures are the files of the procedures that agent uses: every one for the
-// lead, the shared ones for a goal lead, and none for any other agent.
+// procedures are the files of the procedures that agent uses: the shared ones for a
+// goal lead, and every one for the lead.
 func (c *Crew) procedures(agent string) []string {
-	shared, _ := filepath.Glob(c.path("procedures", "shared", "*.md"))
-	leadOnly, _ := filepath.Glob(c.path("procedures", "*.md"))
-	switch agent {
-	case "lead":
-		return append(shared, leadOnly...)
-	case "goal-lead":
-		return shared
+	files, _ := filepath.Glob(c.path("procedures", "shared", "*.md"))
+	if agent == "lead" {
+		leadOnly, _ := filepath.Glob(c.path("procedures", "*.md"))
+		files = append(files, leadOnly...)
 	}
-	return nil
+	return files
 }
 
 func procedureName(file string) string {

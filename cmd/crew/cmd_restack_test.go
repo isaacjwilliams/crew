@@ -20,10 +20,11 @@ var restackRefusals = map[string]struct {
 	says  string
 	exits int
 }{
-	"it's merged": {func(t *testing.T, f testCrew, task Task) {
+	"it's merged and cleaned up": {func(t *testing.T, f testCrew, task Task) {
 		if err := task.SetStatus(Merged, "crew sync"); err != nil {
 			t.Fatal(err)
 		}
+		f.set(t, task, "worktree", "")
 	}, "001-task is merged; not restacking it", 1},
 	"it's on its parent's latest commit": {func(*testing.T, testCrew, Task) {},
 		"001-task already sits on 000-parent's latest commit; nothing to restack", 0},
@@ -217,11 +218,9 @@ func TestRestackStartsNoDriverBesideAnother(t *testing.T) {
 	f.wantNoRestack(t, task, "a driver of 001-task is running, so crew started no other", 1)
 }
 
-// A task whose worker is a background session has no driver to start.
-func TestRestackStartsNoDriverForABackgroundWorker(t *testing.T) {
-	f, task, _ := handedOverOnAParent(t)
-	parentGetsCommits(t, f)
-	f.wantNoRestack(t, task, "001-task has no step on record, so it has no driver", 1)
+func TestRestackSaysToDispatchATaskThatHasntBeen(t *testing.T) {
+	f := newTestCrew(t, "git")
+	refuses(t, f, f.readyTask(t), "001-task hasn't been dispatched, so there's nothing to restack; dispatch it first", "restack", testTask)
 }
 
 // --again used to send a rebase a second time.

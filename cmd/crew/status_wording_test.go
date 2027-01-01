@@ -123,7 +123,6 @@ goal 002-bad-cap |  | max_in_flight?
 207-restack |  | ↻
 208-retarget | #208 CI- | ↻
 210-asks |  | 1 question
-211-interrupted |  | ǁ
 212-review-off |  |
 213-merged-pr | #213 CI- ⋈ |
 220-learning |  | ⌕

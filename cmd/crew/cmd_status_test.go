@@ -358,7 +358,8 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	prOpenWith("102-findings-left", "", &leftForUser, nil, "risk: medium")
 	prOpen("103-worker-busy", "", nil) // its step keeps it pr-open while its call runs
 	runsACall(t, c, Task{Doc{Path: c.path("projects", "p", "tasks", "103-worker-busy.md")}}, worker.WithUser{})
-	prOpen("104-round-not-sent", "", nil, "review_rounds: 2", "last_round_sent: 1")
+	prOpen("104-round-not-sent", "", nil)
+	recordRounds(t, Task{Doc{Path: c.path("projects", "p", "tasks", "104-round-not-sent.md")}}, testRound{"2026-11-27 10:00", Round{Number: 2, Comments: []UserComment{convo("5", "Rename it.")}}})
 	prOpen("105-checking-conflicts", "", func(p *gitHubPR) { p.Mergeable = mergeableUnknown })
 	prOpen("106-ci-running", "", func(p *gitHubPR) { p.CI = ciRunning })
 	prOpenWith("107-not-reviewed", "", nil, nil)
@@ -407,7 +408,6 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	task("209-branches-unread", "", "status: working", "base: agent/open-parent", "branch: agent/209")
 	task("210-asks", "", "status: needs-input")
 	asks("210-asks")
-	task("211-interrupted", "", "status: working", "interrupted: 2026-11-27T10:00:00Z")
 	task("212-review-off", "", "status: working", "auto_review: no")
 	task("213-merged-pr", "", "status: addressing-feedback", "pr: https://github.com/o/r/pull/213", "pr_state: merged")
 
@@ -435,9 +435,9 @@ func everyNoteLedger(t *testing.T) (*Crew, statusReads) {
 	task("233-go-ahead-met", "", "status: ready", "go_ahead: 090-merged-parent merged", "priority: 2")
 	task("234-go-ahead-once", "", "status: ready", "go_ahead: 206-no-pr-yet pr-open", "priority: x")
 	task("235-bad-dependency", "", "status: ready", "depends_on: 999")
-	task("236-after", "", "status: ready", "depends_on: 206, 211")
+	task("236-after", "", "status: ready", "depends_on: 206, 212")
 	task("237-after-abandoned", "", "status: ready", "depends_on: 092")
-	task("238-after-many", "", "status: ready", "depends_on: 092, 201, 202, 206, 211")
+	task("238-after-many", "", "status: ready", "depends_on: 092, 201, 202, 206, 212")
 	task("239-on-parent", "", "status: ready", "base: agent/206")
 
 	// Goals: one full, one whose cap isn't a number, and two finished ones
@@ -519,7 +519,6 @@ p
   207-restack              working                                                     needs restack: 090-merged-parent merged
   208-retarget             working                                #208                 (open)  PR targets agent/old, not main
   210-asks                 needs-input                                                 1 open question(s)
-  211-interrupted          working                                                     interrupted by a pause
   212-review-off           working                                                     automated review off
   213-merged-pr            addressing-feedback                    #213                 (merged)
   220-learning             draft                                                       2 to learn; 221 working, 222 done, 223 done on "Does it page?", 224 working on "How fast is a full scan of the largest …"
@@ -535,7 +534,7 @@ p
   233-go-ahead-met         ready                                                       priority 2  go-ahead met: 090 reached merged
   234-go-ahead-once        ready                                                       priority ?  go-ahead once 206 is pr-open
   235-bad-dependency       ready                                                       235-bad-dependency depends on '999', which doesn't match exactly one task in p  dispatch by hand
-  236-after                ready                                                       after 206, 211  dispatch by hand
+  236-after                ready                                                       after 206, 212  dispatch by hand
   237-after-abandoned      ready                                                       after 092 (abandoned)  dispatch by hand
   238-after-many           ready                                                       after 5 tasks, 092 abandoned  dispatch by hand
   239-on-parent            ready                                                       on 206  after 206's hand-over  dispatch by hand

@@ -63,9 +63,9 @@ func Fingerprint(args []string, files ...string) string {
 // its options, with CountedSettings in place of its settings when it has them,
 // the profile they name and each subagent's.
 // The model and effort stay out, the role's model included: each call names
-// its own, a resumed one too, and crew compares a task's on its own. Until
-// crew starts sessions through the interface, it hashes what they load with
-// the function Fingerprint, choosing the files itself.
+// its own, a resumed one too. crew starts the lead and goal leads without this
+// interface, so it hashes what they load with the function Fingerprint, choosing
+// the files itself.
 //
 // A role with no options fingerprints as a call with no role: Start refuses
 // its calls, so nothing resumes on its fingerprint.

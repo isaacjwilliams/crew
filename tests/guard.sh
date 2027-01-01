@@ -449,7 +449,7 @@ check "the lead learns of a new crew from the note crew's SessionStart hook prin
   "grep -q 'that no project is registered' $A/lead.md && grep -qF 'no project is registered, so this is a new crew' <<<\"\$SRC\""
 check "the lead knows other lead sessions may run beside it, rereads a task file before acting on it, and doesn't pick up drafts on its own" \
   "grep -q 'several lead sessions at once' $A/lead.md && grep -q 'Reread a task file right before you change it or act on it' $A/lead.md && grep -q 'pick up a draft on your own' $A/lead.md && ! grep -rq 'single point of contact' $A/lead.md $PROC"
-check "the tick service stops only crew when a run ends, so the workers it resumed keep running" \
+check "the tick service stops only crew when a run ends, so the goal leads it resumed and the drivers it started keep running" \
   "grep -qx 'KillMode=process' $REPO_DIR/systemd/crew-tick.service"
 check "the implementer takes the user's taste from their CLAUDE.md, not a copy of its own" \
   "grep -q '~/.claude/CLAUDE.md. with their taste' $A/implementer.md && ! grep -q '^## Engineering standards' $A/implementer.md"

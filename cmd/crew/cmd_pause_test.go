@@ -106,7 +106,7 @@ func TestPauseWaitsWhileAGoalLeadIsMidTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			busy := f.sessions([]*Project{p})
+			busy := f.goalLeads([]*Project{p})
 			synctest.Test(t, func(t *testing.T) {
 				turn := time.AfterFunc(c.endsAfter, func() {
 					f.fakes.change(func() { f.fakes.claude.Jobs[0] = idleLead("g1") })
@@ -231,6 +231,13 @@ func TestForcedPauseStopsEveryOpenGoalLead(t *testing.T) {
 	}
 	if !slices.Equal(stopped, []string{"g1", "g2", "g3"}) {
 		t.Errorf("crew pause --force stopped %q, want all three", stopped)
+	}
+	p, err := f.ledgerProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.PausedBy(); got != "crew pause --force" {
+		t.Errorf("the project is paused by %q, want crew pause --force", got)
 	}
 	for g, interrupted := range map[Goal]bool{busy: true, idle: true, over: false} {
 		if got := lastLineOf(t, g.Path, "## Log"); !strings.HasSuffix(got, "stopped by crew pause --force") {
