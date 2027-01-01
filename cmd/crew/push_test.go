@@ -125,6 +125,91 @@ func TestCommitLedgerLeavesNothingStagedWhenGitRefusesTheCommit(t *testing.T) {
 	}
 }
 
+// A home with nothing new in its ledger gets no commit, even when its hook would
+// refuse one, and a file staged by hand outside the ledger stays staged.
+func TestCommitLedgerMakesNoCommitWhenNothingChanged(t *testing.T) {
+	f := newTestCrew(t, "git")
+	f.inProcess = true
+	home := gitRepo{t, f.Home}
+	before := home.git("rev-parse", "HEAD")
+	writeFile(t, f.Crew, "by hand\n", "notes")
+	home.git("add", "notes")
+	gitHook(t, f.Home, "pre-commit", "echo 'no commits today' >&2; exit 1")
+	if err := f.commitLedger("nothing"); err != nil || len(f.warnings) > 0 {
+		t.Errorf("commitLedger = %v, and warned %q; want neither", err, f.warnings)
+	}
+	if got := home.git("rev-parse", "HEAD"); got != before {
+		t.Errorf("commitLedger committed %s, though nothing changed", got)
+	}
+	if got := home.git("status", "--porcelain"); got != "A  notes" {
+		t.Errorf("commitLedger left the home at %q, want only notes still staged", got)
+	}
+}
+
+// A crew stopped between staging and committing leaves a change to the ledger
+// staged. The next commit takes it, and nothing staged outside the ledger.
+func TestCommitLedgerCommitsWhatACrewLeftStaged(t *testing.T) {
+	f := newTestCrew(t, "git")
+	home := gitRepo{t, f.Home}
+	writeFile(t, f.Crew, "left staged\n", "projects", "p", "memory.md")
+	writeFile(t, f.Crew, "by hand\n", "notes")
+	home.git("add", "projects", "notes")
+	if err := f.commitLedger("what was left"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := home.git("show", "--name-only", "--format=%s", "HEAD"), "what was left\n\nprojects/p/memory.md"; got != want {
+		t.Errorf("commitLedger committed\n%s\nwant\n%s", got, want)
+	}
+	if got := home.git("status", "--porcelain"); got != "A  notes" {
+		t.Errorf("commitLedger left the home at %q, want only notes still staged", got)
+	}
+}
+
+func TestCommitLedgerMakesTheHomesFirstCommit(t *testing.T) {
+	f := newTestCrew(t, "git")
+	if err := os.RemoveAll(f.path(".git")); err != nil {
+		t.Fatal(err)
+	}
+	runIn(t, f.Home, "git", "init", "-q")
+	if err := f.commitLedger("the first"); err != nil {
+		t.Fatal(err)
+	}
+	if got := (gitRepo{t, f.Home}).git("log", "--format=%s"); got != "the first" {
+		t.Errorf("the home's commits are %q, want the first alone", got)
+	}
+}
+
+// git may fail after it has committed, when a post-commit hook runs too long. A
+// command that only warns says the commit failed, as for any other failure.
+func TestCommitWarnsWhenGitFailsAfterItCommits(t *testing.T) {
+	f := uncommittableHome(t, func(t *testing.T, f testCrew) { gitHook(t, f.Home, "post-commit", "kill -9 $PPID") })
+	f.commit("change the memory")
+	if got := (gitRepo{t, f.Home}).git("log", "-1", "--format=%s"); got != "change the memory" {
+		t.Fatalf("the home's last commit is %q, want git to have made this one before it failed", got)
+	}
+	if want := []string{"ledger commit failed (continuing)"}; !slices.Equal(f.warnings, want) {
+		t.Errorf("warned %q, want %q", f.warnings, want)
+	}
+}
+
+// crew commits the ledger on every change it makes, so each git a commit starts
+// counts.
+func TestHowManyGitsALedgerCommitStarts(t *testing.T) {
+	f := newTestCrew(t, "git")
+	writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
+	if err := f.commitLedger("change the memory"); err != nil {
+		t.Fatal(err)
+	}
+	calls := logCalls(t, f.fakes)
+	writeFile(t, f.Crew, "changed again\n", "projects", "p", "memory.md")
+	if err := f.commitLedger("change the memory again"); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.next(t); len(got) != 5 {
+		t.Errorf("a Crew's second commit started %d gits, want 5:\n%s", len(got), strings.Join(got, "\n"))
+	}
+}
+
 // holdEachFetch holds each fetch from the home's origin, and each look at its refs,
 // until the test lets it go: the nth's started waits until it has begun, or crew has ended
 // (done), and reports which; release lets it go.
