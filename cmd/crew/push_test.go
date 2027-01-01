@@ -134,7 +134,7 @@ func TestCommitLedgerMakesNoCommitWhenNothingChanged(t *testing.T) {
 	before := home.git("rev-parse", "HEAD")
 	writeFile(t, f.Crew, "by hand\n", "notes")
 	home.git("add", "notes")
-	gitHook(t, f.Home, "pre-commit", "echo 'no commits today' >&2; exit 1")
+	uncommittable["git refuses the commit"].breaks(t, f)
 	if err := f.commitLedger("nothing"); err != nil || len(f.warnings) > 0 {
 		t.Errorf("commitLedger = %v, and warned %q; want neither", err, f.warnings)
 	}
@@ -182,7 +182,10 @@ func TestCommitLedgerMakesTheHomesFirstCommit(t *testing.T) {
 // git may fail after it has committed, when a post-commit hook runs too long. A
 // command that only warns says the commit failed, as for any other failure.
 func TestCommitWarnsWhenGitFailsAfterItCommits(t *testing.T) {
-	f := uncommittableHome(t, func(t *testing.T, f testCrew) { gitHook(t, f.Home, "post-commit", "kill -9 $PPID") })
+	f := newTestCrew(t, "git")
+	f.inProcess = true
+	writeFile(t, f.Crew, "changed\n", "projects", "p", "memory.md")
+	gitHook(t, f.Home, "post-commit", "kill -9 $PPID")
 	f.commit("change the memory")
 	if got := (gitRepo{t, f.Home}).git("log", "-1", "--format=%s"); got != "change the memory" {
 		t.Fatalf("the home's last commit is %q, want git to have made this one before it failed", got)
