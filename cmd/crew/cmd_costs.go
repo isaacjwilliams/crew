@@ -4,7 +4,6 @@ package main
 // priced at API rates, read from this machine's Claude Code transcripts.
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -403,31 +402,6 @@ func (s *costScan) sessionWritten(path string) error {
 		s.completeFrom = info.ModTime()
 	}
 	return nil
-}
-
-// A tool call of the model's: its ID, the tool, and what it was given.
-type toolUse struct {
-	ID, Name string
-	Input    json.RawMessage
-}
-
-// toolUses is the tool calls an assistant line holds.
-func (l transcriptLine) toolUses() []toolUse {
-	if !bytes.Contains(l.Message.Content, []byte(`"tool_use"`)) {
-		return nil // most lines are text or thinking: no need to decode them
-	}
-	var blocks []struct {
-		Type string
-		toolUse
-	}
-	json.Unmarshal(l.Message.Content, &blocks)
-	var uses []toolUse
-	for _, b := range blocks {
-		if b.Type == "tool_use" {
-			uses = append(uses, b.toolUse)
-		}
-	}
-	return uses
 }
 
 // skillRun picks out, in a worker's session, the Agent calls that may be a
