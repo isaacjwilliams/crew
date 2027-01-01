@@ -46,9 +46,10 @@ type failedAfterCommit struct{ error }
 // home takes nothing crew couldn't commit. Call it with the ledger lock held: no other
 // crew command commits meanwhile, so a HEAD that moves is this commit.
 //
-// Nearly every call has something to commit, so it asks git whether anything
-// changed only once the commit fails. git runs the home's pre-commit hook before it
-// finds nothing to commit, so that hook may run with nothing changed.
+// Nearly every call has something to commit, and git add names what it stages. So
+// commitLedger asks git whether anything changed only when git add names nothing, or
+// when the commit fails: a change left staged and then undone is named, yet leaves
+// nothing to commit.
 func (c *Crew) commitLedger(msg string) error {
 	head, err := ownRepoHead(c.Home)
 	if err != nil {
@@ -70,8 +71,14 @@ func (c *Crew) commitLedger(msg string) error {
 		}
 		return nil
 	}
-	if err := gitOnLedger("add", "-A"); err != nil {
-		return err
+	nothingToCommit := func() bool { return gitOnLedger("diff", "--cached", "--quiet") == nil }
+	staged, err := git(c.Home, slices.Concat([]string{"add", "-A", "--verbose", "--"}, paths)...)
+	if err != nil {
+		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(stderrOf(err)))
+	}
+	// Without this, git commit would run the home's pre-commit hook for nothing.
+	if staged == "" && nothingToCommit() {
+		return nil
 	}
 	err = gitOnLedger("commit", "-qm", msg)
 	if err == nil {
@@ -82,8 +89,8 @@ func (c *Crew) commitLedger(msg string) error {
 	if now, unread := ownRepoHead(c.Home); unread == nil && now != head {
 		return failedAfterCommit{err}
 	}
-	if gitOnLedger("diff", "--cached", "--quiet") == nil {
-		return nil // nothing changed, which git commit fails on too
+	if nothingToCommit() {
+		return nil
 	}
 	return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
 }
