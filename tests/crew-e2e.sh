@@ -1619,7 +1619,8 @@ comment 141 bob COLLABORATOR "Why this header?" >"$HOME/gh-more-comments"; crew 
 echo MAX_CI_FIXES=1 >>"$PE"; sed -i 's/^status: .*/status: pr-open/' "$GT1"
 ci aaaa1111ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null; record_as "$GT1" "crew drive" stepped '{"step": "with-user", "move": "HandedOver", "round": 1}'   # a step took it up
 ci bbbb2222ffff test:FAILURE; crew ci-fix "$GT1" >/dev/null
-st=$(crew status 2>/dev/null); asked=$(section "$GT1" "## Open questions" | grep -c '^- \[ \]'); off_the_machine "$GT1"
+st=$(crew status 2>/dev/null); asked=$(section "$GT1" "## Open questions" | grep -c '^- \[ \]')
+off_the_machine "$GT1"   # so the ticks below start no driver for it
 check "while the goal task is pr-open, status's merge check counts the questions crew opened on it" \
   '((asked >= 2)) && [[ $(grep -- "$T1" <<<"$st") == *"not yet: "*"$asked open question(s)"* ]]'
 sed -i 's/^status: .*/status: needs-input/' "$GT1"; sed -i '/^MAX_CI_FIXES=1$/d' "$PE"; mv "$HOME/gh-pr-state.saved" "$HOME/gh-pr-state"

@@ -52,38 +52,39 @@ func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 // session, which cleanup stops and takes out of agent view.
 // The session goes before the worktree does. The worktree stays while the session
 // won't stop, but not for one that only stays listed.
-func TestCleanupRemovesATasksOldSession(t *testing.T) {
+func TestCleanupClosesATasksOldSessionBeforeItsWorktree(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		fails         func(t *testing.T, f testCrew)
-		lists, leaves bool // the session in claude agents, and the worktree
+		setUp         func(t *testing.T, f testCrew)
+		stillListed   bool // the session, in claude agents
+		worktreeStays bool
 		says          string
 	}{
-		{name: "one that stops", fails: func(*testing.T, testCrew) {}},
-		{name: "one that won't stop", fails: func(_ *testing.T, f testCrew) { f.fakes.claude.Jobs[0].Stuck = true },
-			lists: true, leaves: true, says: "crew: 001-task: worktree stays: worker w1 is still running (stop it in claude agents)\n"},
-		{name: "one that stays listed", fails: func(t *testing.T, f testCrew) {
+		{name: "one that stops", setUp: func(*testing.T, testCrew) {}},
+		{name: "one that won't stop", setUp: func(_ *testing.T, f testCrew) { f.fakes.claude.Jobs[0].Stuck = true },
+			stillListed: true, worktreeStays: true, says: "crew: 001-task: worktree stays: worker w1 is still running (stop it in claude agents)\n"},
+		{name: "one that stays listed", setUp: func(t *testing.T, f testCrew) {
 			shorten(t, &daemonLimit, 50*time.Millisecond)
 			f.fakes.hang("claude", "rm")
-		}, lists: true, says: "crew: couldn't remove job w1 from agent view; delete it in claude agents\n"},
+		}, stillListed: true, says: "crew: couldn't remove job w1 from agent view; delete it in claude agents\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "worktrunk")
 			f.task(t, "status: merged", oldSession)
 			f.workers("working", true)
-			tc.fails(t, f)
+			tc.setUp(t, f)
 			listed := func() bool { return f.fakes.claude.job("w1") != nil }
 			var listedAtRemove bool
 			f.whileRuns([]string{"wt", "-C", f.repo, "remove"}, func() { f.fakes.change(func() { listedAtRemove = listed() }) })
 
 			out, stays := f.cleanupWith(t, testTask)
-			if !strings.Contains(out, tc.says) || stays != tc.leaves {
-				t.Errorf("cleanup said %q, and that the worktree stays: %v; want %q, %v", out, stays, tc.says, tc.leaves)
+			if !strings.Contains(out, tc.says) || stays != tc.worktreeStays {
+				t.Errorf("cleanup said %q, and that the worktree stays: %v; want %q, %v", out, stays, tc.says, tc.worktreeStays)
 			}
-			if listed() != tc.lists || isDir(f.worktree()) != tc.leaves {
-				t.Errorf("after cleanup claude lists the session: %v, and the worktree is there: %v; want %v, %v", listed(), isDir(f.worktree()), tc.lists, tc.leaves)
+			if listed() != tc.stillListed || isDir(f.worktree()) != tc.worktreeStays {
+				t.Errorf("after cleanup claude lists the session: %v, and the worktree is there: %v; want %v, %v", listed(), isDir(f.worktree()), tc.stillListed, tc.worktreeStays)
 			}
-			if listedAtRemove && !tc.lists {
+			if listedAtRemove && !tc.stillListed {
 				t.Error("cleanup removed the worktree before the session")
 			}
 		})

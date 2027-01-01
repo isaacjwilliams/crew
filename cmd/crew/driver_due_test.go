@@ -13,7 +13,8 @@ import (
 )
 
 // startsDrivers runs crew tick, and gives back the drivers it started. It fails the
-// test when the tick sent or started a background worker.
+// test if the tick ran crew followup or crew restack, or started, resumed, stopped or
+// removed a background session.
 func (f testCrew) startsDrivers(t *testing.T) []string {
 	t.Helper()
 	drivers := recordSteps(t)
