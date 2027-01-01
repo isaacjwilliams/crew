@@ -203,25 +203,30 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 }
 
 // Which checks failed in a gathering is what its call returned, wherever the
-// evidence records sit in the task's file.
+// evidence records sit in the task's file. The last gathering's are to be fixed.
 func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
 	f, task, _ := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
 	written := recordsAfter(t, task, 0)
+	criteriaOf := func(failed []*CriterionEvidence) (criteria []int) {
+		for _, e := range failed {
+			criteria = append(criteria, e.Criterion)
+		}
+		return criteria
+	}
 	for name, records := range map[string][]Record{"as written": written, "the evidence at the end": withEvidenceLast(written)} {
 		var failed [][]int // the criteria of each SomeFailed move
 		for _, r := range records {
 			if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
-				var criteria []int
-				for _, e := range failedWith(records, r) {
-					criteria = append(criteria, e.Criterion)
-				}
-				failed = append(failed, criteria)
+				failed = append(failed, criteriaOf(failedWith(records, r)))
 			}
 		}
 		if want := [][]int{{2}, {1}}; !reflect.DeepEqual(failed, want) {
 			t.Errorf("%s, the moves' failed checks are of criteria %v, want %v", name, failed, want)
+		}
+		if got, want := criteriaOf(checksToFix(records)), []int{1}; !slices.Equal(got, want) {
+			t.Errorf("%s, the checks to fix are of criteria %v, want %v", name, got, want)
 		}
 	}
 }
