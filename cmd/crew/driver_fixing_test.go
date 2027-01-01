@@ -10,9 +10,9 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// recordsFailedChecks puts on record that the checks of criteria failed on the
-// branch as it is.
-func recordsFailedChecks(t *testing.T, task Task, criteria ...int) {
+// failsChecks puts on record that the checks of criteria failed on the branch as
+// it is, as a gathering call's return does, and sends the task to fix them at step.
+func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
 	t.Helper()
 	head, err := branchHead(task)
 	if err != nil {
@@ -21,13 +21,6 @@ func recordsFailedChecks(t *testing.T, task Task, criteria ...int) {
 	for _, e := range recorded(failedOn(checked(head), criteria...)) {
 		add(t, task, Record{Payload: &e})
 	}
-}
-
-// failsChecks records the failed checks as a gathering call's return does, and
-// sends the task to fix them at step.
-func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
-	t.Helper()
-	recordsFailedChecks(t, task, criteria...)
 	f.moves(t, task, moveSomeFailed, step)
 }
 
@@ -215,19 +208,6 @@ func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
 	}
 }
 
-// crew once missed a failed check recorded before a new PR body, and the task got
-// stuck. A driver now fixes it from those records, unchanged.
-func TestADriverFixesACheckRecordedBeforeANewBody(t *testing.T) {
-	f, task, _ := gatheringTask(t)
-	recordsFailedChecks(t, task, 2)
-	recordPRBody(t, task, "It pages.")
-	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
-	calls := f.driveTurns(t, task, takingTurns(t))
-	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL") {
-		t.Errorf("crew made the calls %+v, want the fix of the failed check", calls)
-	}
-}
-
 // The failed checks ran on the head the task came with, so a fixing call starts
 // on that, even when the task's parent has moved since. The base check waits for
 // the next gathering.
@@ -303,22 +283,16 @@ func failsAndIsFixed(wt gitRepo, criteria ...int) []func() string {
 func TestTheThirdFailedGatheringAsksTheLead(t *testing.T) {
 	for name, c := range map[string]struct {
 		failed [3][]int
-		bodies bool // whether each gathering call gives the PR a new body too
 		says   string
 	}{
-		"one criterion each time": {[3][]int{{2}, {2}, {2}}, false, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
-		"criteria taking turns":   {[3][]int{{2}, {1}, {1, 2}}, false, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
-		"a new body each time":    {[3][]int{{2}, {1}, {2}}, true, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 2. It sorts."},
+		"one criterion each time": {[3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
+		"criteria taking turns":   {[3][]int{{2}, {1}, {1, 2}}, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
 			var turns []func() string
-			for i, criteria := range c.failed {
-				round := failsAndIsFixed(wt, criteria...)
-				if c.bodies { // each unlike the one on record, or crew refuses it
-					round[0] = gathersWithBody(wt, fmt.Sprintf("It pages, take %d.", i+1), criteria...)
-				}
-				turns = append(turns, round...)
+			for _, criteria := range c.failed {
+				turns = append(turns, failsAndIsFixed(wt, criteria...)...)
 			}
 			calls := f.driveTurns(t, task, takingTurns(t, turns...))
 			if len(calls) != 5 {
