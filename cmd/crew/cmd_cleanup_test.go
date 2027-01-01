@@ -17,7 +17,7 @@ import (
 )
 
 // When claude agents can't list the sessions, crew can't tell whether the
-// worker is still running in the worktree, so cleanup leaves the worktree and
+// task's old session still runs in the worktree, so cleanup leaves the worktree and
 // the task as they are, saying why.
 func TestCleanupLeavesTheWorktreeWhileClaudeCantListTheSessions(t *testing.T) {
 	for _, b := range brokenListings {
@@ -71,7 +71,7 @@ func TestCleanupClosesATasksOldSessionBeforeItsWorktree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTestCrew(t, "worktrunk")
 			f.task(t, "status: merged", oldSession)
-			f.workers("working", true)
+			f.listsOldSession("working", true)
 			tc.setUp(t, f)
 			listed := func() bool { return f.fakes.claude.job("w1") != nil }
 			var listedAtRemove bool
@@ -92,11 +92,11 @@ func TestCleanupClosesATasksOldSessionBeforeItsWorktree(t *testing.T) {
 }
 
 // On a machine that doesn't run the crew, cleanup refuses before it stops the
-// worker or removes the worktree.
+// task's old session or removes the worktree.
 func TestCleanupChangesNothingOnAMachineThatDoesntRunTheCrew(t *testing.T) {
 	f := newTestCrew(t, "git")
 	f.task(t, "status: merged", oldSession)
-	f.workers("working", true)
+	f.listsOldSession("working", true)
 	writeFile(t, f.Crew, "laptop\n", "host")
 
 	err := cmdCleanup(f.Crew, []string{testTask})
@@ -107,7 +107,7 @@ func TestCleanupChangesNothingOnAMachineThatDoesntRunTheCrew(t *testing.T) {
 		t.Error("cleanup removed the worktree")
 	}
 	if j := f.fakes.claude.job("w1"); j == nil || !j.Open {
-		t.Error("cleanup stopped the worker")
+		t.Error("cleanup stopped the old session")
 	}
 }
 
@@ -213,11 +213,11 @@ type cleanupWait struct {
 }
 
 // cleanupWaits are the waits crew cleanup makes without the ledger lock: on
-// the worker's session, on the processes left in the worktree, and on the
+// the task's old session, on the processes left in the worktree, and on the
 // worktree tool's hooks.
 var cleanupWaits = []cleanupWait{
-	{"while claude stops its old session", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
-		f.workers("working", true)
+	{"while claude stops the old session", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		f.listsOldSession("working", true)
 		f.whileRuns([]string{"claude", "stop"}, meanwhile)
 		return func() {}
 	}},
@@ -292,12 +292,12 @@ func startIn(t *testing.T, dir, script string) <-chan struct{} {
 	return exited
 }
 
-// While crew cleanup waits on the worker's session, the processes left in the
+// While crew cleanup waits on the task's old session, the processes left in the
 // worktree or the worktree tool's hooks, another crew command takes the ledger
 // lock at once, and what it writes stays.
 func TestNoCrewCommandWaitsOnWhatCleanupWaitsOn(t *testing.T) {
-	wontStop := cleanupWait{"while the worker won't stop", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
-		f.workers("working", true)
+	wontStop := cleanupWait{"while the old session won't stop", "git", func(t *testing.T, f testCrew, dir string, meanwhile func()) func() {
+		f.listsOldSession("working", true)
 		f.fakes.claude.Jobs[0].Stuck = true
 		var once sync.Once
 		f.fakes.change(func() { f.fakes.onSleep = func(time.Duration) { once.Do(meanwhile) } })
@@ -335,13 +335,13 @@ func TestCleanupMergedLetsGoOfTheLedgerLockBetweenTasks(t *testing.T) {
 
 	f.cleanupWith(t, "--merged", "--project", "p")
 	if landed == nil {
-		t.Fatal("cleanup --merged never stopped the second task's worker")
+		t.Fatal("cleanup --merged never stopped the second task's old session")
 	}
 	landed()
 }
 
 // crew cleanup reads the task again after each wait. A task set back while
-// the worker stops keeps its worktree; one set back later loses its clean
+// its old session stops keeps its worktree; one set back later loses its clean
 // worktree but keeps its branch, and its record shows its status after the
 // wait. A task abandoned meanwhile is cleaned up as abandoned. A worktree made
 // again meanwhile stays, and the task isn't recorded as cleaned up.

@@ -416,7 +416,7 @@ func TestDispatchByTickHoldsBackAGoAheadItCantRead(t *testing.T) {
 // that is in the middle of a turn.
 func TestAForcedDispatchStartsNothingBesideASessionMidTurn(t *testing.T) {
 	f := newTestCrew(t, "git")
-	f.workers("working", true)
+	f.listsOldSession("working", true)
 	task := f.task(t, oldSession)
 
 	refuses(t, f, task, "job w1 is still running, so crew sent it nothing: a fresh session started now would work beside it. Stop it in claude agents, then try again",

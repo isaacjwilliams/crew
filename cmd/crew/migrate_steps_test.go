@@ -426,7 +426,7 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			f.workers("working", true)
+			f.listsOldSession("working", true)
 			task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: " + c.recorded}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
 			if _, err := f.migrateTaskSteps(task); err != nil {
 				t.Fatal(err)
@@ -446,7 +446,7 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			f.workers("working", true)
+			f.listsOldSession("working", true)
 			c.set(&f.fakes.claude)
 			task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: "}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
 			if _, err := f.migrateTaskSteps(task); err == nil || !strings.HasPrefix(err.Error(), c.want) {
@@ -459,7 +459,7 @@ func TestMigrateStepsRecordsTheSessionOfTheJobItDrops(t *testing.T) {
 	}
 	t.Run("it exited with no session", func(t *testing.T) {
 		f := newTestCrew(t, "git")
-		f.workers("failed", false)
+		f.listsOldSession("failed", false)
 		f.fakes.claude.Jobs[0].SessionID = ""
 		task := oldTask{[]string{"status: working", "worker_job: w1", "worker_session: "}, []oldCommand{dispatched}}.write(t, f.Crew, "001-a")
 		if _, err := f.migrateTaskSteps(task); err != nil || task.Get("worker_job") != "" {

@@ -1664,12 +1664,12 @@ func (f testCrew) sessionsLeftAlone(t *testing.T) {
 }
 
 // oldSession is a front-matter line that gives a task the background session of job w1
-// (workers), which it worked in before crew ran tasks through drivers.
+// (listsOldSession), which it worked in before crew ran tasks through drivers.
 const oldSession = "worker_session: w1-session"
 
-// workers has claude agents list w1 alone, in state, with its process open or
-// not.
-func (f testCrew) workers(state string, open bool) {
+// listsOldSession has claude agents list job w1 alone, in state, with its process
+// open or not.
+func (f testCrew) listsOldSession(state string, open bool) {
 	w := fakeJob{ID: "w1", State: state, SessionID: "w1-session", Open: open}
 	if open {
 		w.Status = "busy"

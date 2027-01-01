@@ -401,11 +401,9 @@ func TestReadBackgroundFollowsBackgroundSubagents(t *testing.T) {
 }
 
 // A job whose turn ended while a background command or subagent it started
-// still runs shows as idle with how many are running, on a task's row or a
-// goal's, and isn't
-// busy: it isn't counted against MAX_WORKERS. One that can't be read so
-// shows as it did before: with no process, listed as anything but working, or
-// with no transcript.
+// still runs isn't busy, and its goal's row shows it as idle with how many are
+// running. One that can't be read so shows as claude agents lists it: with no
+// process, listed as anything but working, or with no transcript.
 func TestAJobWaitingOnItsBackgroundWork(t *testing.T) {
 	waiting := background("b1", "bin/rails server") + turnEnd
 	busy := func(id string) fakeJob {
