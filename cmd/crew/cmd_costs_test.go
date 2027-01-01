@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -493,7 +494,7 @@ func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
   All                          $372   100%      2       $64
 
 Brief review, Other worktree sessions and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below.
-The other steps' rows cover every machine that ran the crew: they're what the steps' calls have on record, in Claude Code's own dollars. A call that was stopped, or has no spend on record, is priced from its transcript instead, when this machine has it. A call counts whole, on the day it was last active.
+The other steps' rows cover every machine that ran the crew: they're what the steps' calls have on record, in Claude Code's own dollars. A call is priced from its transcript instead, when this machine has it, if it was stopped, has no spend on record, or has a record that may hold other spend of its session too. A call counts whole, on the day it was last active.
 Tasks begun before steps is what was spent in the worktrees of 2 tasks begun before crew ran tasks in steps: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.
 
 A step's median is over the tasks that merged or were done in the range and ran that step. It counts all a task spent, before the range too.
@@ -509,43 +510,45 @@ Anthropic's API rates`
 // own, though the agent reports the session's totals. A call that didn't exit is in
 // none of them, and may send more after its last return, so it's charged what its
 // transcript holds. The next call's record also holds one that exited and reported
-// no totals. So it may when another driver ended a call that had just returned: only
-// the transcript can tell.
+// no totals, and what a person who went on with the session spent in between. So it
+// may when another driver ended a call that had just returned. That next call is
+// then charged what its transcript holds too, and the one after it its record.
 func TestCostsCountAResumedSessionOnce(t *testing.T) {
 	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
 	type source string
 	const (
 		itsRecord     source = "what its record says"
 		itsTranscript source = "what its transcript says"
-		// Its record holds the spend of the call before it too.
-		restOfRecord source = "what its record says, less the call before it"
 	)
 	type sessionCall struct {
 		outcome      agenttest.Outcome
 		returns      string
 		agentReturns string // what its agent on Sonnet returned, if it ran one
+		killed       bool   // once it had sent more than it returned
 		charged      source
 	}
 	ranAnAgent := func(result string) sessionCall {
-		return sessionCall{agenttest.ReturnsAfterSubagent(sonnet, "looked", result), result, "looked", itsRecord}
+		return sessionCall{outcome: agenttest.ReturnsAfterSubagent(sonnet, "looked", result), returns: result, agentReturns: "looked", charged: itsRecord}
 	}
 	asked := sessionCall{outcome: agenttest.Returns(asks), returns: asks, charged: itsRecord}
-	askedToo := sessionCall{outcome: agenttest.Returns(asks), returns: asks, charged: restOfRecord}
+	askedToo := sessionCall{outcome: agenttest.Returns(asks), returns: asks, charged: itsTranscript}
 	for name, c := range map[string]struct {
 		step  worker.Step
 		calls []sessionCall
 		// The first call's driver dies, and the next one sees the call's return only
 		// once it has ended the call.
 		firstDriverDies bool
+		// A person goes on with the session once the first call has ended.
+		personGoesOn bool
 	}{
 		"the second of three killed partway": {step: worker.AddressingObserver{}, calls: []sessionCall{
 			ranAnAgent(foundOne),
-			{outcome: agenttest.Exits(), charged: itsTranscript},
+			{outcome: agenttest.Exits(), killed: true, charged: itsTranscript},
 			asked,
 		}},
 		"the second of three stopped after a turn had ended": {step: worker.AddressingObserver{}, calls: []sessionCall{
 			ranAnAgent(foundOne),
-			{outcome: agenttest.ReturnsThenDies(foundNone), returns: foundNone, charged: itsTranscript},
+			{outcome: agenttest.ReturnsThenDies(foundNone), returns: foundNone, killed: true, charged: itsTranscript},
 			asked,
 		}},
 		"the second of three exited and reported no totals": {step: worker.AddressingObserver{}, calls: []sessionCall{
@@ -555,7 +558,7 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 		}},
 		"the first of three exited and reported no totals": {step: worker.AddressingObserver{}, calls: []sessionCall{
 			{outcome: agenttest.ReturnsWithNoUsage(foundOne), returns: foundOne, charged: itsTranscript},
-			{outcome: agenttest.Returns(foundNone), returns: foundNone, charged: restOfRecord},
+			{outcome: agenttest.Returns(foundNone), returns: foundNone, charged: itsTranscript},
 			asked,
 		}},
 		"the first left by its driver, and it had exited": {step: worker.AddressingObserver{}, firstDriverDies: true, calls: []sessionCall{
@@ -563,8 +566,18 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 			askedToo,
 		}},
 		"the first left by its driver, and it was killed": {step: worker.AddressingObserver{}, firstDriverDies: true, calls: []sessionCall{
-			{outcome: agenttest.ReturnsThenDies(foundOne), returns: foundOne, charged: itsTranscript},
+			{outcome: agenttest.ReturnsThenDies(foundOne), returns: foundOne, killed: true, charged: itsTranscript},
+			askedToo,
+		}},
+		"a person went on with it after the first of three": {step: worker.AddressingObserver{}, personGoesOn: true, calls: []sessionCall{
+			ranAnAgent(foundOne),
+			{outcome: agenttest.Returns(foundNone), returns: foundNone, charged: itsTranscript},
 			asked,
+		}},
+		"a person went on with it, and the next call was killed": {step: worker.AddressingObserver{}, personGoesOn: true, calls: []sessionCall{
+			ranAnAgent(foundOne),
+			{outcome: agenttest.Exits(), killed: true, charged: itsTranscript},
+			askedToo,
 		}},
 		"a side call refused, and its rerun": {step: worker.SecurityReviewing{}, calls: []sessionCall{
 			ranAnAgent(foundAndAsks),
@@ -579,7 +592,19 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 			for _, call := range c.calls {
 				outcomes = append(outcomes, call.outcome)
 			}
+			const asksMore, answers = "- Remember the word more.", "Done."
+			if c.personGoesOn {
+				outcomes = slices.Insert(outcomes, 1, agenttest.Returns(answers))
+			}
 			a := watched(t, outcomes...)
+			if c.personGoesOn {
+				a.starting = func(next agent.Spec) error {
+					if len(a.started) == 1 {
+						a.runByAPerson(t, next, asksMore)
+					}
+					return nil
+				}
+			}
 			if c.firstDriverDies {
 				f.leaveAReturnedCall(t, task, a, false)
 				a.returnsAsCrewEndsIt(t)
@@ -599,29 +624,32 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			var lines []string
-			var spent, want []map[string]agent.Spend // by each call, in Claude Code's dollars, and as it's charged
-			ended := map[time.Time]int{}             // each call, by when it was last active
-			for i, call := range stepCalls(records) {
+			var want []map[string]agent.Spend // what each call is charged, by model
+			ended := map[time.Time]int{}      // each call, by when it was last active
+			wantOther := map[string]agent.Spend{}
+			calls := stepCalls(records)
+			if c.personGoesOn {
+				s := agenttest.Spent(len(asksMore), len(answers))
+				lines = append(lines, spendLine(opus, calls[0].end.At.Add(30*time.Second), s))
+				wantOther[opus] = atListPrice(opus, s)
+			}
+			for i, call := range calls {
 				ended[call.end.lastActive()] = i
 				ran := c.calls[i]
 				own := map[string]agent.Spend{opus: agenttest.Spent(len(a.started[i].Prompt), len(ran.returns))}
 				if ran.agentReturns != "" {
 					own[sonnet] = agenttest.Spent(0, len(ran.agentReturns))
 				}
-				if ran.charged == itsTranscript && c.calls[i+1].charged == itsRecord {
+				if ran.killed {
 					own[opus] = own[opus].Plus(agenttest.Spent(5000, 0)) // sent after its last return, so in no record
 				}
 				for model, s := range own {
 					lines = append(lines, spendLine(model, call.began.Add(time.Second), s))
 				}
-				charged := maps.Clone(own)
-				switch ran.charged {
-				case itsTranscript:
-					charged[opus] = atListPrice(opus, own[opus])
-				case restOfRecord:
-					charged[opus] = own[opus].Plus(spent[i-1][opus]).Minus(want[i-1][opus])
+				if ran.charged == itsTranscript {
+					own[opus] = atListPrice(opus, own[opus])
 				}
-				spent, want = append(spent, own), append(want, charged)
+				want = append(want, own)
 			}
 			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/"+a.started[0].Session+".jsonl", lines...)
 
@@ -637,12 +665,20 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 			for i := range got {
 				got[i] = map[string]agent.Spend{}
 			}
+			other := map[string]agent.Spend{}
 			for _, charge := range ts.charges {
+				if charge.step == stepWorktree {
+					other[charge.model] = other[charge.model].Plus(charge.Spend)
+					continue
+				}
 				call := got[ended[charge.at]]
 				call[charge.model] = call[charge.model].Plus(charge.Spend)
 			}
 			if !sameSpends(got, want) {
 				t.Errorf("the session's calls spent %+v, want %+v", got, want)
+			}
+			if !maps.Equal(other, wantOther) {
+				t.Errorf("other use of the session spent %+v, want %+v", other, wantOther)
 			}
 		})
 	}
@@ -661,6 +697,23 @@ func (a *watchedAgent) returnsAsCrewEndsIt(t *testing.T) {
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, os.WriteFile(output, whole, 0o644) } // nothingLeftRunning puts it back
 }
 
+// runByAPerson has the agent take a prompt in the next call's session before that
+// call starts, as when a person goes on with it, and waits until it has exited.
+func (a *watchedAgent) runByAPerson(t *testing.T, next agent.Spec, prompt string) {
+	t.Helper()
+	call, err := a.Fake.Start(agent.Spec{Session: next.Session, Resume: true, Model: next.Model, Prompt: prompt,
+		Output: filepath.Join(t.TempDir(), "output"), Group: proc.Group{Name: next.Group.Name + "-person", Dir: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.CloseInput(); err != nil {
+		t.Fatal(err)
+	}
+	if err := call.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // spendLine is a transcript's line for a message that spent those tokens, whatever
 // they cost.
 func spendLine(model string, at time.Time, s agent.Spend) string {
@@ -674,20 +727,23 @@ func atListPrice(model string, s agent.Spend) agent.Spend {
 	return s
 }
 
-// crew's rates can put an earlier call's spend at all the dollars a record has for
-// a model. The tokens left then aren't reported as a model with no rate.
-func TestASpendLeftWithNoDollarsIsDropped(t *testing.T) {
-	recorded := agent.Usage{Models: map[string]agent.Spend{
-		"claude-opus-5-5":   {Output: 100, Dollars: 2},
-		"claude-sonnet-5-5": {Output: 100, Dollars: 2},
-	}}
-	earlier := agent.Usage{Models: map[string]agent.Spend{
-		"claude-opus-5-5":   {Output: 90, Dollars: 2.1},
-		"claude-sonnet-5-5": {Output: 50, Dollars: 1},
-	}}
-	got := without(recorded, earlier).Models
-	if want := map[string]agent.Spend{"claude-sonnet-5-5": {Output: 50, Dollars: 1}}; !maps.Equal(got, want) {
-		t.Errorf("what's left is %+v, want %+v", got, want)
+// A record has no dollars for a model Claude Code can't price. When it may hold an
+// earlier call's spend too, the tokens both calls sent on that model still count.
+func TestCallsOfASessionKeepTheirTokensOnAModelWithNoPrice(t *testing.T) {
+	const mystery = "claude-mystery-1"
+	ended := func(tokens int) *scannedCall {
+		e := &CallEnded{Exited: true}
+		if tokens > 0 {
+			e.Usage.Models = map[string]agent.Spend{mystery: {Output: tokens}}
+		}
+		return &scannedCall{ownedCall: ownedCall{stepCall: stepCall{end: Record{Payload: e}}}}
+	}
+	silent, next := ended(0), ended(1000) // the second's record holds the first's 300 too
+	silent.sentMessage(&message{model: mystery, usage: claudeUsage{Output: 300}})
+	next.sentMessage(&message{model: mystery, usage: claudeUsage{Output: 700}})
+	shareSpend([]*scannedCall{silent, next})
+	if got, then := silent.charged.Total().Tokens(), next.charged.Total().Tokens(); got != 300 || then != 700 {
+		t.Errorf("the calls are charged %d and %d tokens, want 300 and 700", got, then)
 	}
 }
 

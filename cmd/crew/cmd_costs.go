@@ -365,6 +365,9 @@ type scannedCall struct {
 	// this machine's transcripts hold them, and lastSent is when it sent the last.
 	inTranscripts agent.Usage
 	lastSent      time.Time
+	// afterOtherUse is whether the session was used outside its calls since the
+	// call before this one.
+	afterOtherUse bool
 	charged       agent.Usage // what the report says it spent (shareSpend)
 }
 
@@ -384,6 +387,15 @@ func (s *costScan) callAt(session string, at time.Time) *scannedCall {
 	return nil
 }
 
+// usedBetweenCalls notes that the session sent a message at a time when none of
+// its calls was under way.
+func (s *costScan) usedBetweenCalls(session string, at time.Time) {
+	calls := s.calls[session]
+	if next := slices.IndexFunc(calls, func(c *scannedCall) bool { return at.Before(c.began) }); next >= 0 {
+		calls[next].afterOtherUse = true
+	}
+}
+
 // sentMessage counts a message the call sent.
 func (c *scannedCall) sentMessage(m *message) {
 	if c.inTranscripts.Models == nil {
@@ -399,34 +411,21 @@ func (c *scannedCall) sentMessage(m *message) {
 // oldest first, so the session's spend counts once.
 //
 // An agent reports its session's totals as a call ends, and the call's record
-// holds those less what the records before it hold (spentAlone). So when a call's
-// own record holds nothing, the next one may hold its spend too. That spend comes
-// off the next call, and the call that spent it is charged what its transcript
-// says.
+// holds those less what the records before it hold (spentAlone). So when the
+// session spent something that no record holds, the next record may hold it beside
+// its own call's spend. Nothing says how much of that record is the call's, so the
+// call is charged what its transcript says.
 func shareSpend(session []*scannedCall) {
-	var unsaid []*scannedCall // whose spend the next record may hold too
+	unrecorded := false // whether the next record may hold more than its own call's spend
 	for _, call := range session {
-		recorded := call.ended().Usage
-		if !call.ended().Exited || call.recordsNothing() {
-			// A stopped call's record may be short, so its transcript comes first.
-			call.charged = call.inTranscripts
-			if len(call.inTranscripts.Models) == 0 {
-				call.charged = recorded
-			}
-			if call.mayBeInNextRecord() {
-				unsaid = append(unsaid, call)
-			}
-			continue
+		unrecorded = unrecorded || call.afterOtherUse
+		// A stopped call's record may be short.
+		whole := call.ended().Exited && !call.recordsNothing()
+		call.charged = call.inTranscripts
+		if whole && !unrecorded || len(call.inTranscripts.Models) == 0 {
+			call.charged = call.ended().Usage
 		}
-		call.charged = recorded
-		extra := recorded.Total().Tokens() - call.inTranscripts.Total().Tokens() // not the call's own
-		for _, earlier := range unsaid {
-			if earlier.isIn(extra) {
-				call.charged = without(call.charged, earlier.inTranscripts)
-				extra -= earlier.inTranscripts.Total().Tokens()
-			}
-		}
-		unsaid = nil
+		unrecorded = !whole && (unrecorded || call.mayBeInNextRecord())
 	}
 }
 
@@ -440,30 +439,6 @@ func (c *scannedCall) recordsNothing() bool { return c.ended().Usage.Total().Tok
 // that crew stopped before it exited.
 func (c *scannedCall) mayBeInNextRecord() bool {
 	return c.recordsNothing() && (c.ended().Exited || c.ended().leftByItsDriver())
-}
-
-// isIn is whether the next record does hold what the call spent, when extra of
-// the record's tokens aren't the next call's own. It does if the call exited. If
-// nobody knows whether it did, the record holds it when extra is nearer to what
-// the call sent than to none.
-func (c *scannedCall) isIn(extra int) bool {
-	return c.ended().Exited || extra > c.inTranscripts.Total().Tokens()/2
-}
-
-// without is what a record says was spent, less an earlier call's spend from the
-// transcripts. The record has Claude Code's dollars and the transcripts crew's
-// rates, and both are list prices, but they can differ a little. So what's left of
-// a model may come to no dollars while some tokens remain. It's dropped then, or
-// the report would take the model for one with no rate (charge.priced).
-func without(recorded, earlier agent.Usage) agent.Usage {
-	left := agent.Usage{Models: maps.Clone(recorded.Models)}
-	for model, spend := range earlier.Models {
-		left.Models[model] = left.Models[model].Minus(spend)
-		if left.Models[model].Dollars <= 0 {
-			delete(left.Models, model)
-		}
-	}
-	return left
 }
 
 // charges are what the call spent, all at the time it was last active, so a call
@@ -564,11 +539,16 @@ func (s *costScan) read(path, session string, o owner) error {
 			return true
 		}
 		m, isNew := s.messages.add(l)
+		if m == nil {
+			return true
+		}
 		if isNew {
 			s.readIn[m] = o
 		}
-		if call := s.callAt(session, l.Timestamp); m != nil && call != nil {
+		if call := s.callAt(session, l.Timestamp); call != nil {
 			s.sentBy[m] = call
+		} else {
+			s.usedBetweenCalls(session, l.Timestamp)
 		}
 		return true
 	})
@@ -889,7 +869,7 @@ func (r costReport) print(w io.Writer) {
 		}
 	}
 	fmt.Fprintf(w, "\n%s, %s and the rows that are no task's cover only this machine: they're priced from its transcripts, at the rates below.\n", stepBriefReview, stepWorktree)
-	fmt.Fprintln(w, "The other steps' rows cover every machine that ran the crew: they're what the steps' calls have on record, in Claude Code's own dollars. A call that was stopped, or has no spend on record, is priced from its transcript instead, when this machine has it. A call counts whole, on the day it was last active.")
+	fmt.Fprintln(w, "The other steps' rows cover every machine that ran the crew: they're what the steps' calls have on record, in Claude Code's own dollars. A call is priced from its transcript instead, when this machine has it, if it was stopped, has no spend on record, or has a record that may hold other spend of its session too. A call counts whole, on the day it was last active.")
 	if n := len(r.beforeSteps); n > 0 {
 		fmt.Fprintf(w, "%s is what was spent in the worktrees of %s begun before crew ran tasks in steps: sessions in this machine's transcripts, and any later calls on record. No step's row counts it.\n", stepBeforeSteps, plural(n, "task"))
 	}
