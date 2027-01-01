@@ -54,7 +54,10 @@ func (c *Crew) commitLedger(msg string) error {
 			paths = append(paths, p)
 		}
 	}
-	head, noneStaged := c.noneStaged(paths)
+	head, noneStaged, err := c.noneStaged(paths)
+	if err != nil {
+		return err
+	}
 	if !noneStaged {
 		if err := ownRepo(c.Home); err != nil {
 			return fmt.Errorf("%w: %w", errHomeRepo, err)
@@ -97,24 +100,32 @@ func (c *Crew) commitLedger(msg string) error {
 // itself.
 //
 // In a home that isn't a repo of its own, git would go on to an outer one, and status
-// may run a hook or filter that one sets up. So git is told not to look above the
-// home. Nor does this run the home's own fsmonitor hook: git add does, and waiting for
-// a hanging one twice would hold the ledger lock twice as long. git status doesn't say which work tree it read, so this takes that from git's
-// trace of its setup. A git that traced it in other words would make this false.
-func (c *Crew) noneStaged(paths []string) (head string, ok bool) {
+// may run a hook or filter that one sets up. So git is told not to look above the home.
+//
+// git status doesn't say which work tree it read, so this takes that from git's trace
+// of its setup. A git that traced it in other words would make this false.
+//
+// The error is only for a status that ran past its limit, as when a hook or filter of
+// the home's hangs. git add would run that one too, and hold the ledger lock as long
+// again.
+func (c *Crew) noneStaged(paths []string) (head string, ok bool, err error) {
 	home, err := filepath.EvalSymlinks(c.Home)
 	if err != nil || strings.Contains(home, ":") { // git's list of ceilings can't hold a path with a colon
-		return "", false
+		return "", false, nil
 	}
 	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=no",
 		"--ignore-submodules=dirty", "--"}, paths)
-	cmd := exec.Command("git", append([]string{"-C", home, "-c", "core.fsmonitor=false"}, args...)...)
+	// Without the optional locks, it leaves the index for git add to write.
+	cmd := exec.Command("git", append([]string{"-C", home, "--no-optional-locks"}, args...)...)
 	var trace strings.Builder
 	cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(home), "GIT_TRACE_SETUP=2") // 2 is stderr
 	cmd.Stderr = &trace
 	out, err := outputWithin(cmd, gitLimitOf(args))
+	if errors.As(err, new(timedOut)) {
+		return "", false, fmt.Errorf("git status: %w", err)
+	}
 	if err != nil || !strings.Contains(trace.String(), " setup: worktree: "+home+"\n") {
-		return "", false
+		return "", false, nil
 	}
 	for line := range strings.Lines(string(out)) {
 		switch {
@@ -123,10 +134,10 @@ func (c *Crew) noneStaged(paths []string) (head string, ok bool) {
 		case strings.HasPrefix(line, "# "):
 		case strings.HasPrefix(line, "1 .M "): // modified, but not staged
 		default:
-			return "", false
+			return "", false, nil
 		}
 	}
-	return head, true
+	return head, true, nil
 }
 
 // head is the commit the home's HEAD names, or "" when there's none yet or git can't

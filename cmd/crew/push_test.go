@@ -180,17 +180,56 @@ func TestCommitLedgerRunsNothingOfARepoTheHomeIsInside(t *testing.T) {
 	}
 }
 
-func TestCommitLedgerWaitsOnceForAHangingFsmonitorHook(t *testing.T) {
-	f := uncommittableHome(t, func(t *testing.T, f testCrew) {
-		gitHook(t, f.Home, "fsmonitor", "echo ran >>hook-ran; exec "+sleepPath+" 600")
-		gitRepo{t, f.Home}.git("config", "core.fsmonitor", f.path(".git", "hooks", "fsmonitor"))
-	})
-	shorten(t, &gitHookLimit, time.Second)
-	if err := f.commitLedger("change the memory"); err == nil || !strings.HasPrefix(err.Error(), "git add: ") {
-		t.Errorf("commitLedger = %v, want git add to have failed", err)
+// touchTracked changes the time of a tracked file in the ledger and nothing else, so
+// git reads the file again and has its new time to write in the index.
+func touchTracked(t *testing.T, f testCrew) {
+	t.Helper()
+	if err := os.Chtimes(f.path("projects", "p", "project.env"), time.Time{}, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(f.path("hook-ran")); string(got) != "ran\n" {
-		t.Errorf("the fsmonitor hook logged %q, %v, want it run once", got, err)
+}
+
+// git add writes the index, and runs the home's post-index-change hook when it does. The
+// check before it leaves both to git add.
+func TestNoneStagedLeavesTheIndexAlone(t *testing.T) {
+	f := newTestCrew(t, "git")
+	touchTracked(t, f)
+	gitHook(t, f.Home, "post-index-change", ">hook-ran")
+	if _, ok, err := f.noneStaged([]string{"projects"}); !ok || err != nil {
+		t.Errorf("noneStaged = %v, %v, want it to find nothing staged", ok, err)
+	}
+	if exists(f.path("hook-ran")) {
+		t.Error("noneStaged wrote the index")
+	}
+}
+
+// crew holds the ledger lock while it waits, so it waits only once for something of the
+// home's own that hangs, though two gits may run it.
+func TestCommitLedgerWaitsOnceForWhatHangsInTheHome(t *testing.T) {
+	hangs := "echo ran >>ran; exec " + sleepPath + " 600"
+	for name, setUp := range map[string]func(t *testing.T, f testCrew){
+		"its fsmonitor hook": func(t *testing.T, f testCrew) {
+			gitHook(t, f.Home, "fsmonitor", hangs)
+			gitRepo{t, f.Home}.git("config", "core.fsmonitor", f.path(".git", "hooks", "fsmonitor"))
+		},
+		"its clean filter": func(t *testing.T, f testCrew) {
+			writeFile(t, f.Crew, "* filter=hangs\n", ".git", "info", "attributes")
+			gitRepo{t, f.Home}.git("config", "filter.hangs.clean", hangs)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, func(t *testing.T, f testCrew) {
+				touchTracked(t, f)
+				setUp(t, f)
+			})
+			shorten(t, &gitHookLimit, time.Second)
+			if err := f.commitLedger("change the memory"); !errors.As(err, new(timedOut)) {
+				t.Errorf("commitLedger = %v, want a git that timed out", err)
+			}
+			if got, err := os.ReadFile(f.path("ran")); string(got) != "ran\n" {
+				t.Errorf("what hangs logged %q, %v, want it run once", got, err)
+			}
+		})
 	}
 }
 
