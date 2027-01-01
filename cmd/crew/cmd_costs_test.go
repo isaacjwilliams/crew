@@ -414,17 +414,20 @@ func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
 	lead, goalLead := transcriptFolder(f.path("lead")), transcriptFolder(goalCheckout(p, f.goals("p")[0]))
 	spend(lead+"/s.jsonl", "lead", "2026-11-18 09:00", 5)
 
-	// Its worker's session was resumed, with an agent on Sonnet the second time, and
-	// the transcripts of its calls are here too.
+	// Its worker's session was resumed twice, the last time with an agent on Sonnet,
+	// and the transcripts of its calls are here too. The second call reported no
+	// spend, so the third's record holds what both spent.
 	a, folder := task("001-a", Merged)
 	brief(lead, "001-a", 1)
 	ranOnTheMachine(t, a, at("2026-11-10 08:00"), at("2026-11-18 12:00"),
 		called("2026-11-12 09:00", worker.Implementing{}, "w", map[string]float64{opus: 20}),
 		called("2026-11-17 09:00", worker.Observing{}, "o", map[string]float64{sonnet: 3}),
+		called("2026-11-17 09:30", worker.Exhaling{}, "w", nil),
 		called("2026-11-17 10:00", worker.AddressingObserver{}, "w", map[string]float64{opus: 20, sonnet: 2}))
 	writeTranscript(t, claudeTranscripts(), folder+"/w.jsonl",
 		dollarsLine("a1", at("2026-11-12 09:05"), 20, text),
-		dollarsLine("a2", at("2026-11-17 10:05"), 20, text),
+		dollarsLine("a0", at("2026-11-17 09:35"), 5, text),
+		dollarsLine("a2", at("2026-11-17 10:05"), 15, text),
 		dollarsLine("a3", at("2026-11-18 13:00"), 1, text)) // a person went on with it
 	spend(folder+"/w/subagents/agent-a.jsonl", "a4", "2026-11-17 10:06", 2)
 	spend(folder+"/o.jsonl", "a5", "2026-11-17 09:05", 3)
