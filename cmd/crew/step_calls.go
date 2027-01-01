@@ -75,7 +75,8 @@ var callingSteps = func() []string {
 	return rows
 }()
 
-// droppedSteps are the rows known lacks: those of steps this crew no longer has.
+// droppedSteps are the rows that aren't in known, sorted, each once: those of
+// steps this crew no longer has.
 func droppedSteps(rows, known []string) []string {
 	dropped := slices.DeleteFunc(slices.Sorted(slices.Values(rows)), func(row string) bool { return slices.Contains(known, row) })
 	return slices.Compact(dropped)

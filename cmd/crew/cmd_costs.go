@@ -216,17 +216,18 @@ func (c *Crew) spendOwners() (spendOwners, error) {
 				return spendOwners{}, fail("%s/%s: %v", p.Name, t.ID(), err)
 			}
 			worktree := owner{step: stepWorktree, task: p.Name + "/" + t.ID(), project: p.Name}
-			if !ranOnlyInSteps(records) {
+			inSteps := ranOnlyInSteps(records)
+			if !inSteps {
 				worktree.step = stepUnrecorded
 			}
 			o.tasks[worktree.task] = t
 			o.folders[transcriptFolder(p.taskWorktree(t))] = worktree
 			for _, call := range stepCalls(records) {
 				by := worktree
-				if by.step != stepUnrecorded {
+				if inSteps {
 					by.step = call.step
 				}
-				o.sessions[call.session] = append(o.sessions[call.session], &ownedCall{stepCall: call, owner: by})
+				o.sessions[call.session] = append(o.sessions[call.session], &ownedCall{stepCall: call, by: by})
 			}
 		}
 	}
@@ -236,7 +237,9 @@ func (c *Crew) spendOwners() (spendOwners, error) {
 // ownedCall is a call of a task's step, and who it's charged to.
 type ownedCall struct {
 	stepCall
-	owner
+	by       owner
+	recorded bool // what it spent is on record (markRecorded)
+	here     bool // the transcripts hold a message of its
 }
 
 // callAt is the call of the session that was under way at a time, or nil when
@@ -255,20 +258,19 @@ func (o spendOwners) callAt(session string, at time.Time) *ownedCall {
 	return nil
 }
 
-// onRecord are the calls of a session, oldest first, whose spend is on record. An
-// exited call's is in its own record. When that holds none, it's in the record of
-// the next one to hold any, since the agent reports a session's totals
+// markRecorded marks the calls of a session, oldest first, whose spend is on
+// record. An exited call's is in its own record. When that holds none, it's in the
+// record of the next one to hold any, since the agent reports a session's totals
 // (spentAlone). A call that didn't exit is in no later total, and its own
 // record, if it holds any, may be short.
-func onRecord(session []*ownedCall) map[*ownedCall]bool {
-	recorded, later := map[*ownedCall]bool{}, false
+func markRecorded(session []*ownedCall) {
+	later := false
 	for _, call := range slices.Backward(session) {
 		if call.exited() {
 			later = later || call.usage().Total().Tokens() > 0
-			recorded[call] = later
+			call.recorded = later
 		}
 	}
-	return recorded
 }
 
 // transcriptFolder is the folder Claude Code keeps the transcripts of sessions
@@ -325,7 +327,7 @@ func (m *message) charge(o owner) charge {
 func (c *ownedCall) charges() []charge {
 	var charges []charge
 	for model, spent := range c.usage().Models {
-		charges = append(charges, charge{c.owner, c.end.lastActive(), model, spent.Tokens(), spent.Dollars, spent.Dollars > 0})
+		charges = append(charges, charge{c.by, c.end.lastActive(), model, spent.Tokens(), spent.Dollars, spent.Dollars > 0})
 	}
 	return charges
 }
@@ -383,19 +385,17 @@ type costScan struct {
 // chargeAll charges each message once all are read: until then, one may still
 // turn up in the session of the call that sent it, or with a fuller usage.
 func (s *costScan) chargeAll() {
-	recorded := map[*ownedCall]bool{}
 	for _, calls := range s.owners.sessions {
-		maps.Copy(recorded, onRecord(calls))
+		markRecorded(calls)
 	}
-	here := map[*ownedCall]bool{} // the calls with a message in these transcripts
 	for _, m := range s.messages.all {
 		o := s.readIn[m]
 		if call := s.sentBy[m]; call != nil {
-			here[call] = true
-			if recorded[call] {
+			call.here = true
+			if call.recorded {
 				continue
 			}
-			o = call.owner
+			o = call.by
 		}
 		s.charges = append(s.charges, m.charge(o))
 	}
@@ -403,7 +403,7 @@ func (s *costScan) chargeAll() {
 		for _, call := range calls {
 			// What a call that didn't exit has on record may be short, so it
 			// counts only when its transcript isn't here.
-			if recorded[call] || !here[call] {
+			if call.recorded || !call.here {
 				s.charges = append(s.charges, call.charges()...)
 			}
 		}

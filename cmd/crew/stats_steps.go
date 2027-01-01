@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -23,19 +24,11 @@ type mergedTasks struct {
 	cutShort int
 }
 
-// stepTotals is what a step cost by model, in the agent's own dollars, and how
-// many findings it raised and how many of them were taken.
+// stepTotals is what a step's calls spent, and how many findings it raised and
+// how many of them were taken.
 type stepTotals struct {
-	dollars       map[string]float64
+	spent         agent.Usage
 	raised, taken int
-}
-
-func (s stepTotals) cost() float64 {
-	total := 0.0
-	for _, dollars := range s.dollars {
-		total += dollars
-	}
-	return total
 }
 
 // judgingSteps count what each step that judges the work found, by its row: how
@@ -43,29 +36,16 @@ func (s stepTotals) cost() float64 {
 // records.
 var judgingSteps = map[string]func(records []Record) (raised, taken int){
 	stepRow(worker.Exhaling{}.Name()): func(records []Record) (raised, taken int) {
-		for _, exhaled := range resultsOf[worker.Exhaled](records, worker.Exhaling{}) {
-			raised += exhaled.result.Raised
-			taken += exhaled.result.Taken
-		}
-		return raised, taken
+		return countIn(records, worker.Exhaling{}, func(e worker.Exhaled) int { return e.Raised }),
+			countIn(records, worker.Exhaling{}, func(e worker.Exhaled) int { return e.Taken })
 	},
 	stepRow(worker.Observing{}.Name()): func(records []Record) (raised, taken int) {
-		for _, observed := range resultsOf[worker.Observed](records, worker.Observing{}) {
-			raised += len(observed.result.Findings)
-		}
-		for _, addressed := range resultsOf[worker.Addressed](records, worker.AddressingObserver{}) {
-			taken += len(addressed.result.Taken)
-		}
-		return raised, taken
+		return countIn(records, worker.Observing{}, func(o worker.Observed) int { return len(o.Findings) }),
+			countIn(records, worker.AddressingObserver{}, func(a worker.Addressed) int { return len(a.Taken) })
 	},
 	stepRow(worker.SecurityReviewing{}.Name()): func(records []Record) (raised, taken int) {
-		for _, reviewed := range resultsOf[worker.SecurityReviewed](records, worker.SecurityReviewing{}) {
-			raised += len(reviewed.result.Findings)
-		}
-		for _, addressed := range resultsOf[worker.SecurityAddressed](records, worker.AddressingSecurity{}) {
-			taken += len(addressed.result.Taken)
-		}
-		return raised, taken
+		return countIn(records, worker.SecurityReviewing{}, func(r worker.SecurityReviewed) int { return len(r.Findings) }),
+			countIn(records, worker.AddressingSecurity{}, func(a worker.SecurityAddressed) int { return len(a.Taken) })
 	},
 	stepRow(worker.Reviewing{}.Name()): func(records []Record) (raised, taken int) {
 		for _, review := range recordedReviews(records) {
@@ -83,12 +63,22 @@ var judgingSteps = map[string]func(records []Record) (raised, taken int){
 	},
 }
 
+// countIn adds up a count over the results of step's calls.
+func countIn[R any](records []Record, step worker.Step, count func(R) int) int {
+	total := 0
+	for _, r := range resultsOf[R](records, step) {
+		total += count(r.result)
+	}
+	return total
+}
+
 // add counts a task with these records.
 func (m *mergedTasks) add(records []Record) {
 	m.count++
 	for _, call := range stepCalls(records) {
 		for model, spent := range call.usage().Models {
-			m.step(call.step).dollars[model] += spent.Dollars
+			models := m.step(call.step).spent.Models
+			models[model] = models[model].Plus(spent)
 		}
 		if !call.exited() {
 			m.cutShort++
@@ -109,7 +99,7 @@ func (m *mergedTasks) step(row string) *stepTotals {
 		if m.steps == nil {
 			m.steps = map[string]*stepTotals{}
 		}
-		m.steps[row] = &stepTotals{dollars: map[string]float64{}}
+		m.steps[row] = &stepTotals{spent: agent.Usage{Models: map[string]agent.Spend{}}}
 	}
 	return m.steps[row]
 }
@@ -171,20 +161,21 @@ func (c stepComparison) print(w io.Writer) {
 			continue
 		}
 		before, after := c.before.step(name), c.after.step(name)
-		row := costs(name, before.cost(), after.cost())
+		beforeAll, afterAll := before.spent.Total().Dollars, after.spent.Total().Dollars
+		row := costs(name, beforeAll, afterAll)
 		if judgingSteps[name] != nil {
 			row = append(row,
 				c.before.perTask(float64(before.raised), decimal), c.after.perTask(float64(after.raised), decimal),
 				c.before.perTask(float64(before.taken), decimal), c.after.perTask(float64(after.taken), decimal))
 		}
 		rows = append(rows, row)
-		models := slices.Concat(slices.Collect(maps.Keys(before.dollars)), slices.Collect(maps.Keys(after.dollars)))
+		models := slices.Concat(slices.Collect(maps.Keys(before.spent.Models)), slices.Collect(maps.Keys(after.spent.Models)))
 		slices.Sort(models)
 		for _, model := range slices.Compact(models) {
-			rows = append(rows, costs("  "+model, before.dollars[model], after.dollars[model]))
+			rows = append(rows, costs("  "+model, before.spent.Models[model].Dollars, after.spent.Models[model].Dollars))
 		}
-		allBefore += before.cost()
-		allAfter += after.cost()
+		allBefore += beforeAll
+		allAfter += afterAll
 	}
 	rows = append(rows, nil, costs("All", allBefore, allAfter))
 	printTable(w, comparisonHeadings, rows)
