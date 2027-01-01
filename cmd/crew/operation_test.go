@@ -24,6 +24,22 @@ func TestAnOperationInProcessWritesNothingToTheTerminal(t *testing.T) {
 	}
 }
 
+// A call that an operation in-process makes past its limit is the operation's to report:
+// crew's own report of it doesn't reach the terminal.
+func TestAnOperationInProcessKeepsAStoppedCallOffTheTerminal(t *testing.T) {
+	f := newTestCrew(t, "git")
+	gitRepo{t, f.repo}.git("remote", "set-url", "origin", "http://"+silentServer(t)+"/r.git")
+	shorten(t, &gitLsRemoteLimit, 300*time.Millisecond)
+	said := watchTerminal(t)
+	_, _, err := runInProcess(f.Crew, func(*Crew) (any, error) { return nil, fetchOrigin(f.repo) })
+	if out := said(); out != "" {
+		t.Errorf("the stopped call wrote to the terminal:\n%s", out)
+	}
+	if !unanswered(err) {
+		t.Errorf("the fetch ended with %v, want it stopped at its limit", err)
+	}
+}
+
 // An operation that took the ledger lock lets it go when it returns.
 func TestAnOperationInProcessLetsGoOfTheLedgerLock(t *testing.T) {
 	f := newTestCrew(t, "git")
