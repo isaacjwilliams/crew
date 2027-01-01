@@ -270,7 +270,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** The tick calls its steps in-process and hears from each what it did, so that each rule is stated once.
 
-**Against a stated convention.** `CLAUDE.md` said: "**`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first." It now names the steps the tick calls, and those that are still processes. What the convention is for, one step's refusal not stopping the rest, `callStep` keeps: a step's error or panic is shown, and the tick carries on.
+**What the separate processes were for.** One step's refusal didn't stop the rest. `callStep` keeps that for the steps moved so far: it shows a step's error or panic, and the tick carries on.
 
 **Settled by** item 16. Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
 
