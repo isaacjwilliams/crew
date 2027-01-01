@@ -54,8 +54,8 @@ func (c *Crew) commitLedger(msg string) error {
 			paths = append(paths, p)
 		}
 	}
-	head, sure := c.sureToCommit(paths)
-	if !sure {
+	head, noneStaged := c.noneStaged(paths)
+	if !noneStaged {
 		if err := ownRepo(c.Home); err != nil {
 			return fmt.Errorf("%w: %w", errHomeRepo, err)
 		}
@@ -71,11 +71,14 @@ func (c *Crew) commitLedger(msg string) error {
 		}
 		return nil
 	}
-	if err := gitOnLedger("add", "-A"); err != nil {
-		return err
+	// --verbose names each change that git stages.
+	added, err := git(c.Home, slices.Concat([]string{"add", "-A", "--verbose", "--"}, paths)...)
+	if err != nil {
+		return fmt.Errorf("git add: %w: %s", err, strings.TrimSpace(stderrOf(err)))
 	}
-	// git commit would run the home's pre-commit hook even with nothing to commit.
-	if !sure && gitOnLedger("diff", "--cached", "--quiet") == nil {
+	// git commit would run the home's pre-commit hook even with nothing to commit. So
+	// crew asks git first, unless nothing was staged before the add and something is now.
+	if (!noneStaged || added == "") && gitOnLedger("diff", "--cached", "--quiet") == nil {
 		return nil
 	}
 	if err := gitOnLedger("commit", "-qm", msg); err != nil {
@@ -88,22 +91,21 @@ func (c *Crew) commitLedger(msg string) error {
 	return nil
 }
 
-// sureToCommit reports whether one git status shows all that commitLedger checks
-// before it commits, and then the commit HEAD names: the home is its own repo, and
-// the ledger has new or modified files, with nothing staged yet, so staging them
-// leaves something to commit. Nearly every ledger commit is such a one. False means
-// only that commitLedger has to check for itself.
+// noneStaged reports whether one git status shows that the home is its own repo and
+// that nothing in the ledger is staged, and then the commit HEAD names. Nearly every
+// ledger commit starts that way. False means only that commitLedger has to check for
+// itself.
 //
 // In a home that isn't a repo of its own, git would go on to an outer one, and status
 // may run a hook or filter that one sets up. So git is told not to look above the
 // home. git status doesn't say which work tree it read, so this takes that from git's
 // trace of its setup. A git that traced it in other words would make this false.
-func (c *Crew) sureToCommit(paths []string) (head string, sure bool) {
+func (c *Crew) noneStaged(paths []string) (head string, ok bool) {
 	home, err := filepath.EvalSymlinks(c.Home)
 	if err != nil || strings.Contains(home, ":") { // git's list of ceilings can't hold a path with a colon
 		return "", false
 	}
-	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=normal",
+	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=no",
 		"--ignore-submodules=dirty", "--"}, paths)
 	cmd := exec.Command("git", append([]string{"-C", home}, args...)...)
 	var trace strings.Builder
@@ -118,13 +120,12 @@ func (c *Crew) sureToCommit(paths []string) (head string, sure bool) {
 		case strings.HasPrefix(line, "# branch.oid "):
 			head = strings.TrimSpace(strings.TrimPrefix(line, "# branch.oid "))
 		case strings.HasPrefix(line, "# "):
-		case strings.HasPrefix(line, "? "), strings.HasPrefix(line, "1 .M "): // new, and modified but not staged
-			sure = true
+		case strings.HasPrefix(line, "1 .M "): // modified, but not staged
 		default:
 			return "", false
 		}
 	}
-	return head, sure
+	return head, true
 }
 
 // head is the commit the home's HEAD names, or "" when there's none yet or git can't

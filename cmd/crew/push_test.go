@@ -228,6 +228,30 @@ func TestCommitLedgerMakesNoCommitWhenAStagedChangeWasUndone(t *testing.T) {
 	}
 }
 
+// git status lists a file whose line endings changed as modified, but when git converts
+// them back, as the home's config may ask, git add has nothing to stage.
+func TestCommitLedgerMakesNoCommitWhenGitConvertsAnEditBack(t *testing.T) {
+	f := newTestCrew(t, "git")
+	home := gitRepo{t, f.Home}
+	home.git("config", "core.autocrlf", "input")
+	writeFile(t, f.Crew, "one\ntwo\n", "projects", "p", "memory.md")
+	if err := f.commitLedger("the memory"); err != nil {
+		t.Fatal(err)
+	}
+	before := home.git("rev-parse", "HEAD")
+	writeFile(t, f.Crew, "one\r\ntwo\r\n", "projects", "p", "memory.md")
+	gitHook(t, f.Home, "pre-commit", ">hook-ran")
+	if err := f.commitLedger("nothing"); err != nil {
+		t.Errorf("commitLedger = %v, want no error when nothing changed", err)
+	}
+	if exists(f.path("hook-ran")) {
+		t.Error("the home's pre-commit hook ran, though there was nothing to commit")
+	}
+	if got := home.git("rev-parse", "HEAD"); got != before {
+		t.Errorf("commitLedger committed %s, though nothing changed", got)
+	}
+}
+
 func TestCommitLedgerMakesTheHomesFirstCommit(t *testing.T) {
 	f := newTestCrew(t, "git")
 	if err := os.RemoveAll(f.path(".git")); err != nil {
