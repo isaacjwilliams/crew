@@ -133,7 +133,7 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 func TestAKeptReturnWaitsForItsProjectsResume(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
-	openingPRDoes(t, listsPRs)
+	f.openingPRDoes(listsPRs)
 	a := watched(t, agenttest.Returns(prText))
 	f.fakes.gh.Down = true
 	if err := f.driveWith(task, a); err != nil {

@@ -382,16 +382,16 @@ func TestANoteWhileASideCallRuns(t *testing.T) {
 			return f, task, "reviewing", []string{claudeReports(claudeFound)}
 		},
 		"one that settles a restack's conflict, then its judge's": func(t *testing.T) (testCrew, Task, string, []string) {
+			f := newTestCrew(t, "git")
 			// What each call leads to doesn't matter here, only that it returns.
-			swapReading(t, func(s worker.ResolvingRestack) reading {
+			swapReading(f, func(s worker.ResolvingRestack) reading {
 				return readAs(func(r worker.Resolved) stepMove {
 					return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
 				})
 			})
-			swapReading(t, func(s worker.JudgingResolution) reading {
+			swapReading(f, func(s worker.JudgingResolution) reading {
 				return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{moveNeedsReview, s.NeedsReview(r)} })
 			})
-			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
 			task := f.task(t)
 			head := worker.Commit(gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD"))

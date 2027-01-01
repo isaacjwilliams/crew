@@ -47,7 +47,7 @@ func takingTurns(t *testing.T, turns ...func() string) *watchedAgent {
 // has started.
 func (f testCrew) driveTurns(t *testing.T, task Task, a *watchedAgent) []agent.Spec {
 	t.Helper()
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	err := f.drive(task, a, stepPrompt)
 	if err != nil && !strings.Contains(err.Error(), "'s step "+lastStep(t, task)+" yet") {
 		t.Fatal(err)

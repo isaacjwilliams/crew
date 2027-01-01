@@ -697,11 +697,12 @@ func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 
 // swapReading has the driver read the return of an S's call with the reading of
 // gives for it.
-func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
-	t.Helper()
-	read := readingOf
-	t.Cleanup(func() { readingOf = read })
-	readingOf = func(step worker.Step) reading {
+func swapReading[S worker.Step](f testCrew, of func(S) reading) {
+	read := f.swappedReading
+	if read == nil {
+		read = readingOf
+	}
+	f.swappedReading = func(step worker.Step) reading {
 		if s, ok := step.(S); ok {
 			return of(s)
 		}
@@ -712,10 +713,10 @@ func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
 // A worker call resumes the session, but a repair that puts the task at another
 // step gives that step's own prompt: the session hasn't had it.
 func TestDriverGivesARepairedStepItsOwnPrompt(t *testing.T) {
-	swapReading(t, func(s worker.AddressingSecurity) reading { // its own reading is still to come
+	f := newTestCrew(t, "git")
+	swapReading(f, func(s worker.AddressingSecurity) reading { // its own reading is still to come
 		return readAs(func(r worker.SecurityAddressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
 	})
-	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.AddressingObserver{})
 	a := watched(t, agenttest.Returns(asks), agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil {
@@ -762,7 +763,7 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 	answerOpen(t, task, "I set it.")
 	answered := len(recordsAfter(t, task, 0))
 	// The task has no PR, so its hand-over leads to a step the driver stops at here.
-	swapReading(t, func(worker.OpeningPR) reading { return nil })
+	swapReading(f, func(worker.OpeningPR) reading { return nil })
 	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step opening-pr yet") {
 		t.Errorf("once it's answered, the driver says %v, want it to hand over, and stop at opening-pr", err)
 	}
@@ -1005,20 +1006,20 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // whole prompt.
 func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
 	gathering := worker.GatheringEvidence{}
+	f := newTestCrew(t, "git")
 	// The steps' own readings need a conflict on the branch, a review of it, and a brief
 	// with criteria and evidence.
-	swapReading(t, func(s worker.Resolving) reading {
+	swapReading(f, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
 			return stepMove{moveResolvedAfterReview, s.ResolvedAfterReview(r)}
 		})
 	})
-	swapReading(t, func(s worker.JudgingResolution) reading {
+	swapReading(f, func(s worker.JudgingResolution) reading {
 		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{moveNoReview, s.NoReview(r)} })
 	})
-	swapReading(t, func(s worker.GatheringEvidence) reading {
+	swapReading(f, func(s worker.GatheringEvidence) reading {
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeld", s.AllHeld(r)} })
 	})
-	f := newTestCrew(t, "git")
 	task := f.taskAt(t, gathering)
 	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")

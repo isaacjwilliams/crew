@@ -149,7 +149,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			return watched(t)
 		}},
 		"a call that moved": {worker.ProposingSplit{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
-			uncheckedSplits(t)
+			f.uncheckedSplits()
 			made := wt.commit("the call's", "a.txt", "a")
 			return watched(t, agenttest.Returns(splitNaming(made)))
 		}},
@@ -165,7 +165,7 @@ func TestDriverPushesTheBranchOnEveryWayOut(t *testing.T) {
 			return a
 		}},
 		"a wait where only gh failed": {worker.OpeningPR{}, func(t *testing.T, f testCrew, wt gitRepo) *watchedAgent {
-			openingPRDoes(t, listsPRs)
+			f.openingPRDoes(listsPRs)
 			f.fakes.gh.Down = true
 			wt.commit("unpushed", "a.txt", "a")
 			return watched(t, agenttest.Returns(prText))
@@ -344,8 +344,8 @@ func TestDriverMovesNoBranchUnderACallAnotherLeft(t *testing.T) {
 // A push origin refuses holds up no move, and goes in drive.log; the next
 // driver pushes once origin takes pushes.
 func TestDriverPushesOnceOriginTakesPushes(t *testing.T) {
-	uncheckedSplits(t)
 	f := newTestCrew(t, "git")
+	f.uncheckedSplits()
 	task := f.taskAt(t, worker.ProposingSplit{})
 	wt := gitRepo{t, task.Worktree()}
 	before := f.originsBranch(t)
@@ -604,8 +604,8 @@ func TestDriverNeverPushesPastSomeoneElsesCommits(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
+			f.uncheckedSplits()
 			task := f.taskAt(t, worker.ProposingSplit{})
 			wt := gitRepo{t, task.Worktree()}
 			wt.commit("ours, pushed", "ours.txt", "ours")
@@ -659,23 +659,21 @@ const prText = `{"result":{"title":"Push on exit","objective":"o","risk":"r","re
 // openingPRDoes gives OpeningPR, in place of its own reading, one whose work with
 // the result is work, and whose move is Opened, into Reviewing. A driver that
 // makes the move then stops there (stopsAtReviewing).
-func openingPRDoes(t *testing.T, work func(driver) error) {
-	t.Helper()
-	swapReading(t, func(s worker.OpeningPR) reading {
+func (f testCrew) openingPRDoes(work func(driver) error) {
+	swapReading(f, func(s worker.OpeningPR) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readAs(func(r worker.PRText) stepMove { return stepMove{"Opened", s.Opened(r)} })(b)
 			got.work = func(d driver, _ CallEnded) error { return work(d) }
 			return got, err
 		}
 	})
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 }
 
 // stopsAtReviewing has a driver run no reviewer: it stops at Reviewing, with
 // cantRunReviewing. It's for a test of how a task comes there.
-func stopsAtReviewing(t *testing.T) {
-	t.Helper()
-	swapReading(t, func(worker.Reviewing) reading { return nil })
+func (f testCrew) stopsAtReviewing() {
+	swapReading(f, func(worker.Reviewing) reading { return nil })
 }
 
 // listsPRs is a step's work that needs GitHub: it asks gh for the branch's PR.
@@ -756,7 +754,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 			wt := gitRepo{t, task.Worktree()}
 			wt.commit("unpushed", "a.txt", "a")
 			from, _ := git(f.Home, "rev-parse", "HEAD")
-			openingPRDoes(t, c.work)
+			f.openingPRDoes(c.work)
 			putRight := c.ready(t, f, wt)
 			a := watched(t, agenttest.Returns(prText))
 
@@ -796,7 +794,7 @@ func TestStepWorkWaitsOnOrigin(t *testing.T) {
 func TestDriverTakesAKeptReturnAfterAStop(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
-	openingPRDoes(t, listsPRs)
+	f.openingPRDoes(listsPRs)
 	a := watched(t, agenttest.Returns(prText))
 	f.fakes.gh.Down = true
 	if err := f.driveWith(task, a); err != nil {

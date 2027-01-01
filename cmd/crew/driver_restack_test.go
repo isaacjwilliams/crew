@@ -14,7 +14,7 @@ import (
 func (f testCrew) followed(t *testing.T, task Task, step worker.Step, moves ...string) *Stepped {
 	t.Helper()
 	// The driver stops at a step that makes a call.
-	swapReading(t, func(worker.Step) reading { return nil })
+	swapReading(f, func(worker.Step) reading { return nil })
 	f.enter(t, task, step)
 	before := len(recordsAfter(t, task, 0))
 	f.driveOn(t, task)

@@ -350,10 +350,9 @@ func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
 
 // afterTheCheck has happens run once, as crew has checked an AddressingReview call's
 // return and before it records the move.
-func afterTheCheck(t *testing.T, happens func()) {
-	t.Helper()
+func (f testCrew) afterTheCheck(t *testing.T, happens func()) {
 	var once sync.Once
-	swapReading(t, func(step worker.AddressingReview) reading {
+	swapReading(f, func(step worker.AddressingReview) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readReviewAddressed(step)(b)
 			check, next := got.stepCheck, got.next
@@ -376,7 +375,7 @@ func afterTheCheck(t *testing.T, happens func()) {
 // nothing of the return, and the next driver refuses it.
 func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
 	f, task, takeBack, fix := fixingADecided(t)
-	afterTheCheck(t, takeBack)
+	f.afterTheCheck(t, takeBack)
 	a := takingTurns(t, fix)
 
 	d, p := f.driverOf(t, task, a)
@@ -396,7 +395,7 @@ func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
 func TestABudgetCutAfterTheCheckCounts(t *testing.T) {
 	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"})
 	f.setting(t, "AUTO_REVIEWS=2")
-	afterTheCheck(t, func() { f.setting(t, "AUTO_REVIEWS=1") })
+	f.afterTheCheck(t, func() { f.setting(t, "AUTO_REVIEWS=1") })
 	a := takingTurns(t, func() string {
 		return returning(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Fix 1", "fix-1.go", "package a\n")))))
 	})
@@ -677,7 +676,7 @@ func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
 func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
 	f, task, wt := addressingTask(t, nil, everyKind[0])
 	nothingLeftRunning(t)
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	before := len(recordsAfter(t, task, 0))
 	a := takingTurns(t, func() string {
 		return returning(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Expire the cache", "cache.go", "package a\n")))))

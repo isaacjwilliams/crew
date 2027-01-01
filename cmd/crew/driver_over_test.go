@@ -30,9 +30,9 @@ func movesTo(next stepMove) func(driver) (stepMove, []Payload, error) {
 
 // dropsReturns gives every step a reading whose work fails the test, for calls
 // whose returns are to be dropped.
-func dropsReturns(t *testing.T) {
+func (f testCrew) dropsReturns(t *testing.T) {
 	t.Helper()
-	swapReading(t, func(worker.Step) reading {
+	swapReading(f, func(worker.Step) reading {
 		return func(json.RawMessage) (returned, error) {
 			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(driver, CallEnded) error {
 				t.Error("the driver did the work of a return it should drop")
@@ -77,7 +77,7 @@ func TestDriverEndsTheCallOfATaskThatsOver(t *testing.T) {
 			f := newTestCrew(t, "git")
 			allowGroups(t)
 			watchSoon(t)
-			dropsReturns(t)
+			f.dropsReturns(t)
 			task := f.taskAt(t, c.step)
 			outcome := agenttest.Holds()
 			if c.returns != "" {
@@ -156,7 +156,7 @@ func TestDriverMakesTheLastMoveOfATaskWithNoCallRunning(t *testing.T) {
 	}
 	keptReturn := func(t *testing.T, f testCrew) Task {
 		task := f.taskAt(t, worker.OpeningPR{})
-		openingPRDoes(t, listsPRs)
+		f.openingPRDoes(listsPRs)
 		f.fakes.gh.Down = true
 		if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err != nil {
 			t.Fatal(err)
@@ -277,7 +277,7 @@ func TestDriverMakesNoOtherMoveForATaskThatsJustOver(t *testing.T) {
 			task := f.taskAt(t, c.step)
 			a := watched(t, agenttest.Returns(c.result))
 			a.during = func() { runInGroup(t, a.started[0].Group) }
-			swapReading(t, func(worker.Step) reading {
+			swapReading(f, func(worker.Step) reading {
 				return func(json.RawMessage) (returned, error) {
 					return c.take(func() { end(t, task, Abandoned) }), nil
 				}
@@ -319,22 +319,22 @@ func TestDriverPushesNoBranchOnceItsTaskIsOver(t *testing.T) {
 	for name, c := range map[string]struct {
 		step  worker.Step
 		agent *watchedAgent
-		merge func(t *testing.T, a *watchedAgent, merge func()) // has merge run at its time
+		merge func(f testCrew, a *watchedAgent, merge func()) // has merge run at its time
 	}{
 		"with no call": {worker.Observing{}, watched(t),
-			func(_ *testing.T, _ *watchedAgent, merge func()) { merge() }},
+			func(_ testCrew, _ *watchedAgent, merge func()) { merge() }},
 		"while its call ran": {worker.Observing{}, watched(t, agenttest.Returns(foundOne)),
-			func(_ *testing.T, a *watchedAgent, merge func()) { a.during = merge }},
+			func(_ testCrew, a *watchedAgent, merge func()) { a.during = merge }},
 		"while crew did its return's work": {worker.OpeningPR{}, watched(t, agenttest.Returns(prText)),
-			func(t *testing.T, _ *watchedAgent, merge func()) {
-				openingPRDoes(t, func(d driver) error { merge(); return d.branchOnOrigin() })
+			func(f testCrew, _ *watchedAgent, merge func()) {
+				f.openingPRDoes(func(d driver) error { merge(); return d.branchOnOrigin() })
 			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			nothingLeftRunning(t)
 			task := f.taskAt(t, c.step)
-			c.merge(t, c.agent, func() {
+			c.merge(f, c.agent, func() {
 				gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a")
 				runIn(t, f.origin, "git", "branch", "-q", "-D", testBranch)
 				end(t, task, Merged)
@@ -417,7 +417,7 @@ func TestDriverCarriesOnWithAStepAbandonedAndTakenBack(t *testing.T) {
 	allowGroups(t)
 	task := f.taskAt(t, worker.Observing{})
 	var once sync.Once
-	swapReading(t, func(worker.Step) reading {
+	swapReading(f, func(worker.Step) reading {
 		return func(json.RawMessage) (returned, error) {
 			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})}), work: func(d driver, _ CallEnded) (err error) {
 				once.Do(func() {
@@ -442,7 +442,7 @@ func TestDriverTakesAReturnOnceTheAbandonIsTakenBack(t *testing.T) {
 	f := newTestCrew(t, "git")
 	allowGroups(t)
 	task := f.taskAt(t, worker.Observing{})
-	swapReading(t, func(worker.Step) reading {
+	swapReading(f, func(worker.Step) reading {
 		return func(json.RawMessage) (returned, error) {
 			return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})})}, nil
 		}
@@ -472,7 +472,7 @@ func TestDriverCutsACallShortForAnAbandonTakenBackAsItEnds(t *testing.T) {
 			watchSoon(t)
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, agenttest.Holds(), agenttest.Returns(foundNone))
-			swapReading(t, func(worker.Step) reading {
+			swapReading(f, func(worker.Step) reading {
 				return func(json.RawMessage) (returned, error) {
 					return returned{next: movesTo(stepMove{"Stop", worker.Stop(worker.Observing{})})}, nil
 				}

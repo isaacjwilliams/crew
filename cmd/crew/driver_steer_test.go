@@ -520,9 +520,8 @@ func TestAStopHoldsTheTaskUntilARelease(t *testing.T) {
 
 // observingLeavesWork has what an observer's call returns take work of crew's before
 // the task moves on to Exhaling.
-func observingLeavesWork(t *testing.T, work func() error) {
-	t.Helper()
-	swapReading(t, func(worker.Observing) reading {
+func (f testCrew) observingLeavesWork(work func() error) {
+	swapReading(f, func(worker.Observing) reading {
 		return func(json.RawMessage) (returned, error) {
 			return returned{
 				next: movesTo(stepMove{"Nothing", worker.Exhaling{}}),
@@ -538,7 +537,7 @@ func TestAStopDuringCrewsWorkHoldsTheNextCall(t *testing.T) {
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(foundNone))
 	var stop func() string
-	observingLeavesWork(t, func() error {
+	f.observingLeavesWork(func() error {
 		stop = f.orders(t, task, doStop)
 		return nil
 	})
@@ -589,7 +588,7 @@ func TestAStopRefusedAsADriverExitsRunsNothingAgain(t *testing.T) {
 	step := worker.Observing{}
 	task := f.taskAt(t, step)
 	tries := 0
-	observingLeavesWork(t, func() error {
+	f.observingLeavesWork(func() error {
 		if tries++; tries == 1 {
 			gitRepo{t, task.Worktree()}.commit("unpushed", "a.txt", "a") // for the last push
 		}
@@ -744,7 +743,7 @@ func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, worker.Observing{})
 			var refused error = originWait("pushes are paused")
-			observingLeavesWork(t, func() error {
+			f.observingLeavesWork(func() error {
 				if refused != nil {
 					during(f, task)
 				}
@@ -943,7 +942,7 @@ func TestAStopTakesTheReturnOfACallThatWasDone(t *testing.T) {
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome)
 			if c.work != nil {
-				observingLeavesWork(t, func() error { return c.work })
+				f.observingLeavesWork(func() error { return c.work })
 			}
 			f.leaveAReturnedCall(t, task, a, false)
 			wantSaid(t, f.steerNow(task, a, doStop), c.reply(task)+endedLeft(t, task))

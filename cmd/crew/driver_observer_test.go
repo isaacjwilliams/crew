@@ -117,7 +117,7 @@ func TestObserversLeftoversEndBeforeItsCopyGoes(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	a := takingTurns(t, replies(foundOne))
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	var ended []string
 	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) {
 		if exists(observersCopy(task)) {

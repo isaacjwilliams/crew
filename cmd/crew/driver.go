@@ -328,7 +328,7 @@ func (d driver) workOn(p taskPlace) error {
 // callOf is step as one that makes a call, and how crew reads what it returns.
 func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 	caller, calls := step.(worker.Caller)
-	read := readingOf(step)
+	read := d.readingFor(step)
 	if !calls || read == nil {
 		return nil, nil, fail("crew can't run %s's step %s yet", d.task.ID(), step.Name())
 	}

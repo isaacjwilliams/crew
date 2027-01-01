@@ -692,9 +692,8 @@ func splitNaming(commits ...string) string {
 
 // uncheckedSplits has the driver take any split plan, asking nothing, so a test
 // sees only what it does with every return that names commits.
-func uncheckedSplits(t *testing.T) {
-	t.Helper()
-	swapReading(t, func(s worker.ProposingSplit) reading {
+func (f testCrew) uncheckedSplits() {
+	swapReading(f, func(s worker.ProposingSplit) reading {
 		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r, "unasked")} })
 	})
 }
@@ -788,8 +787,8 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
+			f.uncheckedSplits()
 			task := f.taskAt(t, c.step)
 			ret, why := c.ready(gitRepo{t, task.Worktree()})
 			f.wantRefused(t, task, c.step, agenttest.Returns(ret), strings.Join(why, "\n"))
@@ -863,8 +862,8 @@ func TestDriverTakesWorkOriginLacks(t *testing.T) {
 		"origin out of reach":      cutOff,
 	} {
 		t.Run(name, func(t *testing.T) {
-			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
+			f.uncheckedSplits()
 			task := f.taskAt(t, worker.ProposingSplit{})
 			wt := gitRepo{t, task.Worktree()}
 			unpushed := wt.commit("unpushed")
@@ -1351,10 +1350,10 @@ func TestDriverCarriesOnWhenItCantPutTheRecordsBack(t *testing.T) {
 
 // The driver records no move its step doesn't have, though another step does.
 func TestDriverRefusesAnotherStepsMove(t *testing.T) {
-	swapReading(t, func(worker.Observing) reading {
+	f := newTestCrew(t, "git")
+	swapReading(f, func(worker.Observing) reading {
 		return readAs(func(worker.Observed) stepMove { return stepMove{"Clean", worker.HandingOver{}} })
 	})
-	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	err := f.driveWith(task, watched(t, agenttest.Returns(foundNone)))
 	if want := `couldn't record the move from observing: step observing has no move named "Clean"`; err == nil || !strings.HasSuffix(err.Error(), want) {
@@ -1523,8 +1522,8 @@ func TestReadingOfASecurityReview(t *testing.T) {
 }
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
-	swapReading(t, func(worker.Observing) reading { return nil })
 	f := newTestCrew(t, "git")
+	swapReading(f, func(worker.Observing) reading { return nil })
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t)
 	err := f.driveWith(task, a)

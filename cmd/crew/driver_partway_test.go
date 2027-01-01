@@ -527,7 +527,7 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 			}
 			callGroupRunning = func(proc.Group) ([]int, error) { stopAfter("look"); return nil, nil }
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { stopAfter("end"); return nil, nil }
-			openingPRDoes(t, func(driver) error { stopAfter("work"); return nil })
+			f.openingPRDoes(func(driver) error { stopAfter("work"); return nil })
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(prText))
 			f.leaveACall(t, task, a, func() { <-a.exited })

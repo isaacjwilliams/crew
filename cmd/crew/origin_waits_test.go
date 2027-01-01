@@ -63,7 +63,7 @@ func waitsToHandOver(t *testing.T) (f testCrew, task Task, since time.Time) {
 func TestARowSaysWhatItsStepWaitsOn(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
-	openingPRDoes(t, func(d driver) error {
+	f.openingPRDoes(func(d driver) error {
 		return cmp.Or(d.branchOnOrigin(), d.evidenceOnOrigin(), listsPRs(d))
 	})
 	wt := gitRepo{t, task.Worktree()}
@@ -193,7 +193,7 @@ func TestARowDoesntCallAFaultHereAWait(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
 	var fails error = gitHubWait("error connecting to api.github.com")
-	openingPRDoes(t, func(driver) error { return fails })
+	f.openingPRDoes(func(driver) error { return fails })
 	a := watched(t, agenttest.Returns(prText))
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)

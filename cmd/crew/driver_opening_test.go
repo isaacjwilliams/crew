@@ -121,7 +121,7 @@ func TestDriverOpensThePRInTheReposOwnShape(t *testing.T) {
 func TestAnOpenedPRGoesToItsFirstReview(t *testing.T) {
 	f, task := openingTask(t)
 	f.set(t, task, "auto_review", "")
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	if err := f.driveWith(task, watched(t, agenttest.Returns(prText))); err == nil || err.Error() != cantRunReviewing {
 		t.Errorf("the driver = %v, want %s", err, cantRunReviewing)
 	}
@@ -156,7 +156,7 @@ func openingStacked(t *testing.T) (testCrew, Task) {
 	t.Helper()
 	f, task, _ := handedOverOnAParent(t)
 	nothingLeftRunning(t)
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	f.fakes.gh.PRs = nil
 	f.set(t, task, "pr", "", "pr_base", "", "pr_state", "", "status", "working", "auto_review", "")
 	return f, f.enter(t, task, worker.OpeningPR{})
@@ -686,7 +686,7 @@ func TestGithubRefused(t *testing.T) {
 // about the branch as it was. The next one's text opens the PR.
 func TestATextWrittenOverACommitIsRefused(t *testing.T) {
 	f, task := openingTask(t)
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	f.set(t, task, "auto_review", "")
 	a := watched(t, agenttest.Returns(prText), agenttest.Returns(prText))
 	a.starting = func(agent.Spec) error {

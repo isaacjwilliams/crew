@@ -120,11 +120,19 @@ func (got returned) do(d driver, step worker.Caller, ended CallEnded) (returned,
 // A reading decodes a step's return, or says why it isn't one.
 type reading func(json.RawMessage) (returned, error)
 
+// readingFor is readingOf(step), unless a test has swapped it, to stop at a step or to
+// choose its move.
+func (c *Crew) readingFor(step worker.Step) reading {
+	if c.swappedReading != nil {
+		return c.swappedReading(step)
+	}
+	return readingOf(step)
+}
+
 // readingOf is how the driver reads what step's call returns, or nil for a
 // step it can't run yet. Each step is added here with its own checks, the
-// records its result becomes and its prompt (stepPrompt). Tests swap it, to stop
-// at a step or to choose its move.
-var readingOf = func(step worker.Step) reading {
+// records its result becomes and its prompt (stepPrompt).
+func readingOf(step worker.Step) reading {
 	switch s := step.(type) {
 	case worker.Implementing:
 		return readChecked(func(r worker.Implemented) stepMove { return stepMove{"Implemented", s.Implemented(r)} }, checkImplemented)

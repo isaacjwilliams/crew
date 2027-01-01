@@ -312,7 +312,7 @@ func TestARestingTaskThatMovedHereGetsItsWorktreeWithItsNextMove(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task := c.task(t)
-			swapReading(t, func(worker.Step) reading { return nil }) // the driver stops at a step that makes a call
+			swapReading(f, func(worker.Step) reading { return nil }) // the driver stops at a step that makes a call
 			f.movesHere(t, task)
 			before := len(recordsAfter(t, task, 0))
 

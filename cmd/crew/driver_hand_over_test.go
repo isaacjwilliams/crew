@@ -17,7 +17,7 @@ import (
 // driver can run no step's call, so it stops at the one the hand-over led to.
 func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
 	t.Helper()
-	swapReading(t, func(worker.Step) reading { return nil })
+	swapReading(f, func(worker.Step) reading { return nil })
 
 	f.enter(t, task, worker.HandingOver{})
 	before := len(recordsAfter(t, task, 0))
@@ -721,10 +721,10 @@ func TestARefusedHandOverIsAskedAboutAfterAStop(t *testing.T) {
 // what crew refused the hand-over for, and the lead's answer once there's one.
 func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
 	step := worker.GatheringEvidence{}
-	swapReading(t, func(s worker.GatheringEvidence) reading { // its own would refuse to leave the evidence out
+	f, task, _ := prTask(t)
+	swapReading(f, func(s worker.GatheringEvidence) reading { // its own would refuse to leave the evidence out
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeldNoPR", s.AllHeldNoPR(r)} })
 	})
-	f, task, _ := prTask(t)
 	f.enter(t, task, step)
 	gathered := try{outcome: agenttest.Returns(`{"result":{"evidence":[]}}`)} // and records nothing, so each hand-over is refused
 	asks := try{outcome: agenttest.Returns(asks)}

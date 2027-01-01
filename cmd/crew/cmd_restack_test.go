@@ -135,7 +135,7 @@ func TestRestackLeavesWhatTheTicksDriverLeaves(t *testing.T) {
 // PR and the sessions crew started.
 func (f testCrew) whatADriverLeaves(t *testing.T, task Task) string {
 	t.Helper()
-	swapReading(t, func(worker.Step) reading { return nil })
+	swapReading(f, func(worker.Step) reading { return nil })
 	before := len(recordsAfter(t, task, 0))
 	f.driveOn(t, task)
 	var left []string

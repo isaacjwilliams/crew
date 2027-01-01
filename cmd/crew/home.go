@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // The ledger: what crew and the agents write in the home. The rest of the home is
@@ -60,6 +62,8 @@ type Crew struct {
 	// its warnings for the caller.
 	inProcess bool
 	warnings  []string
+
+	swappedReading func(worker.Step) reading // in place of readingOf, in a test (readingFor)
 }
 
 func newCrew() (*Crew, error) {
