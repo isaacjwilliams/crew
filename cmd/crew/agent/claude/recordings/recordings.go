@@ -91,6 +91,25 @@ func Every(t *testing.T, pattern string) map[string][]Call {
 	return all
 }
 
+// CheckPublic fails t for each recording that matches pattern and holds what
+// public takes out of a call's output: the account's usage and details, and the
+// UID in Claude Code's temp directory. Each package that keeps recordings has a
+// test that calls it.
+func CheckPublic(t *testing.T, pattern string) {
+	t.Helper()
+	for dir, recorded := range Every(t, pattern) {
+		for i, r := range recorded {
+			output, err := os.ReadFile(r.Output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept, err := public(output); err != nil || !bytes.Equal(kept, output) {
+				t.Errorf("%s call %d's output holds what public takes out: %v", dir, i+1, err)
+			}
+		}
+	}
+}
+
 // Make makes the recording in dir, in place of what it held: makeCalls makes the
 // case's calls in a scratch directory, and what they were sent and gave back is
 // written to dir (write). It writes nothing when makeCalls fails.

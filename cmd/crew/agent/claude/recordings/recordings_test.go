@@ -1,14 +1,13 @@
 package recordings
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 // claudeRecordings are agent/claude's, from this package's directory. The tests
-// here check only those: another package's recordings have to be added to them.
+// here that need real recordings use those.
 const claudeRecordings = "../testdata/*"
 
 func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
@@ -34,22 +33,6 @@ func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
 	})
 	if read {
 		t.Error("read every recording under -record")
-	}
-}
-
-// No recording holds what public takes out of a call's output: the account's
-// usage and details, and the UID in Claude Code's temp directory.
-func TestRecordingsArePublic(t *testing.T) {
-	for dir, recorded := range Every(t, claudeRecordings) {
-		for i, r := range recorded {
-			output, err := os.ReadFile(r.Output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if kept, err := public(output); err != nil || !bytes.Equal(kept, output) {
-				t.Errorf("%s call %d's output holds what public takes out: %v", dir, i+1, err)
-			}
-		}
 	}
 }
 

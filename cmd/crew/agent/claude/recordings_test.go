@@ -132,6 +132,10 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 	}
 }
 
+func TestRecordingsArePublic(t *testing.T) {
+	recordings.CheckPublic(t, "testdata/*")
+}
+
 // The tests from here on check what Claude Code itself writes, and what crew
 // reads from it. They leave out what a replayed check of the agent Contract
 // already asserts (contract_test.go): that a resume remembers what its session
