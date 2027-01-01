@@ -179,6 +179,26 @@ func recordSteps(t *testing.T) func() []string {
 	}
 }
 
+// A test on the fakes finds none of the tools they stand in for, and a home and a
+// Claude Code directory with nothing of the user's in them.
+func TestATestOnTheFakesIsCutOffFromTheMachine(t *testing.T) {
+	newTestCrew(t, "git")
+	for _, tool := range fakedTools {
+		if filepath.IsAbs(tool) {
+			continue // crew runs it by its path, so PATH can't hide it
+		}
+		if path, err := exec.LookPath(tool); err == nil {
+			t.Errorf("%s is on PATH, at %s", tool, path)
+		}
+	}
+	for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR"} {
+		files, err := os.ReadDir(os.Getenv(name))
+		if err != nil || len(files) > 0 {
+			t.Errorf("%s holds %v (%v), want an empty directory", name, files, err)
+		}
+	}
+}
+
 func TestParseText(t *testing.T) {
 	var why string
 	flags := func() map[string]*string { why = ""; return map[string]*string{"--why": &why} }
