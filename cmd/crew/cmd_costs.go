@@ -55,16 +55,43 @@ var (
 // kept for five minutes costs 1.25 times input, and one kept for an hour twice.
 type rate struct{ input, output, cacheRead float64 }
 
-// apiRates are Anthropic's API prices on the date ratesDate. A model missing
-// here is reported unpriced, which is the sign to add it.
-var apiRates = map[string]rate{
-	"claude-opus-5-5":   {4, 20, 0.20},
-	"claude-sonnet-5-5": {2, 10, 0.10},
-	"claude-haiku-5-5":  {0.10, 0.50, 0.01},
-	"claude-fable-5-2":  {8, 40, 0.20},
+// modelRates is what a model charges: its usual rate, and for a model that
+// charges more for a long prompt, the rate of a message whose prompt is over
+// longPrompt tokens.
+type modelRates struct {
+	usual rate
+	long  *rate
 }
 
-const ratesDate = "2026-11-03"
+// apiRates are Anthropic's API prices on the date ratesDate, from
+// https://platform.claude.com/docs/en/about-claude/pricing. A model missing
+// here is reported unpriced, which is the sign to add it.
+var apiRates = map[string]modelRates{
+	"claude-opus-5-6":   {usual: rate{4, 20, 0.20}},
+	"claude-opus-5-5":   {usual: rate{4, 20, 0.20}},
+	"claude-opus-4-8":   {usual: rate{5, 25, 0.50}},
+	"claude-sonnet-5-6": {usual: rate{2, 10, 0.10}},
+	"claude-sonnet-5-5": {usual: rate{2, 10, 0.10}},
+	"claude-haiku-5-5":  {usual: rate{0.10, 0.50, 0.01}, long: &rate{0.50, 2.50, 0.05}},
+	"claude-fable-5-2":  {usual: rate{8, 40, 0.20}},
+}
+
+const (
+	longPrompt = 100_000
+	ratesDate  = "2026-12-31"
+)
+
+// rateOf is the price of a message with usage u from the model. ok is false
+// when there's none for the model.
+func rateOf(model string, u claudeUsage) (r rate, ok bool) {
+	m, ok := apiRates[model]
+	if m.long != nil && u.prompt() > longPrompt {
+		return *m.long, true
+	}
+	return m.usual, ok
+}
+
+func (r rate) String() string { return fmt.Sprintf("%g, %g, %g", r.input, r.output, r.cacheRead) }
 
 // dollars is what usage u cost at rate r.
 func (r rate) dollars(u claudeUsage) float64 {
@@ -566,8 +593,8 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 			// Another project's spend is ignored. Only spend that's no
 			// project's is reported, as left out.
 			if c.project == "" {
-				if rt, ok := apiRates[c.model]; ok {
-					r.noProject += rt.dollars(c.usage)
+				if cost, ok := r.price(c); ok {
+					r.noProject += cost
 				} else {
 					r.noProjectUnpriced[c.model] += c.usage.total()
 				}
@@ -617,7 +644,7 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 // price is what a message cost, at its model's rate, which the report then
 // lists. ok is false when there's no rate for the model.
 func (r *costReport) price(c *charge) (cost float64, ok bool) {
-	rt, ok := apiRates[c.model]
+	rt, ok := rateOf(c.model, c.usage)
 	if !ok {
 		return 0, false
 	}
@@ -783,8 +810,11 @@ func (r costReport) print(w io.Writer) {
 	}
 	fmt.Fprintf(w, "\nAnthropic's API rates of %s, in dollars per million tokens of input, output and cache reads:\n", ratesDate)
 	for _, model := range r.rated {
-		rt := apiRates[model]
-		fmt.Fprintf(w, "  %s: %g, %g, %g\n", model, rt.input, rt.output, rt.cacheRead)
+		m := apiRates[model]
+		fmt.Fprintf(w, "  %s: %s\n", model, m.usual)
+		if m.long != nil {
+			fmt.Fprintf(w, "  %s, for a prompt over %s tokens: %s\n", model, thousands(longPrompt), m.long)
+		}
 	}
 	fmt.Fprintln(w, "A cache write costs 1.25 times input when it's kept for five minutes, and twice input for an hour.")
 }

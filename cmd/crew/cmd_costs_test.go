@@ -88,34 +88,51 @@ func TestCostsCountEachMessageInTheRangeOnce(t *testing.T) {
 // Each message is priced at its model's rates, a cache write at its bucket's,
 // and a model there's no rate for is reported with its tokens, not priced.
 func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
-	var u claudeUsage
-	u.Input, u.Output, u.CacheRead, u.CacheWrite = 1_000_000, 1_000_000, 1_000_000, 2_000_000
-	u.CacheWriteKept.OneHour = 1_000_000
-	for model, want := range map[string]float64{
+	var atLimit, long claudeUsage
+	atLimit.Input, atLimit.Output, atLimit.CacheRead, atLimit.CacheWrite = 20_000, 1_000_000, 40_000, 40_000
+	atLimit.CacheWriteKept.OneHour = 20_000
+	overLimit := atLimit
+	overLimit.CacheWrite++
+	long.Input, long.Output, long.CacheRead, long.CacheWrite = 1_000_000, 1_000_000, 1_000_000, 2_000_000
+	long.CacheWriteKept.OneHour = 1_000_000
+	for _, c := range []struct {
+		model string
+		usage claudeUsage
+		want  float64
+	}{
 		// input + output + cache read + 1.25 × input for a 5-minute write + 2 × input for a 1-hour one
-		"claude-opus-5-5":   4 + 20 + 0.2 + 5 + 8,
-		"claude-sonnet-5-5": 2 + 10 + 0.1 + 2.5 + 4,
-		"claude-haiku-5-5":  0.1 + 0.5 + 0.01 + 0.125 + 0.2,
-		"claude-fable-5-2":  8 + 40 + 0.2 + 10 + 16,
+		{"claude-opus-5-6", long, 4 + 20 + 0.2 + 5 + 8},
+		{"claude-opus-5-5", long, 4 + 20 + 0.2 + 5 + 8},
+		{"claude-opus-4-8", long, 5 + 25 + 0.5 + 6.25 + 10},
+		{"claude-sonnet-5-6", long, 2 + 10 + 0.1 + 2.5 + 4},
+		{"claude-sonnet-5-5", long, 2 + 10 + 0.1 + 2.5 + 4},
+		{"claude-fable-5-2", long, 8 + 40 + 0.2 + 10 + 16},
+		// Haiku charges more for a prompt over 100,000 tokens, cached ones
+		// included. atLimit's is exactly that many, so it pays the usual price,
+		// and overLimit's is one more.
+		{"claude-haiku-5-5", atLimit, 0.002 + 0.5 + 0.0004 + 0.0025 + 0.004},
+		{"claude-haiku-5-5", overLimit, 0.01 + 2.5 + 0.002 + 0.012500625 + 0.02},
+		{"claude-haiku-5-5", long, 0.5 + 2.5 + 0.05 + 0.625 + 1},
 	} {
-		if got := apiRates[model].dollars(u); fmt.Sprintf("%.4f", got) != fmt.Sprintf("%.4f", want) {
-			t.Errorf("%s: $%v; want $%v", model, got, want)
+		r, _ := rateOf(c.model, c.usage)
+		if got := r.dollars(c.usage); fmt.Sprintf("%.5f", got) != fmt.Sprintf("%.5f", c.want) {
+			t.Errorf("%s, %s: $%v; want $%v", c.model, c.usage, got, c.want)
 		}
 	}
 
 	at := costsDay(t, "2026-11-18 10:00")
 	charges := []*charge{
-		{owner{step: stepLead}, &message{"claude-opus-5-5", at, u}},
-		{owner{step: stepLead}, &message{"claude-haiku-5-5", at, u}},
-		{owner{step: stepLead}, &message{"claude-mystery-1", at, u}},
+		{owner{step: stepLead}, &message{"claude-opus-5-5", at, long}},
+		{owner{step: stepLead}, &message{"claude-haiku-5-5", at, long}},
+		{owner{step: stepLead}, &message{"claude-mystery-1", at, long}},
 	}
 	r := costs(t, transcripts{charges: charges}, nil, nil, costsDay(t, "2026-11-16 00:00"), costsDay(t, "2026-11-22 00:00"))
 	var out strings.Builder
 	r.print(&out)
 	for _, want := range []string{
-		"Lead sessions    $38   100%",
+		"Lead sessions    $42   100%",
 		"Not priced, as there's no rate for it: claude-mystery-1, 5,000,000 tokens.",
-		"  claude-haiku-5-5: 0.1, 0.5, 0.01\n  claude-opus-5-5: 4, 20, 0.2\nA cache write",
+		"  claude-haiku-5-5: 0.1, 0.5, 0.01\n  claude-haiku-5-5, for a prompt over 100,000 tokens: 0.5, 2.5, 0.05\n  claude-opus-5-5: 4, 20, 0.2\nA cache write",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report doesn't say %q:\n%s", want, out.String())
@@ -301,12 +318,26 @@ func TestCostsSayFromWhenTheTranscriptsAreComplete(t *testing.T) {
 }
 
 // finishedTask is a task that was created and merged at the local times given,
-// as "YYYY-MM-DD HH:MM", its merge recorded by crew.
+// as "YYYY-MM-DD HH:MM", with the records a task on the machine has of it.
 func finishedTask(t *testing.T, id, created, merged string) Task {
 	t.Helper()
 	task := taskFile(t, id, "---\nstatus: merged\ncreated: "+costsDay(t, created).Format(time.RFC3339)+"\n---\n## Log\n")
-	recordStatus(t, task, Merged, costsDay(t, merged))
+	ranOnTheMachine(t, task, costsDay(t, created), costsDay(t, merged))
 	return task
+}
+
+// ranOnTheMachine gives a task the records the machine leaves of one that was
+// created and merged at those times: the lead's draft and ready, its dispatch
+// to its first step, the merge crew sync saw, and the driver's last move. With
+// a step on record, finishOf reads its history as it does a real task's.
+func ranOnTheMachine(t *testing.T, task Task, created, merged time.Time) {
+	t.Helper()
+	c := testCrew{}
+	recordStatus(t, task, Draft, created)
+	recordStatus(t, task, Ready, created)
+	c.movedAt(t, task, created, "dispatch", worker.Implementing{})
+	recordStatus(t, task, Merged, merged)
+	c.movedAt(t, task, merged.Add(10*time.Second), "Merged", worker.Delivered{})
 }
 
 // A driven spike finished when it reported. Neither its dismissal nor an abandon
@@ -628,9 +659,10 @@ func TestCostsKeepATaskThatFinishedBeforeAnotherMachineTookOver(t *testing.T) {
 }
 
 // Before crew migrate, costs can't tell when a merged task finished, so it
-// refuses rather than leave the task out unsaid.
+// refuses rather than leave the task out unsaid. The task has no step on record,
+// since a driven one's history is read without the migration.
 func TestCostsRefuseBeforeCrewMigrate(t *testing.T) {
-	task := finishedTask(t, "a", "2026-11-13 10:00", "2026-11-18 12:00")
+	task := taskFile(t, "a", "---\nstatus: merged\n---\n## Log\n")
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +713,7 @@ func costsFixture(t *testing.T) (testCrew, []string) {
 		}
 		writeFile(t, f.Crew, "---\nstatus: merged\ncreated: "+at("2026-11-10 08:00").Format(time.RFC3339)+"\n---\n## Log\n",
 			"projects", project, "tasks", task+".md")
-		recordStatus(t, Task{Doc{Path: f.path("projects", project, "tasks", task+".md")}}, Merged, at("2026-11-18 12:00"))
+		ranOnTheMachine(t, Task{Doc{Path: f.path("projects", project, "tasks", task+".md")}}, at("2026-11-10 08:00"), at("2026-11-18 12:00"))
 	}
 	workers := map[string]float64{"p": 10, "q": 30}
 	for project, task := range map[string]string{"p": "001-a", "q": "001-b"} {
@@ -712,6 +744,25 @@ func costsFixture(t *testing.T) (testCrew, []string) {
 		return nil
 	})
 	return f, []string{"--from", "2026-11-16", "--to", "2026-11-22"}
+}
+
+// The spend that's no task's has a row for each who spent it.
+func TestCostsPrintARowForEachWhoSpentOutsideTasks(t *testing.T) {
+	r := costReport{total: 53, steps: map[string]float64{stepOther: 11, stepGardener: 6,
+		stepGoalLeadAgents: 9, stepGoalLead: 8, stepLeadAgents: 3, stepLead: 16}}
+	var out strings.Builder
+	r.print(&out)
+	want := `
+  Lead sessions                 $16    30%
+  Lead's agents               $3.00   5.7%
+  Goal-lead sessions          $8.00    15%
+  Goal leads' agents          $9.00    17%
+  Gardener                    $6.00    11%
+  Other Claude Code sessions    $11    21%
+`
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("report:\n%s\nwant the rows:%s", out.String(), want)
+	}
 }
 
 // crew costs --project P reports P's spend alone and says how much it left out
@@ -795,7 +846,8 @@ func TestCostsChargeALeadsSpendToTheProjectInItsName(t *testing.T) {
 
 // With a project, costsIn counts what belongs to it and the tasks of it,
 // leaves another project's spend out unmentioned, and totals the spend that's
-// no project's apart from what it counts, with the tokens it couldn't price.
+// no project's apart from what it counts, priced as the rows are, with the
+// tokens it couldn't price.
 func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T) {
 	at := costsDay(t, "2026-11-18 10:00")
 	sent := func(project, task, model string, output int) *charge {
@@ -806,6 +858,8 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 		sent("q", "q/b", "claude-opus-5-5", 1_500_000), // $30, another project's
 		sent("", "", "claude-opus-5-5", 250_000),       // $5, no project's
 		sent("", "", "claude-mystery-1", 4_000),        // no project's, no rate
+		// no project's, $0.50: a long prompt's price
+		{owner{step: stepOther}, &message{"claude-haiku-5-5", at, claudeUsage{Input: 1_000_000}}},
 	}}
 	tasks := map[string]Task{
 		"p/a": finishedTask(t, "a", "2026-11-10 08:00", "2026-11-18 12:00"),
@@ -815,15 +869,20 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.total != 10 || r.noProject != 5 || r.noProjectUnpriced["claude-mystery-1"] != 4_000 || len(r.taskTotals) != 1 {
-		t.Errorf("total %v, left out %v and unpriced %v, %d tasks; want 10, 5, 4000 of claude-mystery-1 and 1",
+	if r.total != 10 || r.noProject != 5.5 || r.noProjectUnpriced["claude-mystery-1"] != 4_000 || len(r.taskTotals) != 1 {
+		t.Errorf("total %v, left out %v and unpriced %v, %d tasks; want 10, 5.5, 4000 of claude-mystery-1 and 1",
 			r.total, r.noProject, r.noProjectUnpriced, len(r.taskTotals))
 	}
 	var out strings.Builder
 	r.print(&out)
-	if want := "$5.00, from leads for every project"; !strings.Contains(out.String(), want) ||
-		!strings.Contains(out.String(), "Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.") {
-		t.Errorf("report:\n%s\nwant it to say %q and how many tokens it couldn't price", out.String(), want)
+	for _, want := range []string{
+		"$5.50, from leads for every project",
+		"Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.",
+		"claude-haiku-5-5, for a prompt over 100,000 tokens:", // listed, though only the spend left out used the model
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report doesn't say %q:\n%s", want, out.String())
+		}
 	}
 }
 
