@@ -190,6 +190,31 @@ type transcriptLine struct {
 	}
 }
 
+// A tool call of the model's: its ID, the tool, and what it was given.
+type toolUse struct {
+	ID, Name string
+	Input    json.RawMessage
+}
+
+// toolUses is the tool calls an assistant line holds.
+func (l transcriptLine) toolUses() []toolUse {
+	if !bytes.Contains(l.Message.Content, []byte(`"tool_use"`)) {
+		return nil // most lines are text or thinking: no need to decode them
+	}
+	var blocks []struct {
+		Type string
+		toolUse
+	}
+	json.Unmarshal(l.Message.Content, &blocks)
+	var uses []toolUse
+	for _, b := range blocks {
+		if b.Type == "tool_use" {
+			uses = append(uses, b.toolUse)
+		}
+	}
+	return uses
+}
+
 // scanLines calls f with each line of the transcript at path that holds want,
 // read, in order, until f returns false. Lines without want aren't read, which
 // keeps a scan quick, and a line that doesn't read is counted rather than

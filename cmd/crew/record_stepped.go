@@ -154,10 +154,16 @@ func stepWords(step worker.Step) string {
 	case worker.AddressingReview:
 		return fmt.Sprintf("addressing review %d", s.Review)
 	}
-	if words, ok := stepNames[step.Name()]; ok {
+	return stepNameWords(step.Name())
+}
+
+// stepNameWords is a step's name as a person reads it, whether or not this crew
+// has the step: "reviewing".
+func stepNameWords(name string) string {
+	if words, ok := stepNames[name]; ok {
 		return words
 	}
-	return strings.ReplaceAll(step.Name(), "-", " ")
+	return strings.ReplaceAll(name, "-", " ")
 }
 
 // stepNote is a note on the step a task in flight is in and how long it has been
