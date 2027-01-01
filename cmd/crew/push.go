@@ -85,10 +85,11 @@ func (c *Crew) commitLedger(msg string) error {
 		return nil
 	}
 	if err := gitOnLedger("commit", "-qm", msg); err != nil {
+		err = errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
 		if now := c.head(); now != "" && now != head {
 			return failedAfterCommit{err}
 		}
-		return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+		return err
 	}
 	c.pushSoon()
 	return nil
