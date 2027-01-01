@@ -20,12 +20,19 @@ const judgedDiffLimit = 400_000
 // given "placeholder" as one, which would tell the user nothing.
 const shortestReason = 20
 
+// What a workChange's diff compares, in a sentence for the judge.
+const (
+	diffOnSameBase    = "The branch is on the same base at A and at B."
+	diffWithBaseMoves = "The branch's base moved between A and B, and the diff holds what the base changed too."
+	diffOfOwnChanges  = "The branch's base moved between A and B. The diff holds only what the branch itself changed, and leaves out what its base did."
+)
+
 // workChange is how a branch's own work changed from one of its commits to a
 // later one.
 type workChange struct {
 	commits string // the later commit's own that the earlier one lacks, one a line
 	diff    string
-	diffIs  string // what diff compares, in a sentence for the judge
+	diffIs  string // what diff compares: one of the sentences above
 }
 
 // changeSince is how the branch's own work changed from then to w.
@@ -40,12 +47,12 @@ func (w branchWork) changeSince(repo string, then branchWork) (workChange, error
 	if err != nil {
 		return workChange{}, err
 	}
-	from, diffIs := replayed.tree, "The branch is on the same base at A and at B."
+	from, diffIs := replayed.tree, diffOnSameBase
 	switch {
 	case replayed.conflicted:
-		from, diffIs = then.tip, "The branch's base moved between A and B, and the diff holds what the base changed too."
+		from, diffIs = then.tip, diffWithBaseMoves
 	case then.since != w.since:
-		diffIs = "The branch's base moved between A and B. The diff holds only what the branch itself changed, and leaves out what its base did."
+		diffIs = diffOfOwnChanges
 	}
 	diff, err := git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", from, w.tip)
 	if err != nil {

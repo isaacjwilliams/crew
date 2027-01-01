@@ -257,7 +257,7 @@ func (jc judgeCase) judge(t *testing.T, remake bool) error {
 	var keep bool
 	var reason string
 	err := askRecorded(t, dir, func(c *Crew) (err error) {
-		change := workChange{commits: jc.commits, diff: jc.diff, diffIs: "The branch is on the same base at A and at B."}
+		change := workChange{commits: jc.commits, diff: jc.diff, diffIs: diffOnSameBase}
 		keep, reason, err = c.judgeEvidence(context.Background(), jc.criterion, jc.evidence, change)
 		return err
 	}, remake)
