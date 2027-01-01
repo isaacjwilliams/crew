@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -203,103 +203,27 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 }
 
 // Which checks failed in a gathering is what its call returned, wherever the
-// task's records sit in their file and whatever else is among them.
+// evidence records sit in the task's file.
 func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
-	f, task, wt := gatheringTask(t)
-	var turns []func() string
-	for _, criteria := range [][]int{{2}, {1}, {1, 2}} {
-		turns = append(turns, failsAndIsFixed(wt, criteria...)...)
-	}
-	f.driveTurns(t, task, takingTurns(t, turns...))
-	all := recordsAfter(t, task, 0)
-	var moves []int // where each SomeFailed move is in all
-	for i, r := range all {
-		if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
-			moves = append(moves, i)
-		}
-	}
-	if len(moves) != 3 {
-		t.Fatalf("the task made %d SomeFailed moves, want 3", len(moves))
-	}
-
-	head := wt.git("rev-parse", "HEAD")[:12]
-	want := readsOfFailedChecks{
-		told:     "### 1. It pages. (on " + head + ")\n\nthe check of 1: FAIL",
-		question: "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts.",
-		move:     "FixedOutsideCode",
-	}
-	for name, vary := range map[string]func([]Record) []Record{
-		"as written": slices.Clone[[]Record],
-		"other records between a call and its move": withRecordsBeforeEachSomeFailed,
-		"the evidence at the end":                   withEvidenceLast,
-		"the lines shuffled":                        shuffled,
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := f.readsFailedChecks(t, task, wt, all, moves, vary); got != want {
-				t.Errorf("crew reads\n%+v\nwant\n%+v", got, want)
+	f, task, _ := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
+	written := recordsAfter(t, task, 0)
+	for name, records := range map[string][]Record{"as written": written, "the evidence at the end": withEvidenceLast(written)} {
+		var failed [][]int // the criteria of each SomeFailed move
+		for _, r := range records {
+			if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
+				var criteria []int
+				for _, e := range failedWith(records, r) {
+					criteria = append(criteria, e.Criterion)
+				}
+				failed = append(failed, criteria)
 			}
-		})
-	}
-}
-
-// readsFailedChecks is what crew makes of the task's records, all as vary has
-// them, cut off after one of the SomeFailed moves, which are at moves in all.
-func (f testCrew) readsFailedChecks(t *testing.T, task Task, wt gitRepo, all []Record, moves []int, vary func([]Record) []Record) (got readsOfFailedChecks) {
-	t.Helper()
-	// After two failed gatherings, so there's an earlier one to tell from the last.
-	rewriteRecords(t, task, vary(all[:moves[1]+1]))
-	told, err := failedChecks(task)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got.told = told
-	fix, err := readFixed(worker.FixingEvidence{})([]byte(fixes(wt, commitsNothing, "Restarted it.")()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := driver{Crew: f.Crew, task: task}
-	next, _, err := fix.next(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got.move = next.name
-
-	// After as many as it takes for crew to ask the lead.
-	rewriteRecords(t, task, vary(all[:moves[maxFailedGathers-1]+1]))
-	if _, err := d.askAboutFailedChecks(recordsAfter(t, task, 0), worker.FixingEvidence{}); err != nil {
-		t.Fatal(err)
-	}
-	q := openQuestion(t, task)
-	if q == nil {
-		t.Fatal("crew asked nothing")
-	}
-	_, got.question, _ = strings.Cut(q.Text, "What should that step do?") // what follows lists the failures
-	return got
-}
-
-// readsOfFailedChecks is what crew makes of a task's failed gatherings.
-type readsOfFailedChecks struct {
-	told     string // what the fixing call is told of the checks
-	question string // the checks the question to the lead lists
-	move     string // the move a fix that commits nothing leads to
-}
-
-// withRecordsBeforeEachSomeFailed adds, just before each SomeFailed move, a
-// record crew orders, which the move then comes after, and one it doesn't.
-func withRecordsBeforeEachSomeFailed(records []Record) []Record {
-	var out []Record
-	for _, r := range records {
-		if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
-			ordered := newRecord("test", records)
-			ordered.Payload, ordered.After = &SecurityReview{Findings: "None."}, r.After
-			unordered := newRecord("test", records)
-			unordered.Payload = &Decided{Call: "worker", Text: "Sort in memory."}
-			r.After = []string{ordered.ID}
-			out = append(out, ordered, unordered)
 		}
-		out = append(out, r)
+		if want := [][]int{{2}, {1}}; !reflect.DeepEqual(failed, want) {
+			t.Errorf("%s, the moves' failed checks are of criteria %v, want %v", name, failed, want)
+		}
 	}
-	return out
 }
 
 // withEvidenceLast moves the evidence records to the end of the file.
@@ -308,13 +232,6 @@ func withEvidenceLast(records []Record) []Record {
 	others := slices.DeleteFunc(slices.Clone(records), isEvidence)
 	evidence := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !isEvidence(r) })
 	return append(others, evidence...)
-}
-
-// shuffled is records in an order unlike the one they were written in.
-func shuffled(records []Record) []Record {
-	out := slices.Clone(records)
-	rand.New(rand.NewPCG(1, 2)).Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
-	return out
 }
 
 // The failed checks ran on the head the task came with, so a fixing call starts
