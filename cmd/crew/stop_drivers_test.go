@@ -16,8 +16,9 @@ import (
 )
 
 // whileItRuns has a command run once the agent's first call does, as a process beside
-// the driver's would. The function it returns waits for the command's error. The test
-// fails if the command succeeds while anything of the call still runs.
+// the driver's would, which lets go of the ledger lock as it ends. The function it
+// returns waits for the command's error. The test fails if the command succeeds while
+// anything of the call still runs.
 func (f testCrew) whileItRuns(t *testing.T, a *watchedAgent, command func(*Crew) error) (returned func() error) {
 	t.Helper()
 	done := make(chan error, 1)
@@ -28,6 +29,7 @@ func (f testCrew) whileItRuns(t *testing.T, a *watchedAgent, command func(*Crew)
 			if err == nil {
 				wantNoneRunning(t, a)
 			}
+			beside.unlock() // crew host down ends holding it, for its process's exit to release
 			done <- err
 		}()
 	}
