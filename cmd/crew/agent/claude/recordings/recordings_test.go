@@ -62,3 +62,24 @@ func TestPublicRefusesWhatItCantTakeOut(t *testing.T) {
 		t.Errorf("got %v, want %q", err, want)
 	}
 }
+
+// A recording is public, so one that names the home directory isn't written, and the
+// one it would have taken the place of stays.
+func TestMakeWritesNoRecordingThatNamesTheHomeDirectory(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	old := filepath.Join(dir, "1.json")
+	if err := os.WriteFile(old, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := Make(dir, func(scratch string) ([]Call, error) {
+		output := filepath.Join(scratch, "output")
+		return []Call{{Sent: Sent{Scratch: scratch}, Output: output}}, os.WriteFile(output, []byte("read "+home+"/notes\n"), 0o644)
+	})
+	if want := "1.output names the home directory, " + home; err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
+	}
+	if kept, err := os.ReadFile(old); err != nil || string(kept) != "{}" {
+		t.Errorf("the recording there before holds %q (%v), want it as it was", kept, err)
+	}
+}
