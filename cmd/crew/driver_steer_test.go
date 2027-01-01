@@ -315,7 +315,7 @@ func TestAStoppedTaskStaysStoppedWhenItsDriverDies(t *testing.T) {
 		"before it interrupts the call": func(_ *testing.T, a *watchedAgent, die func()) {
 			a.interrupt = func() error { die(); return nil }
 		},
-		"once the call's processes have ended": func(_ *testing.T, _ *watchedAgent, die func()) {
+		"once the call's processes have ended": func(t *testing.T, _ *watchedAgent, die func()) {
 			onceGroupEnded(t, die)
 		},
 		"once the call's end is on record": func(t *testing.T, _ *watchedAgent, die func()) {
