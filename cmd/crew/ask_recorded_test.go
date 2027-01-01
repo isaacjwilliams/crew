@@ -27,23 +27,23 @@ func askRecorded(t *testing.T, dir string, ask func(c *Crew) error, remake bool)
 	t.Helper()
 	held, stale := recordings.ToJudge(dir)
 	if stale.Why == "" {
-		sent, _ := replayQuestion(t, held[0], ask) // what ask makes of the answer comes once it's current
-		stale.Why = recordings.FirstDifference(held, []recordings.Call{sent})
+		sent, err := replayQuestion(t, held[0], ask)
+		if stale.Why = recordings.FirstDifference(held, []recordings.Call{sent}); stale.Why == "" {
+			return err
+		}
 	}
 	record := func() error { return recordQuestion(t, dir, ask) }
 	held, err := recordings.Current(t, "./cmd/crew", dir, stale, record, remake)
 	if err != nil {
 		return err
 	}
-	if err := ranOnItsModel(held[0]); err != nil {
-		return fmt.Errorf("%s: %w", dir, err)
-	}
 	_, err = replayQuestion(t, held[0], ask)
 	return err
 }
 
 // replayQuestion has ask put its question with held's output as the answer. It
-// returns what crew sent, and ask's error.
+// returns what crew sent, and ask's error, or one that says held ran on another
+// model than crew asked for.
 func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error) (recordings.Call, error) {
 	t.Helper()
 	output, err := os.ReadFile(held.Output)
@@ -57,8 +57,11 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 		t.Fatalf("crew asked %d questions, want 1: %v", len(f.claude.Prints), err)
 	}
 	args := append([]string{"claude"}, f.claude.Prints[0]...)
+	if wrongModel := ranOnItsModel(held); wrongModel != nil {
+		err = fmt.Errorf("%s: %w", held.Output, wrongModel)
+	}
 	return recordings.Call{Sent: recordings.Sent{
-		Session: argument(args, "--session-id"), Scratch: t.TempDir(), Args: args, Stdin: []byte(f.claude.StreamHeard),
+		Session: flagValue(args, "--session-id"), Scratch: t.TempDir(), Args: args, Stdin: []byte(f.claude.StreamHeard),
 	}}, err
 }
 
@@ -71,7 +74,7 @@ func recordQuestion(t *testing.T, dir string, ask func(c *Crew) error) error {
 			return nil, err
 		}
 		return []recordings.Call{{Output: r.output, Sent: recordings.Sent{
-			Session: argument(r.args, "--session-id"), Scratch: scratch, Args: r.args, Stdin: r.stdin.Bytes(),
+			Session: flagValue(r.args, "--session-id"), Scratch: scratch, Args: r.args, Stdin: r.stdin.Bytes(),
 		}}}, nil
 	})
 }
@@ -106,7 +109,7 @@ func ranOnItsModel(held recordings.Call) error {
 	if err != nil {
 		return err
 	}
-	asked := argument(held.Args, "--model")
+	asked := flagValue(held.Args, "--model")
 	for _, l := range lines {
 		for model := range l.ModelUsage {
 			if !strings.Contains(model, asked) {
@@ -116,9 +119,6 @@ func ranOnItsModel(held recordings.Call) error {
 	}
 	return nil
 }
-
-// argument is the value args gives flag.
-func argument(args []string, flag string) string { return args[slices.Index(args, flag)+1] }
 
 // A recording answers only the question it was made with.
 func TestARecordedQuestionFailsOnceCrewAsksAnother(t *testing.T) {
