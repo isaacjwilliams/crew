@@ -40,11 +40,12 @@ type failedAfterCommit struct{ error }
 
 // commitLedger commits the ledger, and nothing else in the home, then starts a
 // push in the background. It's for a caller that can't go on without the commit:
-// its error says why there's none. It commits only when the home is its own
-// repo: in a home inside another repo, it would commit to that one. When git
-// refuses the commit, it unstages the ledger, so a commit made by hand in the
-// home takes nothing crew couldn't commit. Call it with the ledger lock held: no other
-// crew command commits meanwhile, so a HEAD that moves is this commit.
+// its error says why there's none, unless it's a failedAfterCommit, whose commit
+// git made. It commits only when the home is its own repo: in a home inside
+// another repo, it would commit to that one. When git refuses the commit, it
+// unstages the ledger, so a commit made by hand in the home takes nothing crew
+// couldn't commit. Call it with the ledger lock held: no other crew command commits
+// meanwhile, so a HEAD that moves is this commit.
 //
 // Nearly every call has something to commit, and git add names what it stages. So
 // commitLedger asks git whether anything changed only when git add names nothing, or
