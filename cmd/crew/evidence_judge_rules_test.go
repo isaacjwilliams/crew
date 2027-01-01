@@ -22,7 +22,8 @@ type judgeCase struct {
 }
 
 // judgeCases has a case for each rule. All of them are made up, for a shop that
-// doesn't exist.
+// doesn't exist. In each the branch stays on its base, so the judge's decision
+// with either sentence for a base that moved is recorded by none.
 var judgeCases = []judgeCase{{
 	name:      "tested-code-refactored",
 	rule:      "when the diff changes code a named test runs through, even if it looks like a refactor",
@@ -138,6 +139,25 @@ index a90be37..42c6d1e 100644
  
  It prints how many products it added, and how many rows it skipped.` + "`" + `
  
+`,
+}, {
+	name:      "quoted-output-reworded",
+	rule:      "when the diff makes wrong what the evidence says about the behaviour, or an output it quotes",
+	want:      "RERUN",
+	criterion: "A command `shop` doesn't know fails with exit status 2. Check: run one.",
+	evidence:  "Ran `shop frob` on 8a4e0cd. It printed `shop: unknown command \"frob\"` and exited with status 2.",
+	commits:   "2c9f7b5 Reword the message for an unknown command",
+	diff: `diff --git a/cmd/shop/messages.go b/cmd/shop/messages.go
+index 4b1c9d2..a8e03f6 100644
+--- a/cmd/shop/messages.go
++++ b/cmd/shop/messages.go
+@@ -3,5 +3,5 @@ package main
+ const (
+ 	noSuchProduct  = "shop: no product %d"
+-	unknownCommand = "shop: unknown command %q"
++	unknownCommand = "shop: there's no %q command"
+ 	noDatabase     = "shop: can't reach the database"
+ )
 `,
 }, {
 	name:      "users-steps-wrong",
