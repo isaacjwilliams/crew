@@ -165,7 +165,7 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 				c.tickRecords(p, idx, t, news)
 			}
 			c.tickBaseWait(p, idx, t, news)
-			c.tickTemp(p, t, news)
+			c.tickFiles(p, t, news)
 			if !t.Status().Delivered() || listErr != nil {
 				c.tickDriver(p, idx, t)
 			}
@@ -275,9 +275,9 @@ func (c *Crew) tickCleanup(p *Project, t Task, news *tickNews) {
 	}
 }
 
-// tickTemp clears the temporary files of a task that's finished, whether or not its
-// worktree stays. What clear-temp leaves, it tries again next tick.
-func (c *Crew) tickTemp(p *Project, t Task, news *tickNews) {
+// tickFiles clears the temporary files and saved evidence of a task that's finished,
+// whether or not its worktree stays. What clear-files leaves, it tries again next tick.
+func (c *Crew) tickFiles(p *Project, t Task, news *tickNews) {
 	if !t.Status().Finished() {
 		return
 	}
@@ -285,11 +285,11 @@ func (c *Crew) tickTemp(p *Project, t Task, news *tickNews) {
 	if runs, _ := c.driverRuns(t); runs {
 		return
 	}
-	// When crew can't tell, clear-temp runs, and says why.
-	if dirs, err := tempDirsLeft(t); err == nil && len(dirs) == 0 {
+	// When crew can't tell, clear-files runs, and says why.
+	if dirs, err := foldersLeft(t); err == nil && len(dirs) == 0 {
 		return
 	}
-	c.stepOrHoldBack(p, news, "clear-temp", t.Path)
+	c.stepOrHoldBack(p, news, "clear-files", t.Path)
 }
 
 // stepOrHoldBack runs a crew command that leaves what it can't do yet with exitNotYet, and

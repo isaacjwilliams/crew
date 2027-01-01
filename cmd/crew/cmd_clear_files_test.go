@@ -11,16 +11,16 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// tempLeft is what a task's calls left: its two folders, and the processes still running,
+// filesLeft is what a task's calls left: its two folders, and the processes still running,
 // each with a channel that's closed once it has exited.
-type tempLeft struct {
+type filesLeft struct {
 	temp, evidence string
 	running        map[string]<-chan struct{}
 }
 
-// leavesTemp leaves what a task's calls can leave in its temp folder, with evidence saved
+// leavesFiles leaves what a task's calls can leave in its temp folder, with evidence saved
 // beside it.
-func leavesTemp(t *testing.T, task Task) tempLeft {
+func leavesFiles(t *testing.T, task Task) filesLeft {
 	t.Helper()
 	temp, err := makeTempDir(task)
 	if err != nil {
@@ -34,7 +34,7 @@ func leavesTemp(t *testing.T, task Task) tempLeft {
 		}
 	}
 	t.Cleanup(func() { removeTree(temp) }) // t.TempDir can't delete a read-only folder
-	return tempLeft{
+	return filesLeft{
 		temp:     temp,
 		evidence: filepath.Dir(saveEvidence(t, task, "shot.png", "png")),
 		running: map[string]<-chan struct{}{
@@ -51,7 +51,7 @@ func startWithTemp(t *testing.T, temp string) <-chan struct{} {
 }
 
 // wantGone checks that nothing of it is left.
-func (l tempLeft) wantGone(t *testing.T) {
+func (l filesLeft) wantGone(t *testing.T) {
 	t.Helper()
 	for _, dir := range []string{l.temp, l.evidence} {
 		if exists(dir) {
@@ -68,7 +68,7 @@ func (l tempLeft) wantGone(t *testing.T) {
 }
 
 // wantKept checks that all of it is as it was.
-func (l tempLeft) wantKept(t *testing.T) {
+func (l filesLeft) wantKept(t *testing.T) {
 	t.Helper()
 	for _, file := range []string{filepath.Join(l.temp, "tmp.a1/notes.txt"), filepath.Join(l.temp, "mod/pkg@v1/a.go"), filepath.Join(l.evidence, "shot.png")} {
 		if !isFile(file) {
@@ -101,8 +101,8 @@ func TestTickClearsTheTemporaryFilesOfATaskThatEnded(t *testing.T) {
 			evidenceIn(t)
 			f, task := atStep(worker.Observing{})(t)
 			recordSteps(t) // no driver it starts does anything
-			left := leavesTemp(t, task)
-			others := leavesTemp(t, f.otherTask(t, "claude/other"))
+			left := leavesFiles(t, task)
+			others := leavesFiles(t, f.otherTask(t, "claude/other"))
 			outside := t.TempDir()
 			addFiles(t, outside, map[string]string{"kept.txt": "a"})
 			if err := os.Symlink(outside, filepath.Join(left.temp, "link")); err != nil {
@@ -130,7 +130,7 @@ func TestTickClearsTheTemporaryFilesOfATaskWhoseWorktreeStays(t *testing.T) {
 			evidenceIn(t)
 			f, task := atStep(worker.Observing{})(t)
 			recordSteps(t)
-			left := leavesTemp(t, task)
+			left := leavesFiles(t, task)
 			addFiles(t, task.Worktree(), map[string]string{"unsaved.go": "package a\n"})
 			end(t, task, status)
 			tip := gitRepo{t, f.repo}.git("rev-parse", testBranch)
@@ -171,14 +171,14 @@ func TestATasksTemporaryFilesStayUntilItHasEnded(t *testing.T) {
 			evidenceIn(t)
 			f, task := made(t)
 			recordSteps(t)
-			left := leavesTemp(t, task)
+			left := leavesFiles(t, task)
 
 			f.tick(t)
-			err := cmdClearTemp(f.Crew, []string{task.ID()})
+			err := cmdClearFiles(f.Crew, []string{task.ID()})
 
 			left.wantKept(t)
-			if want := "001-task is '" + string(task.Status()) + "': its temporary files stay until it's merged, done or abandoned"; err == nil || err.Error() != want {
-				t.Errorf("crew clear-temp = %v, want %q", err, want)
+			if want := "001-task is '" + string(task.Status()) + "': its temporary files and evidence stay until it's merged, done or abandoned"; err == nil || err.Error() != want {
+				t.Errorf("crew clear-files = %v, want %q", err, want)
 			}
 		})
 	}
@@ -190,7 +190,7 @@ func TestTickTellsWhatTemporaryFilesItCantDeleteAndTriesAgain(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
 	recordSteps(t)
-	left := leavesTemp(t, task)
+	left := leavesFiles(t, task)
 	end(t, task, Abandoned)
 	// Nothing can be taken out of a read-only folder.
 	holder := filepath.Dir(left.evidence)
@@ -203,7 +203,7 @@ func TestTickTellsWhatTemporaryFilesItCantDeleteAndTriesAgain(t *testing.T) {
 	f.tick(t)
 	out := said()
 
-	want := "001-task: temporary files stay: crew can't delete " + left.evidence + " (unlinkat " + left.evidence + ": permission denied)\n"
+	want := "001-task: its temporary files and evidence stay: crew can't delete " + left.evidence + " (unlinkat " + left.evidence + ": permission denied)\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("the tick said\n%s\nwant it to say\n%s", out, want)
 	}
@@ -219,10 +219,10 @@ func TestTickTellsWhatTemporaryFilesItCantDeleteAndTriesAgain(t *testing.T) {
 }
 
 // A driver may still put files there, such as its review's.
-func TestClearTempWaitsForTheTasksDriver(t *testing.T) {
+func TestClearFilesWaitsForTheTasksDriver(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
-	left := leavesTemp(t, task)
+	left := leavesFiles(t, task)
 	end(t, task, Abandoned)
 	driving, err := f.driverLock(task)
 	if err != nil {
@@ -231,14 +231,14 @@ func TestClearTempWaitsForTheTasksDriver(t *testing.T) {
 	defer driving.Close()
 
 	said := watchTerminal(t)
-	err = cmdClearTemp(f.Crew, []string{task.ID()})
+	err = cmdClearFiles(f.Crew, []string{task.ID()})
 	out := said()
 	var held *exitError
 	if !errors.As(err, &held) || held.code != exitNotYet {
-		t.Errorf("crew clear-temp = %v, want it to exit %d", err, exitNotYet)
+		t.Errorf("crew clear-files = %v, want it to exit %d", err, exitNotYet)
 	}
-	if want := "crew: 001-task: temporary files stay: its driver is still running\n"; out != want {
-		t.Errorf("crew clear-temp said %q, want %q", out, want)
+	if want := "crew: 001-task: its temporary files and evidence stay: its driver is still running\n"; out != want {
+		t.Errorf("crew clear-files said %q, want %q", out, want)
 	}
 	left.wantKept(t)
 }
@@ -248,7 +248,7 @@ func TestTickSaysNothingOfTemporaryFilesThatWaitForTheDriver(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
 	recordSteps(t)
-	left := leavesTemp(t, task)
+	left := leavesFiles(t, task)
 	end(t, task, Abandoned)
 	driving, err := f.driverLock(task)
 	if err != nil {

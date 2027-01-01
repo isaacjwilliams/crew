@@ -12,49 +12,49 @@ import (
 )
 
 func init() {
-	addCommand("clear-temp", cmdClearTemp)
+	addCommand("clear-files", cmdClearFiles)
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   435,
-		usage:   `crew clear-temp TASK`,
+		usage:   `crew clear-files TASK`,
 		text: `Delete the temporary files and saved evidence of a
 task that's merged, done or abandoned (crew tick
 does this)`,
 	})
 }
 
-// crew clear-temp TASK: ends what a finished task's calls left running with its temp
+// crew clear-files TASK: ends what a finished task's calls left running with its temp
 // folder, and deletes that folder and the evidence they saved. Its worktree, and any
 // changes in it, stay as they are. What it can't delete yet it warns of last, and the exit
 // code is exitNotYet. crew tick runs it for each finished task that has either folder, and
 // reads that warning, the last line of stderr, to tell the leads why.
-func cmdClearTemp(c *Crew, args []string) error {
+func cmdClearFiles(c *Crew, args []string) error {
 	if err := c.requireHost(); err != nil {
 		return err
 	}
 	if len(args) != 1 {
-		return usage("crew clear-temp TASK")
+		return usage("crew clear-files TASK")
 	}
 	t, err := c.resolveTask(args[0])
 	if err != nil {
 		return err
 	}
 	if st := t.Status(); !st.Finished() {
-		return fail("%s is '%s': its temporary files stay until it's merged, done or abandoned", t.ID(), st)
+		return fail("%s is '%s': its temporary files and evidence stay until it's merged, done or abandoned", t.ID(), st)
 	}
-	why, err := c.clearTemp(t)
+	why, err := c.clearFiles(t)
 	if err != nil {
 		return err
 	}
 	if why != "" {
-		warn("%s: temporary files stay: %s", t.ID(), why)
+		warn("%s: its temporary files and evidence stay: %s", t.ID(), why)
 		return exitQuietly(exitNotYet)
 	}
 	return nil
 }
 
-// clearTemp is the work of crew clear-temp. It says why when something stays.
-func (c *Crew) clearTemp(t Task) (why string, err error) {
+// clearFiles is the work of crew clear-files. It says why when a folder stays.
+func (c *Crew) clearFiles(t Task) (why string, err error) {
 	// Held throughout, so no driver puts files there meanwhile.
 	driving, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
@@ -64,13 +64,13 @@ func (c *Crew) clearTemp(t Task) (why string, err error) {
 		return "", err
 	}
 	defer driving.Close()
-	dirs, err := tempDirsLeft(t)
+	dirs, err := foldersLeft(t)
 	if err != nil {
 		return "", err
 	}
 	// First, so that nothing writes there again once it's gone.
-	if err := stopProcessesUsingTemp(t, dirs); err != nil {
-		warn("couldn't list the processes that use %s's temporary files, so they're left running: %v", t.ID(), err)
+	if err := stopProcessesUsing(t, dirs); err != nil {
+		warn("couldn't list the processes that use %s's folders, so they're left running: %v", t.ID(), err)
 	}
 	var stay []string
 	var cause error
@@ -86,9 +86,9 @@ func (c *Crew) clearTemp(t Task) (why string, err error) {
 	return fmt.Sprintf("crew can't delete %s (%v)", leftIn(stay), cause), nil
 }
 
-// tempDirsLeft are the folders with what t's calls left that are still there: its temp
+// foldersLeft are the folders with what t's calls left that are still there: its temp
 // folder, and the one its evidence was saved in.
-func tempDirsLeft(t Task) ([]string, error) {
+func foldersLeft(t Task) ([]string, error) {
 	temp, err := tempDir(t)
 	if err != nil {
 		return nil, err
@@ -104,10 +104,10 @@ func tempDirsLeft(t Task) ([]string, error) {
 	return left, nil
 }
 
-// stopProcessesUsingTemp ends the processes that t's calls left running with its temp
+// stopProcessesUsing ends the processes that t's calls left running with its temp
 // folder as theirs, wherever they work, and those that work in dirs. A call's own group
 // ends with it, but what a driver that was killed had started may still run.
-func stopProcessesUsingTemp(t Task, dirs []string) error {
+func stopProcessesUsing(t Task, dirs []string) error {
 	temp, err := tempDir(t)
 	if err != nil {
 		return err

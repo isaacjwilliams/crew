@@ -1,7 +1,7 @@
 package main
 
 // Where a task's calls keep temporary files: a folder of the task's own, which crew
-// clear-temp removes once the task has ended.
+// clear-files removes once the task has ended.
 
 import (
 	"crypto/sha256"
