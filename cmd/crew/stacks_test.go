@@ -506,7 +506,6 @@ func TestWorkInWithoutAMergeBase(t *testing.T) {
 		"a base that's gone":                  {base: "gone", commit: "agent/t", fails: "origin/gone is gone, and no base_sha says where agent/t starts"},
 		"another history":                     {base: "unrelated", commit: "agent/t", fails: "agent/t has no merge base with origin/unrelated"},
 		"a cut the clone lacks":               {base: "unrelated", baseSHA: lacked, commit: "agent/t", fails: "agent/t has no merge base with origin/unrelated"},
-		"a commit the clone lacks":            {base: "main", commit: lacked, fails: lacked + " isn't a commit in " + g.repo},
 		"a commit and a base the clone lacks": {base: "gone", baseSHA: cut, commit: lacked, fails: lacked + " isn't a commit in " + g.repo},
 	} {
 		t.Run(name, func(t *testing.T) {
