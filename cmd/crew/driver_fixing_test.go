@@ -185,6 +185,29 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	}
 }
 
+// A new body goes on record between a gathering call's evidence and its move. The
+// fix follows all the same, told of that call's failed checks and no earlier one's.
+func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	calls := f.driveTurns(t, task, takingTurns(t,
+		gathersWithBody(wt, "It pages.", 2), fixes(wt, commitsNothing, "Restarted it."),
+		gathersWithBody(wt, "It pages by 100.", 1), fixes(wt, commitsNothing, "Restarted it.")))
+	wantLastMoves(t, task, "SomeFailed", "FixedOutsideCode", "SomeFailed", "FixedOutsideCode")
+	if len(calls) < 4 {
+		t.Fatalf("crew made %d calls, want each failed check fixed", len(calls))
+	}
+	head := wt.git("rev-parse", "HEAD")[:12]
+	for call, failed := range map[int]string{
+		1: "### 2. It sorts. (on " + head + ")\n\nthe check of 2: FAIL",
+		3: "### 1. It pages. (on " + head + ")\n\nthe check of 1: FAIL",
+	} {
+		_, told, _ := strings.Cut(calls[call].Prompt, "# The checks that failed\n")
+		if !strings.HasSuffix(strings.TrimSpace(told), "\n\n"+failed) || strings.Count(told, "###") != 1 {
+			t.Errorf("fixing call %d is told of the checks\n%s\nwant only\n%s", call, told, failed)
+		}
+	}
+}
+
 // The failed checks ran on the head the task came with, so a fixing call starts
 // on that, even when the task's parent has moved since. The base check waits for
 // the next gathering.
@@ -232,10 +255,18 @@ func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
 	}
 }
 
-// gathersHere is a gathering call's turn on the head it finds, where the checks
-// of criteria fail and the others hold.
+// gathersWithBody is a gathering call's turn on the head it finds, where the
+// checks of criteria fail and the others hold. A body that isn't "" is the PR's
+// new one.
+func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
+	return func() string {
+		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...), PRBody: body})
+	}
+}
+
+// gathersHere is gathersWithBody with no new body.
 func gathersHere(wt gitRepo, criteria ...int) func() string {
-	return func() string { return gathers(failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...))() }
+	return gathersWithBody(wt, "", criteria...)
 }
 
 // failsAndIsFixed are a gathering call's turn whose checks of criteria fail, and
