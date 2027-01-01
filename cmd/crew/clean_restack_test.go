@@ -26,10 +26,8 @@ const (
 // branch with the body the hand-over wrote. It gives back that body.
 //
 // Making it takes about a hundred git processes, so the first test that needs
-// it makes it, and each test gets a copy. The copy is always put where the first
-// was made, since its files name each other by their full paths. A test gets
-// only those files and the PR: whatever else making them leaves in the fakes or
-// the environment is lost.
+// it makes it, and each test gets a copy. A test gets only its files and the PR:
+// whatever else making them leaves in the fakes is lost.
 func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 	t.Helper()
 	startingStack.once.Do(func() {
@@ -37,38 +35,23 @@ func handedOverOnAParent(t *testing.T) (testCrew, Task, string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		startingStack.dir = dir
-		made := filepath.Join(dir, "test")
-		pr := makeHandedOver(t, made)
-		if err := os.Rename(made, filepath.Join(dir, "kept")); err != nil {
-			t.Fatal(err)
-		}
-		startingStack.pr = &pr
+		pr := makeHandedOver(t, dir)
+		startingStack.files, startingStack.pr = startingFilesIn(t, dir), &pr
 	})
 	if startingStack.pr == nil {
 		t.Fatal("the starting stack wasn't made")
 	}
-	dir := filepath.Join(startingStack.dir, "test")
-	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := os.CopyFS(dir, os.DirFS(filepath.Join(startingStack.dir, "kept"))); err != nil {
-		t.Fatal(err)
-	}
-	f := testCrewIn(t, dir)
-	f.readSettings(t)
+	f := testCrewFrom(t, startingStack.files, t.TempDir())
 	f.fakes.gh.PRs = []fakePR{*startingStack.pr}
 	return f, Task{Doc{Path: f.path("projects", "p", "tasks", testTask+".md")}}, startingStack.pr.Body
 }
 
-// startingStack is what handedOverOnAParent starts each test with: the files
-// under dir/kept, and the PR, which is nil until they're made.
+// startingStack is what handedOverOnAParent starts each test with. Its PR is nil
+// until it's made.
 var startingStack struct {
-	once sync.Once
-	dir  string
-	pr   *fakePR
+	once  sync.Once
+	files startingFiles
+	pr    *fakePR
 }
 
 // makeHandedOver makes handedOverOnAParent's files under dir, and gives back

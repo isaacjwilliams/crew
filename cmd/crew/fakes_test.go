@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -55,19 +56,22 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 // newTestCrewIn makes a testCrew's home, repos and worktrees under dir.
 func newTestCrewIn(t *testing.T, dir, tool string) testCrew {
 	t.Helper()
-	f := testCrewIn(t, dir)
-	copyStartingFiles(t, f, tool)
-	f.readSettings(t)
-	return f
+	return testCrewFrom(t, startingCrew(t, tool), dir)
 }
 
-// testCrewIn is the testCrew whose files are under dir, or will be, with fakes
-// of its own.
-func testCrewIn(t *testing.T, dir string) testCrew {
+// testCrewFrom is the testCrew that starts with a copy of files in dir, and with
+// fakes of its own.
+func testCrewFrom(t *testing.T, files startingFiles, dir string) testCrew {
 	t.Helper()
+	files.copyTo(t, dir)
+	home := filepath.Join(dir, "home")
+	settings, err := sharedSettings(home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fakes := newFakes(t)
 	return testCrew{
-		Crew:   &Crew{Home: filepath.Join(dir, "home"), Host: "here", tools: tools{toolset: fakes}},
+		Crew:   &Crew{Home: home, Host: "here", Settings: settings, tools: tools{toolset: fakes}},
 		origin: filepath.Join(dir, "origin"),
 		repo:   filepath.Join(dir, "repo"),
 		work:   filepath.Join(dir, "work"),
@@ -75,58 +79,78 @@ func testCrewIn(t *testing.T, dir string) testCrew {
 	}
 }
 
-func (f testCrew) readSettings(t *testing.T) {
-	t.Helper()
-	var err error
-	if f.Settings, err = sharedSettings(f.Home); err != nil {
-		t.Fatal(err)
-	}
+// startingFiles is files made once, in dir, that many tests start with a copy of.
+type startingFiles struct {
+	dir   string
+	named []string // those that hold dir's path, relative to it
 }
 
-// startingFiles holds the home, origin and the clone of it that every testCrew
-// starts with, in a directory for each worktree tool, made by the first test
-// that needs them.
-var startingFiles = struct {
-	sync.Mutex
-	dirs map[string]string
-}{dirs: map[string]string{}}
-
-// copyStartingFiles copies the startingFiles for tool to f's own. Making them
-// takes a dozen git processes, and starting processes is what's slow on a Mac.
-func copyStartingFiles(t *testing.T, f testCrew, tool string) {
+// startingFilesIn is the startingFiles that were made in dir.
+func startingFilesIn(t *testing.T, dir string) startingFiles {
 	t.Helper()
-	from, to := startingFilesFor(t, tool), filepath.Dir(f.Home)
-	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\n", "projects", "p", "local.env")
-	// The clone names its origin by path.
-	config := filepath.Join(f.repo, ".git", "config")
-	b, err := os.ReadFile(config)
+	s := startingFiles{dir: dir}
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if bytes.Contains(b, []byte(dir)) {
+			s.named = append(s.named, strings.TrimPrefix(path, dir))
+		}
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config, bytes.ReplaceAll(b, []byte(from), []byte(to)), 0o644); err != nil {
+	return s
+}
+
+// copyTo copies the files to a test's own directory, to. They name each other by
+// their full paths, so the copies name to.
+func (s startingFiles) copyTo(t *testing.T, to string) {
+	t.Helper()
+	if err := os.CopyFS(to, os.DirFS(s.dir)); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// startingFilesFor is the directory that holds the startingFiles for tool.
-func startingFilesFor(t *testing.T, tool string) string {
-	t.Helper()
-	startingFiles.Lock()
-	defer startingFiles.Unlock()
-	if startingFiles.dirs[tool] == "" {
-		startingFiles.dirs[tool] = makeStartingFiles(t, tool)
+	for _, name := range s.named {
+		path := filepath.Join(to, name)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, bytes.ReplaceAll(b, []byte(s.dir), []byte(to)), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return startingFiles.dirs[tool]
 }
 
-// makeStartingFiles makes the startingFiles for tool, and returns the directory
-// they're in.
-func makeStartingFiles(t *testing.T, tool string) string {
+// startingCrews holds what every testCrew starts with, for each worktree tool,
+// made by the first test that needs it.
+var startingCrews = struct {
+	sync.Mutex
+	files map[string]startingFiles
+}{files: map[string]startingFiles{}}
+
+// startingCrew is the home, origin and the clone of it that a testCrew whose
+// worktrees tool makes starts with. Making them takes a dozen git processes, and
+// starting processes is what's slow on a Mac.
+func startingCrew(t *testing.T, tool string) startingFiles {
 	t.Helper()
-	dir, err := os.MkdirTemp(sharedDir, "starting-files")
+	startingCrews.Lock()
+	defer startingCrews.Unlock()
+	files, made := startingCrews.files[tool]
+	if !made {
+		files = startingFilesIn(t, makeStartingCrew(t, tool))
+		startingCrews.files[tool] = files
+	}
+	return files
+}
+
+// makeStartingCrew makes startingCrew's files for tool, and returns the directory
+// they're in.
+func makeStartingCrew(t *testing.T, tool string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(sharedDir, "starting-crew")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +162,7 @@ func makeStartingFiles(t *testing.T, tool string) string {
 	writeFile(t, c, string(defaults), "config", "defaults.env")
 	writeFile(t, c, "{}\n", "config", "worker-settings.json")
 	writeFile(t, c, "here\n", "host")
-	// Each copy gets a local.env, which says where its own repo is (copyStartingFiles).
+	// Each copy's paths are its own, so they're in a file the ledger doesn't commit.
 	writeFile(t, c, "projects/*/local.env\n", ".gitignore")
 	writeFile(t, c, "DEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
 	// With no template there are no sample hooks to copy.
@@ -146,14 +170,15 @@ func makeStartingFiles(t *testing.T, tool string) string {
 	runIn(t, c.Home, "git", "add", "-A")
 	runIn(t, c.Home, "git", "commit", "-qm", "home")
 
-	origin, repo := filepath.Join(dir, "origin"), filepath.Join(dir, "repo")
+	origin, repo, work := filepath.Join(dir, "origin"), filepath.Join(dir, "repo"), filepath.Join(dir, "work")
+	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+work+"\n", "projects", "p", "local.env")
 	runIn(t, dir, "git", "init", "-q", "--bare", "-b", "main", "--template=", origin)
 	runIn(t, dir, "git", "clone", "-q", "--template=", origin, repo)
 	g := gitRepo{t, repo}
 	g.git("commit", "-q", "--allow-empty", "-m", "init")
 	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
 	g.git("fetch", "-q", "origin")
-	if err := os.Mkdir(filepath.Join(dir, "work"), 0o755); err != nil {
+	if err := os.Mkdir(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir
