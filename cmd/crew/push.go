@@ -42,6 +42,10 @@ type failedAfterCommit struct{ error }
 // repo: in a home inside another repo, it would commit to that one. When git
 // refuses the commit, it unstages the ledger, so a commit made by hand in the
 // home takes nothing crew couldn't commit.
+//
+// Nearly every call has something to commit, so it asks git whether anything
+// changed only once the commit fails. git runs the home's pre-commit hook before it
+// finds nothing to commit, so that hook may run with nothing changed.
 func (c *Crew) commitLedger(msg string) error {
 	head, err := ownRepoHead(c.Home)
 	if err != nil {
@@ -66,20 +70,20 @@ func (c *Crew) commitLedger(msg string) error {
 	if err := gitOnLedger("add", "-A"); err != nil {
 		return err
 	}
+	err = gitOnLedger("commit", "-qm", msg)
+	if err == nil {
+		c.pushSoon()
+		return nil
+	}
+	// crew's commands commit here only under the ledger lock, so a HEAD that moved
+	// is this commit.
+	if now, _ := ownRepoHead(c.Home); now != head {
+		return failedAfterCommit{err}
+	}
 	if gitOnLedger("diff", "--cached", "--quiet") == nil {
-		return nil // nothing changed
+		return nil // nothing changed, which git commit fails on too
 	}
-	if err := gitOnLedger("commit", "-qm", msg); err != nil {
-		err = errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
-		// crew's commands commit here only under the ledger lock, so a HEAD that
-		// moved is this commit.
-		if now, _ := ownRepoHead(c.Home); now != head {
-			return failedAfterCommit{err}
-		}
-		return err
-	}
-	c.pushSoon()
-	return nil
+	return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
 }
 
 // ledgerPushed reports whether origin has every ledger commit this machine has.

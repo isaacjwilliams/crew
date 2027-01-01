@@ -205,8 +205,8 @@ func TestHowManyGitsALedgerCommitStarts(t *testing.T) {
 	if err := f.commitLedger("change the memory again"); err != nil {
 		t.Fatal(err)
 	}
-	if got := calls.next(t); len(got) != 5 {
-		t.Errorf("a Crew's second commit started %d gits, want 5:\n%s", len(got), strings.Join(got, "\n"))
+	if got := calls.next(t); len(got) != 4 {
+		t.Errorf("a Crew's second commit started %d gits, want 4:\n%s", len(got), strings.Join(got, "\n"))
 	}
 }
 
