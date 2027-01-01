@@ -884,3 +884,29 @@ func TestAHandOverRefusesEvidenceOnWorkOriginDoesntHave(t *testing.T) {
 		t.Errorf("the checks gave %v, want the evidence refused for work origin doesn't have", err)
 	}
 }
+
+// While a hand-over writes the PR body, no other crew command gets the task's
+// worktree, so nothing else edits the PR meanwhile.
+func TestAHandOverHoldsTheWorktreeWhileItWritesThePRBody(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taken error
+	f.whileRuns([]string{"gh", "pr", "edit"}, func() {
+		held, err := f.another().worktreeLock(p, task)
+		if err == nil {
+			held.Close()
+		}
+		taken = err
+	})
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Errorf("the hand-over made the move %s, want %s", moved.Move, moveHandedOver)
+	}
+	var waits *exitError
+	if !errors.As(taken, &waits) || waits.code != exitNotYet {
+		t.Errorf("taking the worktree lock while the hand-over wrote the PR body = %v, want it to exit %d", taken, exitNotYet)
+	}
+}
