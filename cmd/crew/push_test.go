@@ -221,12 +221,19 @@ func TestCommitWarnsWhenGitFailsAfterItCommits(t *testing.T) {
 // A git that failed, in a home whose HEAD can't be read after it, isn't taken to have
 // committed.
 func TestCommitLedgerTakesNoCommitAsMadeWhenItCantReadHEAD(t *testing.T) {
-	f := uncommittableHome(t, func(t *testing.T, f testCrew) {
-		gitHook(t, f.Home, "pre-commit", "echo '[broken' >.git/config; exit 1")
-	})
-	err := f.commitLedger("change the memory")
-	if _, made := errors.AsType[failedAfterCommit](err); err == nil || made {
-		t.Errorf("commitLedger = %v (commit taken as made: %v), want only that git failed", err, made)
+	for name, breaks := range map[string]string{
+		"a config git can't read": "echo '[broken' >.git/config",
+		"an empty branch":         "for ref in .git/refs/heads/*; do : >$ref; done",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := uncommittableHome(t, func(t *testing.T, f testCrew) {
+				gitHook(t, f.Home, "pre-commit", breaks+"; exit 1")
+			})
+			err := f.commitLedger("change the memory")
+			if _, made := errors.AsType[failedAfterCommit](err); err == nil || made {
+				t.Errorf("commitLedger = %v (commit taken as made: %v), want only that git failed", err, made)
+			}
+		})
 	}
 }
 

@@ -86,7 +86,7 @@ func (c *Crew) commitLedger(msg string) error {
 		return nil
 	}
 	// Read again only for HEAD. One that can't be read doesn't show that git committed.
-	if now, unread := ownRepoHead(c.Home); unread == nil && now != head {
+	if now, unread := ownRepoHead(c.Home); unread == nil && now != "" && now != head {
 		return failedAfterCommit{err}
 	}
 	if nothingToCommit() {
