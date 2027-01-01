@@ -679,23 +679,13 @@ func (d driver) commitRecords(msg string, added []Record) error {
 }
 
 // commitWrite commits the ledger for one of the driver's writes, which holds
-// the ledger lock.
+// the ledger lock. A commit git made stands, though git failed after it.
 func (d driver) commitWrite(msg string) error {
 	msg = "drive " + d.task.ID() + ": " + msg
-	head := d.head()
 	err := d.commitLedger(msg)
-	if err != nil && d.head() != head {
-		// git made the commit, then failed: a post-commit hook ran too long, say.
-		d.warn("git failed after it committed %q: %v", msg, err)
+	if failed, ok := errors.AsType[failedAfterCommit](err); ok {
+		d.warn("git failed after it committed %q: %v", msg, failed)
 		return nil
 	}
 	return err
-}
-
-// head is the commit the home's HEAD names, or "" before the first. crew's
-// commands commit there only under the ledger lock, which the driver holds
-// while it commits, so a HEAD that moved during its commit is that commit.
-func (d driver) head() string {
-	head, _ := git(d.Home, "rev-parse", "-q", "--verify", "HEAD")
-	return head
 }

@@ -352,24 +352,33 @@ func uncommitted(dir string) (string, error) {
 }
 
 // ownRepo fails unless dir is the top of a git work tree that git can read.
-// git looks for a repository from dir upwards, so a directory inside another
-// work tree would be read as that one.
 func ownRepo(dir string) error {
-	top, err := git(dir, "rev-parse", "--show-toplevel")
+	_, err := ownRepoHead(dir)
+	return err
+}
+
+// ownRepoHead is the commit HEAD names in the repo whose top is dir, or "" before
+// the repo's first. It fails as ownRepo does: git looks for a repository from dir
+// upwards, so it would read a directory inside another work tree as that one. One
+// git answers both, since every ledger commit asks.
+func ownRepoHead(dir string) (string, error) {
+	// --revs-only prints nothing, and doesn't fail, for a HEAD with no commit yet.
+	out, err := git(dir, "rev-parse", "--show-toplevel", "--revs-only", "HEAD")
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		return fail("%s isn't a git repo that git can read: %s", dir, strings.TrimSpace(string(exit.Stderr)))
+		return "", fail("%s isn't a git repo that git can read: %s", dir, strings.TrimSpace(string(exit.Stderr)))
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
+	top, head, _ := strings.Cut(out, "\n")
 	if top != real {
-		return fail("%s isn't its own git repo: git takes it as part of %s", dir, top)
+		return "", fail("%s isn't its own git repo: git takes it as part of %s", dir, top)
 	}
-	return nil
+	return head, nil
 }
 
 // gitOK runs git in dir, quietly, and reports whether it succeeded.

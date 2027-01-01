@@ -32,6 +32,10 @@ func (c *Crew) commit(msg string) {
 // home. commit has a warning of its own for it.
 var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
 
+// failedAfterCommit is commitLedger's error when git made the commit, then failed: a
+// post-commit hook ran too long, say.
+type failedAfterCommit struct{ error }
+
 // commitLedger commits the ledger, and nothing else in the home, then starts a
 // push in the background. It's for a caller that can't go on without the commit:
 // its error says why there's none. It commits only when the home is its own
@@ -39,7 +43,8 @@ var errHomeRepo = errors.New("crew can't use the home as a git repo of its own")
 // refuses the commit, it unstages the ledger, so a commit made by hand in the
 // home takes nothing crew couldn't commit.
 func (c *Crew) commitLedger(msg string) error {
-	if err := ownRepo(c.Home); err != nil {
+	head, err := ownRepoHead(c.Home)
+	if err != nil {
 		return fmt.Errorf("%w: %w", errHomeRepo, err)
 	}
 	var paths []string
@@ -65,7 +70,13 @@ func (c *Crew) commitLedger(msg string) error {
 		return nil // nothing changed
 	}
 	if err := gitOnLedger("commit", "-qm", msg); err != nil {
-		return errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+		err = errors.Join(err, gitOnLedger("reset", "-q")) // the ledger's paths alone
+		// crew's commands commit here only under the ledger lock, so a HEAD that
+		// moved is this commit.
+		if now, _ := ownRepoHead(c.Home); now != head {
+			return failedAfterCommit{err}
+		}
+		return err
 	}
 	c.pushSoon()
 	return nil
