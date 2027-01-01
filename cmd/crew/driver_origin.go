@@ -266,11 +266,23 @@ func (d driver) noteBaseSHAs() error {
 // helper that takes them: what was worked out for one branch never goes to
 // another.
 func tips(wt, branch string) (here, there string, err error) {
-	here, err = git(wt, "rev-parse", "--verify", "refs/heads/"+branch)
+	ours, origins := "refs/heads/"+branch, "refs/remotes/origin/"+branch
+	refs, err := git(wt, "for-each-ref", "--format=%(refname) %(objectname)", ours, origins)
+	for line := range strings.Lines(refs) {
+		ref, commit, _ := strings.Cut(strings.TrimSpace(line), " ")
+		switch ref { // git also lists what's under a name, such as ours/more
+		case ours:
+			here = commit
+		case origins:
+			there = commit
+		}
+	}
+	if err == nil && here == "" {
+		here, err = git(wt, "rev-parse", "--verify", ours) // for its error: for-each-ref just leaves the branch out
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
 	}
-	there, _ = git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
 	return here, there, nil
 }
 
