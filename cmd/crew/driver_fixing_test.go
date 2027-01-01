@@ -192,13 +192,6 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	}
 }
 
-// gathersWithBody is gathersHere, and the call gives the PR a new body too.
-func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
-	return func() string {
-		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...), PRBody: body})
-	}
-}
-
 // A new body goes on record between a gathering call's evidence and its move. The
 // fix follows all the same, told of that call's failed checks and no earlier one's.
 func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
@@ -222,8 +215,8 @@ func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
 	}
 }
 
-// A task that stopped for want of the failed check on record goes on with the
-// records as they are.
+// crew once missed a failed check recorded before a new PR body, and the task got
+// stuck. A driver now fixes it from those records, unchanged.
 func TestADriverFixesACheckRecordedBeforeANewBody(t *testing.T) {
 	f, task, _ := gatheringTask(t)
 	recordsFailedChecks(t, task, 2)
@@ -282,8 +275,16 @@ func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
 	}
 }
 
-// gathersHere is a gathering call's turn on the head it finds, where the checks
-// of criteria fail and the others hold.
+// gathersWithBody is a gathering call's turn on the head it finds, where the
+// checks of criteria fail and the others hold. A body that isn't "" is the PR's
+// new one.
+func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
+	return func() string {
+		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...), PRBody: body})
+	}
+}
+
+// gathersHere is gathersWithBody with no new body.
 func gathersHere(wt gitRepo, criteria ...int) func() string {
 	return gathersWithBody(wt, "", criteria...)
 }
