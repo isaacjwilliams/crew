@@ -358,7 +358,7 @@ func newestOf(wt, here, there string) worker.Commit {
 // never held: crew can't tell how to bring the two together. It's nil when they
 // haven't diverged. here and there are tips'.
 func waitIfDiverged(wt, branch, here, there string) error {
-	if there == "" || there == here || holds(wt, there, here) || held(wt, branch, there) {
+	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}
 	if mergePushedHere(wt, branch, there) {
@@ -420,7 +420,7 @@ func (d driver) hasWorkToPush(p *Project, place taskPlace) bool {
 		return false
 	}
 	commit, there, err := toPush(p.Repo(), d.task.Branch(), unsettledConflict(place.step))
-	return err == nil && !deletedOnOrigin(d.task, there) && there != commit && !holds(p.Repo(), there, commit)
+	return err == nil && !deletedOnOrigin(d.task, there) && !holds(p.Repo(), there, commit)
 }
 
 // deletedOnOrigin says whether t's branch, at there on origin, is gone from it since the
@@ -450,7 +450,7 @@ func (d driver) pushCommit(wt, branch, commit, there string) error {
 	if err != nil {
 		return err
 	}
-	if there == commit || holds(p.Repo(), there, commit) {
+	if holds(p.Repo(), there, commit) {
 		return nil
 	}
 	if err := d.refuseIfOver(); err != nil {

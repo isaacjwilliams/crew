@@ -98,6 +98,20 @@ func TestHolds(t *testing.T) {
 	}
 }
 
+// Two tips at one commit are level only when the clone has it: in a damaged clone crew
+// can't tell, so the step waits for a person.
+func TestTipsAtACommitTheCloneLacksAreNotLevel(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	lacked := strings.Repeat("1", 40)
+	if err := waitIfDiverged(g.repo, "main", lacked, lacked); err == nil {
+		t.Error("crew took a commit the clone lacks for a level branch")
+	}
+	head := g.git("rev-parse", "HEAD")
+	if err := waitIfDiverged(g.repo, "main", head, head); err != nil {
+		t.Errorf("a level branch: %v", err)
+	}
+}
+
 // Whichever way the driver exits, origin's branch is the branch here after it:
 // crew pushed the commits origin lacked. Each case readies the worktree and
 // says what the agent does; the driver then runs the task to its exit.
