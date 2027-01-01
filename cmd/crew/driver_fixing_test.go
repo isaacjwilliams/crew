@@ -23,10 +23,13 @@ func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidenc
 	f.gatheringFails(t, task, step, failedOn(checked(head), criteria...))
 }
 
-// gatheringFails puts on record what a gathering call that returns evidence
-// leaves when a check of it failed, and sends the task to fix that at step.
+// gatheringFails puts on record a gathering call that returned evidence with a
+// failed check: the call, its result, the evidence records and the SomeFailed
+// move, which sends the task to step.
 func (f testCrew) gatheringFails(t *testing.T, task Task, step worker.FixingEvidence, evidence []worker.Evidence) {
 	t.Helper()
+	// A call names the entry into the step that made it, and the task may still be
+	// fixing an earlier failure, so it enters GatheringEvidence again.
 	f.moves(t, task, "Fixed", worker.GatheringEvidence{})
 	at, _, err := stepIn(recordsAfter(t, task, 0))
 	if err != nil {
@@ -232,38 +235,46 @@ func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
 		"the lines shuffled":                        shuffled,
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := readsOfFailedChecks{}
-			rewriteRecords(t, task, vary(all[:moves[1]+1])) // two failed gatherings
-			told, err := failedChecks(task)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got.told = told
-			fix, err := readFixed(worker.FixingEvidence{})([]byte(fixes(wt, commitsNothing, "Restarted it.")()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			d := driver{Crew: f.Crew, task: task}
-			next, _, err := fix.next(d)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got.move = next.name
-
-			rewriteRecords(t, task, vary(all[:moves[2]+1])) // three
-			if _, err := d.askAboutFailedChecks(recordsAfter(t, task, 0), worker.FixingEvidence{}); err != nil {
-				t.Fatal(err)
-			}
-			q := openQuestion(t, task)
-			if q == nil {
-				t.Fatal("crew asked nothing")
-			}
-			_, got.question, _ = strings.Cut(q.Text, "What should that step do?")
-			if got != want {
+			if got := f.readsFailedChecks(t, task, wt, all, moves, vary); got != want {
 				t.Errorf("crew reads\n%+v\nwant\n%+v", got, want)
 			}
 		})
 	}
+}
+
+// readsFailedChecks is what crew makes of the task's records, all as vary has
+// them, cut off after one of the SomeFailed moves, which are at moves in all.
+func (f testCrew) readsFailedChecks(t *testing.T, task Task, wt gitRepo, all []Record, moves []int, vary func([]Record) []Record) (got readsOfFailedChecks) {
+	t.Helper()
+	// After two failed gatherings, so there's an earlier one to tell from the last.
+	rewriteRecords(t, task, vary(all[:moves[1]+1]))
+	told, err := failedChecks(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.told = told
+	fix, err := readFixed(worker.FixingEvidence{})([]byte(fixes(wt, commitsNothing, "Restarted it.")()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := driver{Crew: f.Crew, task: task}
+	next, _, err := fix.next(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.move = next.name
+
+	// After as many as it takes for crew to ask the lead.
+	rewriteRecords(t, task, vary(all[:moves[maxFailedGathers-1]+1]))
+	if _, err := d.askAboutFailedChecks(recordsAfter(t, task, 0), worker.FixingEvidence{}); err != nil {
+		t.Fatal(err)
+	}
+	q := openQuestion(t, task)
+	if q == nil {
+		t.Fatal("crew asked nothing")
+	}
+	_, got.question, _ = strings.Cut(q.Text, "What should that step do?") // what follows lists the failures
+	return got
 }
 
 // readsOfFailedChecks is what crew makes of a task's failed gatherings.
@@ -315,9 +326,9 @@ func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
 	head := wt.git("rev-parse", "HEAD")
 	onto, _ := parentMoves[0].move(t, f) // the parent gets new commits
-	gathered := len(calledHeads(t, task))
+	before := len(calledHeads(t, task))  // failsChecks put a call on record
 	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "Restarted it.")))
-	heads := calledHeads(t, task)[gathered:]
+	heads := calledHeads(t, task)[before:]
 	if len(heads) != 2 || heads[0] != head {
 		t.Fatalf("the calls started on %q, want the fix's on %s, then the gathering's", heads, head)
 	}

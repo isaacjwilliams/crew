@@ -82,8 +82,11 @@ func checksToFix(records []Record) []*CriterionEvidence {
 	return nil
 }
 
-// failedWith are the failed checks that made the move someFailed, by criterion:
-// those in the result of the last gathering call to return before that move.
+// failedWith are the failed checks that made the move someFailed, by criterion.
+// Only a gathering call's return makes that move, so they're in the result of the
+// last such call before it. The call's end and the move are both ordered records
+// (driver_order.go), so no other record and no line order changes which call that
+// is. They're built from the result, with no Wording.
 func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
 	ordered := inOrder(records)
 	at := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == someFailed.ID })
@@ -91,7 +94,7 @@ func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
 	var failed []*CriterionEvidence
 	for _, e := range gathered.Evidence {
 		if checkFailed(e) {
-			failed = append(failed, unwordedEvidence(e))
+			failed = append(failed, evidenceWithoutWording(e))
 		}
 	}
 	slices.SortFunc(failed, func(a, b *CriterionEvidence) int { return a.Criterion - b.Criterion })
@@ -99,7 +102,7 @@ func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
 }
 
 // failedChecks is what a fixing call is told of the checks it's to fix: each
-// criterion, and what its check showed, as recorded.
+// criterion, and what its check showed, as the gathering call returned it.
 func failedChecks(t Task) (string, error) {
 	records, err := t.Records()
 	if err != nil {

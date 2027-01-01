@@ -32,14 +32,15 @@ func readGathered(step worker.GatheringEvidence) reading {
 
 // evidenceToRecord is what crew records of e, whose criterion has to be one of t's.
 func evidenceToRecord(t Task, e worker.Evidence) *CriterionEvidence {
-	record := unwordedEvidence(e)
+	record := evidenceWithoutWording(e)
 	record.Wording = t.CriteriaInFull()[e.Criterion-1]
 	return record
 }
 
-// unwordedEvidence is e as an evidence record without its criterion's words, which
-// the brief may no longer have.
-func unwordedEvidence(e worker.Evidence) *CriterionEvidence {
+// evidenceWithoutWording is evidenceToRecord without Wording, for reading an old
+// return: the brief may have fewer criteria now, so looking the words up could
+// index past its end.
+func evidenceWithoutWording(e worker.Evidence) *CriterionEvidence {
 	return &CriterionEvidence{
 		Criterion: e.Criterion,
 		Commit:    string(e.Commit),
