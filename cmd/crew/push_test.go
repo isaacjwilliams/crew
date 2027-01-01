@@ -126,6 +126,42 @@ func TestCommitLedgerLeavesNothingStagedWhenGitRefusesTheCommit(t *testing.T) {
 	}
 }
 
+// A home with no repo of its own may sit inside another one, whose hooks aren't crew's
+// to run: a hanging one would keep every other crew command from the ledger.
+func TestCommitLedgerRunsNoHookOfARepoTheHomeIsInside(t *testing.T) {
+	for name, place := range map[string]func(t *testing.T, outer string) (home string){
+		"directly": func(t *testing.T, outer string) string { return filepath.Join(outer, "home") },
+		"through a symlink": func(t *testing.T, outer string) string {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(filepath.Join(outer, "home"), link); err != nil {
+				t.Fatal(err)
+			}
+			return link
+		},
+		"with a colon in its path": func(t *testing.T, outer string) string { return filepath.Join(outer, "a:b", "home") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			outer, ran := t.TempDir(), filepath.Join(t.TempDir(), "hook-ran")
+			runIn(t, outer, "git", "init", "-q")
+			gitHook(t, outer, "fsmonitor", ">'"+ran+"'")
+			runIn(t, outer, "git", "config", "core.fsmonitor", filepath.Join(outer, ".git", "hooks", "fsmonitor"))
+			for _, home := range []string{"home", filepath.Join("a:b", "home")} {
+				if err := os.MkdirAll(filepath.Join(outer, home, "projects"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := newTestCrew(t, "git")
+			f.Home = place(t, outer)
+			if err := f.commitLedger("change the memory"); !errors.Is(err, errHomeRepo) {
+				t.Errorf("commitLedger = %v, want it to refuse the home", err)
+			}
+			if exists(ran) {
+				t.Error("the outer repo's fsmonitor hook ran")
+			}
+		})
+	}
+}
+
 // A home with nothing new in its ledger gets no commit and no warning, even when its
 // hook would hang, and a file staged by hand outside the ledger stays staged.
 func TestCommitLedgerMakesNoCommitWhenNothingChanged(t *testing.T) {

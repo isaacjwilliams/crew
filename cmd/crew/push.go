@@ -94,19 +94,22 @@ func (c *Crew) commitLedger(msg string) error {
 // leaves something to commit. Nearly every ledger commit is such a one. False means
 // only that commitLedger has to check for itself.
 //
-// git status doesn't say which work tree it read, so this takes that from git's
+// In a home that isn't a repo of its own, git would go on to an outer one, and status
+// may run a hook or filter that one sets up. So git is told not to look above the
+// home. git status doesn't say which work tree it read, so this takes that from git's
 // trace of its setup. A git that traced it in other words would make this false.
 func (c *Crew) sureToCommit(paths []string) (head string, sure bool) {
-	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=normal",
-		"--ignore-submodules=dirty", "--"}, paths)
-	cmd := exec.Command("git", append([]string{"-C", c.Home}, args...)...)
-	var trace strings.Builder
-	cmd.Env, cmd.Stderr = append(os.Environ(), "GIT_TRACE_SETUP=2"), &trace // 2 is stderr
-	out, err := outputWithin(cmd, gitLimitOf(args))
-	if err != nil {
+	home, err := filepath.EvalSymlinks(c.Home)
+	if err != nil || strings.Contains(home, ":") { // git's list of ceilings can't hold a path with a colon
 		return "", false
 	}
-	home, err := filepath.EvalSymlinks(c.Home)
+	args := slices.Concat([]string{"status", "--porcelain=v2", "--branch", "--untracked-files=normal",
+		"--ignore-submodules=dirty", "--"}, paths)
+	cmd := exec.Command("git", append([]string{"-C", home}, args...)...)
+	var trace strings.Builder
+	cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(home), "GIT_TRACE_SETUP=2") // 2 is stderr
+	cmd.Stderr = &trace
+	out, err := outputWithin(cmd, gitLimitOf(args))
 	if err != nil || !strings.Contains(trace.String(), " setup: worktree: "+home+"\n") {
 		return "", false
 	}
