@@ -292,6 +292,18 @@ type machineCall struct {
 	step    worker.Step
 	session string
 	dollars map[string]float64 // what it spent, by model
+	result  any                // what it returned
+}
+
+// called is a call that returned nothing worth a look.
+func called(began string, step worker.Step, session string, dollars map[string]float64) machineCall {
+	return machineCall{began: began, step: step, session: session, dollars: dollars, result: struct{}{}}
+}
+
+// returning is the call, having returned that result.
+func (c machineCall) returning(result any) machineCall {
+	c.result = map[string]any{"result": result}
+	return c
 }
 
 // ran records that the task's steps made the calls, as the driver does.
@@ -305,8 +317,12 @@ func ran(t *testing.T, task Task, calls ...machineCall) {
 		for model, dollars := range c.dollars {
 			usage.Models[model] = agent.Spend{Output: int(dollars * 50_000), Dollars: dollars}
 		}
+		result, err := json.Marshal(c.result)
+		if err != nil {
+			t.Fatal(err)
+		}
 		add(t, task, Record{At: began.Add(10 * time.Minute),
-			Payload: &CallEnded{Call: called.ID, Outcome: callReturned, Usage: usage, Exited: true, Result: json.RawMessage(`{}`)}})
+			Payload: &CallEnded{Call: called.ID, Outcome: callReturned, Usage: usage, Exited: true, Result: result}})
 	}
 }
 
@@ -403,9 +419,9 @@ func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
 	a, folder := task("001-a", Merged)
 	brief(lead, "001-a", 1)
 	ranOnTheMachine(t, a, at("2026-11-10 08:00"), at("2026-11-18 12:00"),
-		machineCall{"2026-11-12 09:00", worker.Implementing{}, "w", map[string]float64{opus: 20}},
-		machineCall{"2026-11-17 09:00", worker.Observing{}, "o", map[string]float64{sonnet: 3}},
-		machineCall{"2026-11-17 10:00", worker.AddressingObserver{}, "w", map[string]float64{opus: 20, sonnet: 2}})
+		called("2026-11-12 09:00", worker.Implementing{}, "w", map[string]float64{opus: 20}),
+		called("2026-11-17 09:00", worker.Observing{}, "o", map[string]float64{sonnet: 3}),
+		called("2026-11-17 10:00", worker.AddressingObserver{}, "w", map[string]float64{opus: 20, sonnet: 2}))
 	writeTranscript(t, claudeTranscripts(), folder+"/w.jsonl",
 		dollarsLine("a1", at("2026-11-12 09:05"), 20, text),
 		dollarsLine("a2", at("2026-11-17 10:05"), 20, text),
@@ -418,17 +434,17 @@ func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
 	b, _ := task("002-b", Merged)
 	brief(goalLead, "002-b", 2)
 	ranOnTheMachine(t, b, at("2026-11-10 08:00"), at("2026-11-22 23:59"),
-		machineCall{"2026-11-20 09:00", worker.Implementing{}, "b", map[string]float64{opus: 60}})
+		called("2026-11-20 09:00", worker.Implementing{}, "b", map[string]float64{opus: 60}))
 
 	// Tasks that finished outside the range, or haven't, count in the totals only.
 	before, _ := task("003-before", Merged)
 	ranOnTheMachine(t, before, at("2026-11-10 08:00"), at("2026-11-15 23:59"),
-		machineCall{"2026-11-15 09:00", worker.Implementing{}, "before", map[string]float64{opus: 100}})
+		called("2026-11-15 09:00", worker.Implementing{}, "before", map[string]float64{opus: 100}))
 	after, _ := task("004-after", Merged)
 	ranOnTheMachine(t, after, at("2026-11-10 08:00"), at("2026-11-23 00:00"),
-		machineCall{"2026-11-20 09:00", worker.Implementing{}, "after", map[string]float64{opus: 100}})
+		called("2026-11-20 09:00", worker.Implementing{}, "after", map[string]float64{opus: 100}))
 	open, _ := task("005-open", Working)
-	ran(t, open, machineCall{"2026-11-20 09:00", worker.Implementing{}, "open", map[string]float64{opus: 100}})
+	ran(t, open, called("2026-11-20 09:00", worker.Implementing{}, "open", map[string]float64{opus: 100}))
 
 	// One merged before crew ran tasks in steps, and crew migrate put the other on
 	// one, where it has made a call since.
@@ -439,7 +455,7 @@ func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
 	migrated, folder := task("007-migrated", Merged)
 	recordStatus(t, migrated, PROpen, at("2026-11-10 08:00"))
 	f.movedAt(t, migrated, at("2026-11-17 08:00"), moveMigrated, worker.WithUser{})
-	ran(t, migrated, machineCall{"2026-11-18 09:00", worker.Answering{}, "new", map[string]float64{opus: 10}})
+	ran(t, migrated, called("2026-11-18 09:00", worker.Answering{}, "new", map[string]float64{opus: 10}))
 	recordStatus(t, migrated, Merged, at("2026-11-19 12:00"))
 	writeTranscript(t, claudeTranscripts(), folder+"/old.jsonl", dollarsLine("migrated", at("2026-11-16 09:00"), 15, text))
 	spend(folder+"/new.jsonl", "answering", "2026-11-18 09:05", 10)

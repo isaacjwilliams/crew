@@ -23,27 +23,34 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   310,
-		usage:   `crew stats [--since YYYY-MM-DD] [--all|--project P]`,
+		usage:   `crew stats [--since YYYY-MM-DD] [--compare YYYY-MM-DD] [--all|--project P]`,
 		text: `For each task merged since the date (default 30
 days ago): your review rounds and comments, how
 long its PR and questions waited on you, how its
 automated reviews went, and its later fixes and
 reverts. Then the tasks by risk tier, and each
 fix and revert since the date, traced to the
-task that caused it. Reads the ledger, and
-fetches the project's clone to read its reverts`,
+task that caused it. --compare adds what each step
+cost per task, by model, and what the judging
+steps found, in the tasks merged before that date
+beside those merged from then on. Reads the ledger,
+and fetches the project's clone to read its
+reverts`,
 	})
 }
 
-// crew stats [--since YYYY-MM-DD] [--all|--project P]: a row for each task
-// merged since the date, 30 days ago by default, then totals and the median
-// waits, the same tasks by risk tier, and the fixes merged and reverts made
-// since the date, each traced to the task that caused it. It only reads, so it
+// crew stats [--since YYYY-MM-DD] [--compare YYYY-MM-DD] [--all|--project P]: a
+// row for each task merged since the date, 30 days ago by default, then totals
+// and the median waits, the same tasks by risk tier, and the fixes merged and
+// reverts made since the date, each traced to the task that caused it. With
+// --compare, then what each step cost and found in the tasks merged before that
+// date, beside those merged from then on (compareSteps). It only reads, so it
 // needs no lock and runs on any machine; without the project's clone it says
 // it didn't check for reverts.
 func cmdStats(c *Crew, args []string) error {
 	y, m, d := time.Now().Date()
 	since := time.Date(y, m, d-30, 0, 0, 0, 0, time.Local)
+	var compare time.Time // zero without --compare
 	all, proj := false, ""
 	for len(args) > 0 {
 		switch {
@@ -51,16 +58,25 @@ func cmdStats(c *Crew, args []string) error {
 			all = true
 		case args[0] == "--project" && len(args) > 1:
 			proj, args = args[1], args[1:]
-		case args[0] == "--since" && len(args) > 1:
-			var err error
-			if since, err = time.ParseInLocation("2006-01-02", args[1], time.Local); err != nil {
-				return fail("--since takes a date, YYYY-MM-DD, not '%s'", args[1])
+		case (args[0] == "--since" || args[0] == "--compare") && len(args) > 1:
+			day, err := time.ParseInLocation("2006-01-02", args[1], time.Local)
+			if err != nil {
+				return fail("%s takes a date, YYYY-MM-DD, not '%s'", args[0], args[1])
+			}
+			if args[0] == "--since" {
+				since = day
+			} else {
+				compare = day
 			}
 			args = args[1:]
 		default:
-			return usage("crew stats [--since YYYY-MM-DD] [--all|--project P]")
+			return usage("crew stats [--since YYYY-MM-DD] [--compare YYYY-MM-DD] [--all|--project P]")
 		}
 		args = args[1:]
+	}
+	if !compare.IsZero() && !compare.After(since) {
+		return fail("--compare %s isn't after --since %s, so no task crew stats counts merged before it",
+			compare.Format("2006-01-02"), since.Format("2006-01-02"))
 	}
 	scope, err := c.scope(proj, all)
 	if err != nil {
@@ -94,6 +110,13 @@ func cmdStats(c *Crew, args []string) error {
 			fmt.Println()
 		}
 		printStats(name, since, stats, h)
+		if !compare.IsZero() {
+			steps, err := compareSteps(stats, compare)
+			if err != nil {
+				return err
+			}
+			steps.print(os.Stdout)
+		}
 	}
 	return nil
 }
