@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -234,7 +233,7 @@ func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := readsOfFailedChecks{}
-			writeRecords(t, task, vary(all[:moves[1]+1])) // two failed gatherings
+			rewriteRecords(t, task, vary(all[:moves[1]+1])) // two failed gatherings
 			told, err := failedChecks(task)
 			if err != nil {
 				t.Fatal(err)
@@ -251,7 +250,7 @@ func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
 			}
 			got.move = next.name
 
-			writeRecords(t, task, vary(all[:moves[2]+1])) // three
+			rewriteRecords(t, task, vary(all[:moves[2]+1])) // three
 			if _, err := d.askAboutFailedChecks(recordsAfter(t, task, 0), worker.FixingEvidence{}); err != nil {
 				t.Fatal(err)
 			}
@@ -260,7 +259,6 @@ func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
 				t.Fatal("crew asked nothing")
 			}
 			_, got.question, _ = strings.Cut(q.Text, "What should that step do?")
-			t.Logf("crew reads %+v", got)
 			if got != want {
 				t.Errorf("crew reads\n%+v\nwant\n%+v", got, want)
 			}
@@ -306,22 +304,6 @@ func shuffled(records []Record) []Record {
 	out := slices.Clone(records)
 	rand.New(rand.NewPCG(1, 2)).Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
-}
-
-// writeRecords makes records the whole of the task's records file.
-func writeRecords(t *testing.T, task Task, records []Record) {
-	t.Helper()
-	var lines []byte
-	for _, r := range records {
-		b, err := json.Marshal(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines = append(append(lines, b...), '\n')
-	}
-	if err := os.WriteFile(task.RecordsPath(), lines, 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // The failed checks ran on the head the task came with, so a fixing call starts
