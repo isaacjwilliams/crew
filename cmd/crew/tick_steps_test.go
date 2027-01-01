@@ -134,6 +134,14 @@ func TestTickSaysWhatEachStepDid(t *testing.T) {
 			stdout:  "001-task: review round 1 recorded\n001-task: 2 comment(s) from collaborators, for you\n",
 			commits: "sync p\nfeedback p/001-task",
 		},
+		"feedback writes a stopped run's question": {
+			given: func(t *testing.T, h *roundsHistory) {
+				h.fakes.gh.Comments = []fakeComment{theirs(101, "Why?")}
+				h.stopAfterRecord(t, "feedback", testTask)
+			},
+			stdout:  "001-task: 1 comment(s) from collaborators, for you\n",
+			commits: "sync p\nfeedback p/001-task",
+		},
 		"feedback refuses": {
 			given:   roundsOutOfOrder,
 			stderr:  noRound1,
