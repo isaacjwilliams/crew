@@ -21,9 +21,9 @@ done spikes`,
 // crew cleanup TASK|--merged [--force]: ends what a finished task's worker left
 // running in the worktree, removes the worktree, and deletes the local branch of a
 // task that delivered (merged, or a spike done). --merged cleans up every task that
-// delivered. A task it leaves alone is warned of last, "<task>: worktree stays: <why>", and
-// the exit code is exitNotYet. crew tick runs it for one task and reads that
-// warning, the last line of stderr, to tell the leads why.
+// delivered. A task it leaves alone is warned of last, "<task>: worktree stays:
+// <why>", and the exit code is exitNotYet. crew tick runs it for one task and reads
+// that warning, the last line of stderr, to tell the leads why.
 func cmdCleanup(c *Crew, args []string) error {
 	if err := c.tools.need("git"); err != nil {
 		return err

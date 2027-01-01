@@ -713,11 +713,12 @@ var sessionRoles = []string{"lead", "goal-lead", "implementer", "gardener", "mis
 
 // agentFiles are the files that agent, the lead or a goal lead, loads its
 // instructions from: the installed copies (installedAgents) of its own agent file
-// and of every subagent's that the home ships, and the procedures it uses. Which subagents it runs is said only in its instructions, so they all
-// count. The installed copies are what Claude Code loads, so an agent the home
-// has but crew install hasn't copied yet doesn't count until it has. A session
-// reads the home's own procedures as it needs them, and they count because it goes
-// on following the text it read.
+// and of every subagent's that the home ships, and the procedures it uses. Which
+// subagents it runs is said only in its instructions, so they all count. The
+// installed copies are what Claude Code loads, so an agent the home has but crew
+// install hasn't copied yet doesn't count until it has. A session reads the
+// home's own procedures as it needs them, and they count because it goes on
+// following the text it read.
 func (c *Crew) agentFiles(agent string) []string {
 	files := []string{filepath.Join(installedAgents(), agent+".md")}
 	for _, name := range c.subagents() {
