@@ -341,13 +341,15 @@ func (p *Project) isWorktree(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	top, err := filepath.EvalSymlinks(dir)
+	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return false
 	}
-	// git gives the top of the worktree that dir is in, then the clone's .git.
+	// git gives the top of the worktree that dir is in, then the clone's .git. dir is
+	// that top only when the first line is dir itself. ownRepo and repoRoot ask these
+	// too, but with a git each.
 	out, err := git(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
-	common, isTop := strings.CutPrefix(out, top+"\n")
+	common, isTop := strings.CutPrefix(out, resolved+"\n")
 	return err == nil && isTop && sameFile(filepath.Dir(common), p.Repo())
 }
 
