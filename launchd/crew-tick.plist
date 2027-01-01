@@ -34,7 +34,7 @@
 	<key>StartInterval</key>
 	<integer>180</integer>
 	<!-- A tick can start the daemon that runs claude's background sessions.
-	     Leave it, and the workers it resumed, running when the run ends. -->
+	     Leave it, and the goal leads it resumed, running when the run ends. -->
 	<key>AbandonProcessGroup</key>
 	<true/>
 	<key>Nice</key>
