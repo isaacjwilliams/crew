@@ -137,11 +137,8 @@ func TestIsWorktree(t *testing.T) {
 		"one the clone no longer knows": {in("forgotten"), false},
 		"a missing folder":              {in("missing"), false},
 		"no folder":                     {"", false},
-		"a folder crew may not look in": {in("unreadable"), false},
+		"a folder crew may not look in": {in("unreadable"), os.Geteuid() == 0}, // root may look in any folder
 	} {
-		if name == "a folder crew may not look in" && os.Geteuid() == 0 {
-			continue // root may look in any folder
-		}
 		if got := p.isWorktree(c.dir); got != c.want {
 			t.Errorf("%s: isWorktree = %v, want %v", name, got, c.want)
 		}

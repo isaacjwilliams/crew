@@ -347,8 +347,8 @@ func (p *Project) isWorktree(dir string) bool {
 	}
 	// git gives the top of the worktree that dir is in, then the clone's .git.
 	out, err := git(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
-	gitDir, isTop := strings.CutPrefix(out, top+"\n")
-	return err == nil && isTop && sameFile(filepath.Dir(gitDir), p.Repo())
+	common, isTop := strings.CutPrefix(out, top+"\n")
+	return err == nil && isTop && sameFile(filepath.Dir(common), p.Repo())
 }
 
 // hasBranch says whether the clone repo has the branch.
