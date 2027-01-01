@@ -1,13 +1,9 @@
 package main
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
@@ -75,64 +71,43 @@ func (f testCrew) startsNothing(t *testing.T, task Task) {
 	}
 }
 
-// lastAtWork gives the session on the task's record a transcript, whose last request, a big
-// one, was that long ago.
-func lastAtWork(t *testing.T, task Task, ago time.Duration) {
-	t.Helper()
-	path := filepath.Join("projects", "-home-me-work", task.Get("worker_session")+".jsonl")
-	writeTranscript(t, os.Getenv("CLAUDE_CONFIG_DIR"), path, reply(time.Now().Add(-ago), 143_201, ""))
-}
-
-// reply is a transcript entry of an assistant reply written at at, whose
-// request sent tokens of context: a few as input and cache write, the rest
-// read from cache. Its message ID is the time.
-func reply(at time.Time, tokens int, more string) string {
-	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,%s"message":{"id":"msg_%d","model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":%d,"output_tokens":500}}}`,
-		at.Format(time.RFC3339Nano), more, at.Unix(), tokens-1002) + "\n"
-}
-
 // The first call of a migrated task is a fresh session at its step, though the session on
 // its record could still be resumed. It's told of the work on its branch, of the
 // rounds it works on, and of each answer no session was sent.
 func TestAMigratedTasksFirstCallStartsFresh(t *testing.T) {
 	const pr, noPR = "pr: " + testPR, "pr: "
-	const warm, cold = time.Minute, 9 * time.Hour
 	toldA, toldB := answerTold("A?", "Yes to A?"), answerTold("B?", "Yes to B?")
 	for name, c := range map[string]struct {
 		oldTask
-		idle   time.Duration // since its old session's last request
 		step   worker.Caller
 		rounds []int    // those it's told to start from; with none, it starts from the task
 		told   []string // after the step's own prompt
 	}{
-		"working, its session warm": {oldTask{[]string{"status: working", noPR}, []oldCommand{dispatched}}, warm,
+		"working": {oldTask{[]string{"status: working", noPR}, []oldCommand{dispatched}},
 			worker.Implementing{}, nil, nil},
-		"working, its session cold": {oldTask{[]string{"status: working", noPR}, []oldCommand{dispatched}}, cold,
-			worker.Implementing{}, nil, nil},
-		"a spike": {oldTask{[]string{"status: working", "kind: spike", noPR}, []oldCommand{dispatched}}, warm,
+		"a spike": {oldTask{[]string{"status: working", "kind: spike", noPR}, []oldCommand{dispatched}},
 			worker.Trying{}, nil, nil},
 		"every question answered": {
-			oldTask{[]string{"status: needs-input", noPR}, []oldCommand{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?"), userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", noPR}, []oldCommand{dispatched, asksUser("A?"), asksUser("B?"), waits, userAnswers("B?"), userAnswers("A?")}},
 			worker.Implementing{}, nil, []string{toldA, toldB}},
 		"a question answered, its PR open": {
-			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, asksUser("A?"), waits, userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, asksUser("A?"), waits, userAnswers("A?")}},
 			worker.Implementing{}, nil, []string{toldA}},
 		"a round unsent": {
-			oldTask{[]string{"status: pr-open", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}}, warm,
+			oldTask{[]string{"status: pr-open", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, handedOff, commentsRound(2)}},
 			worker.Answering{}, []int{2}, nil},
 		"rounds sent in two followups": {
-			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 2"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, commentsRound(2), followed}}, warm,
+			oldTask{[]string{"status: addressing-feedback", pr, "last_round_sent: 2"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, commentsRound(2), followed}},
 			worker.Answering{}, []int{1, 2}, nil},
 		"a round's question answered": {
-			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", pr, "last_round_sent: 1"}, []oldCommand{dispatched, handedOff, commentsRound(1), roundsSent, asksUser("A?"), waits, userAnswers("A?")}},
 			worker.Answering{}, []int{1}, []string{toldA}},
 		"a note's question answered": {
-			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, resumedWorking, asksUser("A?"), waits, userAnswers("A?")}}, warm,
+			oldTask{[]string{"status: needs-input", pr}, []oldCommand{dispatched, handedOff, resumedWorking, asksUser("A?"), waits, userAnswers("A?")}},
 			worker.Answering{}, nil, []string{reasonTold(migratedAnswering), toldA}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := unreviewedTask(t, "2")
-			lastAtWork(t, task, c.idle)
 			f.migrated(t, task, c.oldTask)
 
 			call := f.firstCall(t, task)

@@ -46,11 +46,6 @@ transcript() {  # session: its transcript, ending with a finished turn
   echo '{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn"}}' >>"$f"
   echo '{"type":"system","subtype":"turn_duration"}' >>"$f"
 }
-request() {  # session minutes tokens: the session's transcript ends with a turn whose last request was minutes ago and sent tokens of context
-  mkdir -p "$HOME/.claude/projects/stub"
-  printf '{"type":"assistant","timestamp":"%s","message":{"model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":%d,"output_tokens":500}}}\n{"type":"system","subtype":"turn_duration"}\n' \
-    "$(date -u -d "-$2 minutes" +%FT%T.000Z)" $(($3 - 1002)) >"$HOME/.claude/projects/stub/$1.jsonl"
-}
 last_launch() {  # the latest --bg call, with every line of its prompt
   awk '/^claude / {bg = / --bg /; if (bg) c = $0; next} bg {c = c "\n" $0} END {print c}' "$HOME/claude-calls.log"; }
 fill() { sed -i -e '/^## Goal$/a x' -e '/^## Acceptance criteria$/a - z' -e '/^## Size$/a About 10 lines.' -e 's/^risk:$/risk: low/' "$1"; }
@@ -1729,10 +1724,10 @@ rm -f "$HOME/stop-noop"
 out=$(crew tick 2>&1)
 check "a later crew tick sends it once the process closes" \
   '[[ $out == *"goal $G: input sent to its goal lead"* && $(gget "$GF" unsent_notes) == 0 && $(gget "$GF" lead_session) == "$gs" && $(resumes) == $((n + 3)) ]]'
-request "$gs" 540 143000; setstate "done" null
-crew goal note 1 "After a night" >/dev/null 2>&1
-check "a goal followup resumes its goal lead, however long it has been idle and however big its context" \
-  '[[ $(last_launch) == "claude --resume $gs "*"New input for goal $G"* && $(gget "$GF" lead_session) == "$gs" ]]'
+setstate "done" null
+crew goal note 1 "Use style F for the footer" >/dev/null 2>&1
+check "a note to a goal lead whose process has closed resumes its session" \
+  '[[ $(last_launch) == "claude --resume $gs "*"New input for goal $G"* && $(gget "$GF" lead_session) == "$gs" && $(resumes) == $((n + 4)) ]]'
 rm -f "$STUB/$gs.jsonl"
 rm -rf "$CO"; setstate "done" null   # as on a machine the goal moved to
 crew goal note 1 "Keep the header small" >/dev/null 2>&1
@@ -2793,7 +2788,7 @@ check "a worker for a project with mcp.json starts with --mcp-config and its mcp
 check "mcp.local.json names each server for its project and fills in the setting from local.env" '[[ $(jq -r ".mcpServers[\"${P2}_tracker\"].env.TOKEN" "$ML2") == s3cret ]]'
 check "mcp.local.json is git-ignored and only you can read it" 'git -C "$L" check-ignore -q "$ML2" && [[ $(stat -c %a "$ML2") == 600 ]]'
 check "the secret is in no commit and no command line" '[[ -z $(git -C "$L" log -p -S s3cret --oneline -- projects) ]] && ! grep -q s3cret "$HOME/claude-calls.log"'
-in_flight "$S2"; in_flight "$PT"
+off_the_machine "$S2"; off_the_machine "$PT"
 G2F=$(crew goal new "Shop season" --project "$P2"); sed -i '/^## Goal$/a "Ship the shop."' "$G2F"
 crew goal start "$G2F" >/dev/null
 check "a goal lead for the project starts with --mcp-config too" '[[ $(grep -- "--agent goal-lead" "$HOME/claude-calls.log" | tail -1) == *" --bg --mcp-config $ML2 --agent goal-lead "* ]]'
