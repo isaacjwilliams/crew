@@ -7,10 +7,8 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -329,10 +327,8 @@ func scanSpend(dir string, owners spendOwners) (spending, error) {
 			s.calls[session] = append(s.calls[session], &scannedCall{ownedCall: call})
 		}
 	}
-	// Claude Code makes dir, so there's none on a machine that has never run it. What
-	// the calls have on record still counts there.
 	folders, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return spending{}, err
 	}
 	for _, f := range folders {

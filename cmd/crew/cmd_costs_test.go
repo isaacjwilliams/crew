@@ -512,21 +512,6 @@ Anthropic's API rates`
 	}
 }
 
-// A machine that has never run Claude Code has no folder of transcripts, and still
-// reports what the calls have on record.
-func TestCostsReportTheCallsOnRecordWithNoTranscriptsFolder(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	ran(t, task, called("2026-11-18 09:00", worker.Implementing{}, "s", map[string]float64{"claude-opus-5-5": 20}))
-	if _, err := os.Stat(claudeTranscripts()); !os.IsNotExist(err) {
-		t.Fatalf("the transcripts' folder: %v, want none", err)
-	}
-	got := crewPrints(t, f.Crew, "costs", "--from", "2026-11-16", "--to", "2026-11-22")
-	if want := "  Implementing    $20   100%\n"; !strings.Contains(got, want) {
-		t.Errorf("report doesn't say %q:\n%s", want, got)
-	}
-}
-
 // A session's spend counts once, per model, and each of its calls is charged its
 // own, though the agent reports the session's totals. A call that didn't exit is in
 // none of them, and may send more after its last return, so it's charged what its
