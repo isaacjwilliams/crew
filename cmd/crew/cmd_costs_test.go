@@ -301,12 +301,25 @@ func TestCostsSayFromWhenTheTranscriptsAreComplete(t *testing.T) {
 }
 
 // finishedTask is a task that was created and merged at the local times given,
-// as "YYYY-MM-DD HH:MM", its merge recorded by crew.
+// as "YYYY-MM-DD HH:MM", with the records a task on the machine has of it.
 func finishedTask(t *testing.T, id, created, merged string) Task {
 	t.Helper()
 	task := taskFile(t, id, "---\nstatus: merged\ncreated: "+costsDay(t, created).Format(time.RFC3339)+"\n---\n## Log\n")
-	recordStatus(t, task, Merged, costsDay(t, merged))
+	ranOnTheMachine(t, task, costsDay(t, created), costsDay(t, merged))
 	return task
+}
+
+// ranOnTheMachine gives a task the records the machine leaves of one that was
+// created and merged at those times: the lead's draft and ready, its dispatch
+// to its first step, the merge crew sync saw, and the driver's last move.
+func ranOnTheMachine(t *testing.T, task Task, created, merged time.Time) {
+	t.Helper()
+	c := testCrew{}
+	recordStatus(t, task, Draft, created)
+	recordStatus(t, task, Ready, created)
+	c.movedAt(t, task, created, "dispatch", worker.Implementing{})
+	recordStatus(t, task, Merged, merged)
+	c.movedAt(t, task, merged.Add(10*time.Second), "Merged", worker.Delivered{})
 }
 
 // A driven spike finished when it reported. Neither its dismissal nor an abandon
@@ -630,7 +643,7 @@ func TestCostsKeepATaskThatFinishedBeforeAnotherMachineTookOver(t *testing.T) {
 // Before crew migrate, costs can't tell when a merged task finished, so it
 // refuses rather than leave the task out unsaid.
 func TestCostsRefuseBeforeCrewMigrate(t *testing.T) {
-	task := finishedTask(t, "a", "2026-11-13 10:00", "2026-11-18 12:00")
+	task := taskFile(t, "a", "---\nstatus: merged\n---\n## Log\n")
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +694,7 @@ func costsFixture(t *testing.T) (testCrew, []string) {
 		}
 		writeFile(t, f.Crew, "---\nstatus: merged\ncreated: "+at("2026-11-10 08:00").Format(time.RFC3339)+"\n---\n## Log\n",
 			"projects", project, "tasks", task+".md")
-		recordStatus(t, Task{Doc{Path: f.path("projects", project, "tasks", task+".md")}}, Merged, at("2026-11-18 12:00"))
+		ranOnTheMachine(t, Task{Doc{Path: f.path("projects", project, "tasks", task+".md")}}, at("2026-11-10 08:00"), at("2026-11-18 12:00"))
 	}
 	workers := map[string]float64{"p": 10, "q": 30}
 	for project, task := range map[string]string{"p": "001-a", "q": "001-b"} {
@@ -851,6 +864,43 @@ func TestCostsWithoutAProjectCountEveryProjectWherever(t *testing.T) {
 	t.Chdir(repo)
 	if got := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...); got != everywhere {
 		t.Errorf("run in a project's repo, the report is:\n%s\nwant:\n%s", got, everywhere)
+	}
+}
+
+// The spend that's no step's of a task has a row for each who spent it, read
+// from the transcripts: the brief reviews, whose median is per task, and the
+// lead's, the goal leads', the gardener's and everyone else's sessions.
+func TestCostsChargeTheSpendOutsideATasksSteps(t *testing.T) {
+	c, dates := costsFixture(t)
+	writeFile(t, c.Crew, "---\nstatus: working\n---\n", "projects", "p", "goals", "001-g.md")
+	p, err := c.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, text := costsDay(t, "2026-11-19 09:00"), `{"type":"text"}`
+	gardener, goalLead := transcriptFolder(gardenerCheckout(p)), transcriptFolder(goalCheckout(p, c.goals("p")[0]))
+	writeTranscript(t, claudeTranscripts(), gardener+"/s.jsonl", dollarsLine("gardener", sent, 6, text))
+	writeTranscript(t, claudeTranscripts(), goalLead+"/s.jsonl", dollarsLine("goal-lead", sent, 8, text))
+	writeTranscript(t, claudeTranscripts(), goalLead+"/s/subagents/agent-a.jsonl", dollarsLine("goal-agent", sent, 9, text))
+
+	got := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...)
+	rows := map[string]bool{}
+	for line := range strings.Lines(got) {
+		rows[strings.Join(strings.Fields(line), " ")] = true
+	}
+	for _, want := range []string{
+		"Brief review $3.00 3.1% 2 $1.50",
+		"Lead sessions $16 17%",
+		"Lead's agents $3.00 3.1%",
+		"Goal-lead sessions $8.00 8.3%",
+		"Goal leads' agents $9.00 9.4%",
+		"Gardener $6.00 6.3%",
+		"Other Claude Code sessions $11 11%",
+		"All $96 100% 2 $22",
+	} {
+		if !rows[want] {
+			t.Errorf("no row says %q:\n%s", want, got)
+		}
 	}
 }
 
