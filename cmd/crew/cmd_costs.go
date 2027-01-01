@@ -591,8 +591,8 @@ func costsIn(ts transcripts, tasks map[string]Task, elsewhere []tenure, project 
 			// Another project's spend is ignored. Only spend that's no
 			// project's is reported, as left out.
 			if c.project == "" {
-				if rt, ok := apiRates[c.model]; ok {
-					r.noProject += rt.dollars(c.usage)
+				if cost, ok := r.price(c); ok {
+					r.noProject += cost
 				} else {
 					r.noProjectUnpriced[c.model] += c.usage.total()
 				}

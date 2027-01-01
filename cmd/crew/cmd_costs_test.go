@@ -820,7 +820,8 @@ func TestCostsChargeALeadsSpendToTheProjectInItsName(t *testing.T) {
 
 // With a project, costsIn counts what belongs to it and the tasks of it,
 // leaves another project's spend out unmentioned, and totals the spend that's
-// no project's apart from what it counts, with the tokens it couldn't price.
+// no project's apart from what it counts, priced as the rows are, with the
+// tokens it couldn't price.
 func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T) {
 	at := costsDay(t, "2026-11-18 10:00")
 	sent := func(project, task, model string, output int) *charge {
@@ -831,6 +832,8 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 		sent("q", "q/b", "claude-opus-5-5", 1_500_000), // $30, another project's
 		sent("", "", "claude-opus-5-5", 250_000),       // $5, no project's
 		sent("", "", "claude-mystery-1", 4_000),        // no project's, no rate
+		// no project's, $0.50: a long prompt's price
+		{owner{step: stepOther}, &message{"claude-haiku-5-5", at, claudeUsage{Input: 1_000_000}}},
 	}}
 	tasks := map[string]Task{
 		"p/a": finishedTask(t, "a", "2026-11-10 08:00", "2026-11-18 12:00"),
@@ -840,15 +843,20 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.total != 10 || r.noProject != 5 || r.noProjectUnpriced["claude-mystery-1"] != 4_000 || len(r.taskTotals) != 1 {
-		t.Errorf("total %v, left out %v and unpriced %v, %d tasks; want 10, 5, 4000 of claude-mystery-1 and 1",
+	if r.total != 10 || r.noProject != 5.5 || r.noProjectUnpriced["claude-mystery-1"] != 4_000 || len(r.taskTotals) != 1 {
+		t.Errorf("total %v, left out %v and unpriced %v, %d tasks; want 10, 5.5, 4000 of claude-mystery-1 and 1",
 			r.total, r.noProject, r.noProjectUnpriced, len(r.taskTotals))
 	}
 	var out strings.Builder
 	r.print(&out)
-	if want := "$5.00, from leads for every project"; !strings.Contains(out.String(), want) ||
-		!strings.Contains(out.String(), "Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.") {
-		t.Errorf("report:\n%s\nwant it to say %q and how many tokens it couldn't price", out.String(), want)
+	for _, want := range []string{
+		"$5.50, from leads for every project",
+		"Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.",
+		"claude-haiku-5-5, for a prompt over 100,000 tokens:", // a rate only the spend left out used
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report doesn't say %q:\n%s", want, out.String())
+		}
 	}
 }
 
