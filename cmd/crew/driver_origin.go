@@ -358,6 +358,8 @@ func newestOf(wt, here, there string) worker.Commit {
 // never held: crew can't tell how to bring the two together. It's nil when they
 // haven't diverged. here and there are tips'.
 func waitIfDiverged(wt, branch, here, there string) error {
+	// Equal tips get no shortcut: when the clone lacks that commit, git says no, and a
+	// person has to look.
 	if there == "" || holds(wt, there, here) || held(wt, branch, there) {
 		return nil
 	}

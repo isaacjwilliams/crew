@@ -100,7 +100,7 @@ func TestHolds(t *testing.T) {
 
 // Two tips at one commit are level only when the clone has it: in a damaged clone crew
 // can't tell, so the step waits for a person.
-func TestTipsAtACommitTheCloneLacksAreNotLevel(t *testing.T) {
+func TestWaitIfDivergedAtACommitTheCloneLacks(t *testing.T) {
 	g := gitRepo{t, stackRepo(t)}
 	lacked := strings.Repeat("1", 40)
 	if err := waitIfDiverged(g.repo, "main", lacked, lacked); err == nil {
