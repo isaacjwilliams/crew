@@ -259,8 +259,8 @@ func (c *Crew) mergeRelease(tag string, paused []*Project) error {
 }
 
 // stillPaused checks, under the ledger lock, that the pause crew upgrade made
-// still holds: no project resumed or added since, and no session mid-turn, such
-// as one idle when the pause began that a background review has woken since.
+// still holds: no project resumed or added since, and nothing at work (underWay),
+// such as a goal lead idle when the pause began that background work has woken since.
 func (c *Crew) stillPaused(paused []*Project) error {
 	stopped := func(what string) error {
 		return fail("%s while sessions wrapped up, so crew upgrade stopped before merging; run it again", what)
@@ -289,16 +289,16 @@ func (c *Crew) stillPaused(paused []*Project) error {
 	return nil
 }
 
-// underWay names the projects' work under way: their busy sessions, and their
+// underWay names the projects' work under way: their busy goal leads, and their
 // tasks with a call running. It fails if claude agents can't list the sessions.
 func (c *Crew) underWay(projects []*Project) ([]string, error) {
-	busy, err := c.busySessions(projects)
+	busy, err := c.busyGoalLeads(projects)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
-	for _, s := range busy {
-		names = append(names, s.label)
+	for _, l := range busy {
+		names = append(names, l.label())
 	}
 	for _, p := range projects {
 		for _, t := range c.tasks(p.Name) {

@@ -106,7 +106,7 @@ func TestPauseWaitsWhileAGoalLeadIsMidTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			busy := f.sessions([]*Project{p})
+			busy := f.goalLeads([]*Project{p})
 			synctest.Test(t, func(t *testing.T) {
 				turn := time.AfterFunc(c.endsAfter, func() {
 					f.fakes.change(func() { f.fakes.claude.Jobs[0] = idleLead("g1") })
