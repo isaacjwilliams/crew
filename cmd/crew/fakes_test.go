@@ -285,15 +285,14 @@ func importData(text string) string { return fmt.Sprintf("data %d\n%s\n", len(te
 // worktree is where this machine keeps the task's worktree.
 func (f testCrew) worktree() string { return filepath.Join(f.work, "p", testTask) }
 
-// task writes the task, a working one with a worker, job w1, whose worktree is
-// on this machine, then changes or adds the front matter lines given.
+// task writes the task, a working one whose worktree is on this machine, then
+// changes or adds the front matter lines given.
 func (f testCrew) task(t *testing.T, fields ...string) Task {
 	t.Helper()
 	if _, err := os.Stat(f.worktree()); err != nil {
 		runIn(t, f.repo, "git", "worktree", "add", "-q", f.worktree(), testBranch)
 	}
-	base := []string{"project: p", "status: working", "base: main", "branch: " + testBranch, "worktree: " + f.worktree(),
-		"worker_name: crew-p-" + testTask, "worker_job: w1", "worker_session: w1-session"}
+	base := []string{"project: p", "status: working", "base: main", "branch: " + testBranch, "worktree: " + f.worktree()}
 	task := reportTask(t, f.Crew, "p", testTask, false, base...)
 	for _, field := range fields {
 		k, v, _ := strings.Cut(field, ": ")
@@ -1663,6 +1662,10 @@ func (f testCrew) sessionsLeftAlone(t *testing.T) {
 		}
 	}
 }
+
+// oldSession is a front-matter line that gives a task the background session of job w1
+// (workers), which it worked in before crew ran tasks through drivers.
+const oldSession = "worker_session: w1-session"
 
 // workers has claude agents list w1 alone, in state, with its process open or
 // not.

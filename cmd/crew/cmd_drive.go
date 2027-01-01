@@ -64,7 +64,7 @@ func (c *Crew) drivenTask(arg string) (Task, error) {
 		return Task{}, err
 	}
 	if !t.stepStatus().driven {
-		return Task{}, fail("%s has no step on record, so it has no driver: its worker is a background session", t.ID())
+		return Task{}, fail("%s has no step on record, so it has no driver", t.ID())
 	}
 	return t, nil
 }

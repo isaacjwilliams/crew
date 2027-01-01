@@ -168,7 +168,9 @@ func (c *Crew) launchGoalLead(p *Project) (launcher, error) {
 	if err != nil {
 		return launcher{}, err
 	}
-	return c.newLauncher(p, "lead", "goal-lead", settings, "--permission-mode", p.Settings["LEAD_PERMISSION_MODE"]), nil
+	flags, fingerprint := settings.flagsAndFingerprint(
+		[]string{"--agent", "goal-lead", "--permission-mode", p.Settings["LEAD_PERMISSION_MODE"]}, c.agentFiles("goal-lead"))
+	return launcher{p: p, flags: flags, fingerprint: fingerprint}, nil
 }
 
 // crew goal start GOAL: starts its goal lead, which plans every item.
@@ -209,14 +211,14 @@ func (c *Crew) goalStart(g Goal) error {
 	}
 	g.Set("checkout", co)
 	g.Set("lead_name", name)
-	l, err := c.launchSession(start, g.Doc, co, fmt.Sprintf("You are the goal lead for goal %s in project %s.\nGoal file: %s\nYour working directory is a checkout of origin/%s; read the code there.\nRead the goal file completely, then follow your workflow for a new goal.",
+	l, err := c.launchSession(start, g, co, fmt.Sprintf("You are the goal lead for goal %s in project %s.\nGoal file: %s\nYour working directory is a checkout of origin/%s; read the code there.\nRead the goal file completely, then follow your workflow for a new goal.",
 		g.ID(), p.Name, g.Path, p.DefaultBranch()), false)
 	if errors.As(err, new(notStarted)) {
 		return fail("could not start the goal lead; %v", err)
 	} else if err != nil {
 		return err
 	}
-	l.record(g.Doc)
+	l.record(g)
 	g.Set("status", string(GoalRunning))
 	g.Touch()
 	g.Log(fmt.Sprintf("started: goal lead %s (session %s) in %s", l.job, orUnknown(l.session), co))
@@ -465,14 +467,14 @@ func (c *Crew) goalFollowup(g Goal) error {
 		return err
 	}
 	g.Set("checkout", co)
-	l, err := c.relaunch(start, g.Doc, co,
+	l, err := c.relaunch(start, g, co,
 		fmt.Sprintf("New input for goal %s (goal file: %s):%s\nFollow your workflow for new input.", g.ID(), g.Path, input),
 		fmt.Sprintf("You are the goal lead for goal %s in project %s, which is already under way.\nGoal file: %s\nYour working directory is a checkout of origin/%s; read the code there.\nRead the goal file completely, and the files of the tasks under its Items, before acting.",
 			g.ID(), p.Name, g.Path, p.DefaultBranch()))
 	if err != nil {
 		return err
 	}
-	l.record(g.Doc)
+	l.record(g)
 	g.Set("unsent_notes", "0")
 	g.Set("interrupted", "")
 	g.Touch()

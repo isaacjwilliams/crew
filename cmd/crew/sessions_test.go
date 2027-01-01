@@ -9,9 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
-	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 )
 
 // A session's turn has ended when its transcript ends with a turn_duration entry;
@@ -142,33 +139,6 @@ func TestStopJobsGivesUpAfterTenSeconds(t *testing.T) {
 	}
 	if fakes.slept != 10*time.Second {
 		t.Errorf("stopJobs waited %v, want 10s", fakes.slept)
-	}
-}
-
-func TestAWorkerWithoutAModelOrEffortLaunchesAsBefore(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	c := &Crew{Home: t.TempDir()}
-	if err := os.MkdirAll(c.path("config"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(c.path("config/worker-settings.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k"}}
-	unset, err := c.launchWorker(p, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sonnet, err := c.launchWorker(p, "sonnet", "medium")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(unset.flags, "--model") || unset.model != "" {
-		t.Errorf("a worker without a model got one: %q, model %q", unset.flags, unset.model)
-	}
-	// The model and effort are recorded and compared on their own, so they change neither.
-	if !slices.Equal(sonnet.flags, unset.flags) || sonnet.fingerprint != unset.fingerprint || sonnet.model != "sonnet" || sonnet.effort != "medium" {
-		t.Errorf("a model or effort changed the flags or fingerprint: %q %s, want %q %s", sonnet.flags, sonnet.fingerprint, unset.flags, unset.fingerprint)
 	}
 }
 
@@ -502,54 +472,14 @@ func TestAgentFilesAreTheAgentsOwnEverySubagentsAndItsProcedures(t *testing.T) {
 	writeFile(t, c, "# Splitting", "procedures/shared/splitting.md")
 	t.Setenv("HOME", t.TempDir())
 	installed := installedAgents()
-	want := []string{installed + "/implementer.md", installed + "/casual-observer.md", installed + "/reviewer.md"}
-	if got := c.agentFiles("implementer"); !slices.Equal(got, want) {
-		t.Errorf("agentFiles(implementer) = %v, want %v", got, want)
-	}
 	shared := c.path("procedures/shared/splitting.md")
-	want = []string{installed + "/goal-lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared}
+	want := []string{installed + "/goal-lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared}
 	if got := c.agentFiles("goal-lead"); !slices.Equal(got, want) {
 		t.Errorf("agentFiles(goal-lead) = %v, want %v", got, want)
 	}
 	want = []string{installed + "/lead.md", installed + "/casual-observer.md", installed + "/reviewer.md", shared, c.path("procedures/goals.md")}
 	if got := c.agentFiles("lead"); !slices.Equal(got, want) {
 		t.Errorf("agentFiles(lead) = %v, want %v", got, want)
-	}
-}
-
-// Claude Code's agent, given the installed profiles and the home's subagents,
-// fingerprints an implementer as a worker's launcher does, so the fingerprints
-// tasks record still match once workers start through it. The implementer's
-// settings turn off what a worker's do of yours, and neither fingerprint counts it.
-func TestClaudeCodesFingerprintOfAnImplementerIsAWorkersLaunchers(t *testing.T) {
-	c := &Crew{Home: t.TempDir()}
-	fakeYourSetup(t)
-	os.Mkdir(c.path("agents"), 0o755)
-	os.MkdirAll(installedAgents(), 0o755)
-	for _, a := range []string{"lead", "goal-lead", "implementer", "gardener", "reviewer", "casual-observer"} {
-		os.WriteFile(c.path("agents", a+".md"), []byte(a), 0o644)
-		os.WriteFile(filepath.Join(installedAgents(), a+".md"), []byte("You are the "+a+"."), 0o644)
-	}
-	os.Mkdir(c.path("config"), 0o755)
-	os.WriteFile(c.path("config/worker-settings.json"), []byte("{}"), 0o644)
-	p := &Project{Name: "p", Dir: t.TempDir(), Settings: Settings{"WORKER_PERMISSION_MODE": "auto", "WORKER_AUTOCOMPACT_WINDOW": "400k"}}
-	launcher, err := c.launchWorker(p, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings, err := c.workerSettings(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	implementer := claudecode.Options{Profile: "implementer", PermissionMode: "auto", Autocompact: "400k",
-		Settings: settings.loaded, CountedSettings: settings.counted}
-	if !slices.Contains(launcher.flags, implementer.Settings) {
-		t.Errorf("a worker's launcher starts it with %q, want the settings Claude Code gives an implementer, %s", launcher.flags, implementer.Settings)
-	}
-	claudeCode := claudecode.New(claudecode.Config{Roles: map[agent.Role]claudecode.Options{agent.Implementer: implementer},
-		Profiles: installedAgents(), Subagents: c.subagents()})
-	if got := claudeCode.Fingerprint(agent.Implementer); got != launcher.fingerprint {
-		t.Errorf("Claude Code's fingerprint of an implementer = %s, a worker's launcher's = %s", got, launcher.fingerprint)
 	}
 }
 
@@ -590,44 +520,6 @@ func TestSessionRolesAreTheAgentsTheLeadMayNotRunAsSubagents(t *testing.T) {
 	}
 }
 
-// A clean restack works in the worktree without the ledger lock, so while
-// one is open no session starts there.
-func TestNoSessionStartsWhileARestackIsOpen(t *testing.T) {
-	f := newTestCrew(t, "git")
-	task := f.task(t)
-	tip := gitRepo{t, f.worktree()}.git("rev-parse", "HEAD")
-	add(t, task, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: tip, Base: "main", Cut: tip, Onto: tip, NewBase: "main"}})
-	p, err := f.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start, err := f.launchWorker(p, task.Model(), task.Effort())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = f.launchSession(start, task.Doc, f.worktree(), "start over", false)
-	if want := "crew is making 001-task's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack 001-task --finish' finishes one crew was stopped in"; err == nil || err.Error() != want {
-		t.Errorf("launchSession said %v, want %q", err, want)
-	}
-	f.sessionsLeftAlone(t)
-}
-
-// The default project's task would win a bare ID, so the command names this one by path.
-func TestTheCommandThatFinishesARestackNamesItsOwnProjectsTask(t *testing.T) {
-	f := newTestCrew(t, "git")
-	reportTask(t, f.Crew, "p", testTask, false, "project: p")
-	theirs := reportTask(t, f.Crew, "q", testTask, false, "project: q")
-	add(t, theirs, Record{By: byCrewDrive, Payload: &Restack{Reason: "parent moved", Branch: testBranch, From: "a", Base: "main", Cut: "b", Onto: "c", NewBase: "main"}})
-	t.Setenv("CREW_PROJECT", "p")
-	if err, want := f.refuseWhileRestacking(theirs.Doc), "'crew restack '"+theirs.Path+"' --finish' finishes"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("the refusal is %v, want %q in it", err, want)
-	}
-}
-
-// The tests of relaunch and launchSession below start from a goal lead, the only
-// session crew resumes this way.
-
 // resumedJob is the job a resume of g1-session runs as: claude names a job by the
 // first 8 characters of its session's ID.
 const resumedJob = "g1-sessi"
@@ -644,7 +536,7 @@ func (f testCrew) relaunchLead(g Goal, start launcher, settingsChanged bool) (la
 		}
 	}
 	return runInProcess(f.Crew, func(op *Crew) (launch, error) {
-		return op.relaunch(start, g.Doc, f.repo, "carry on", "start over")
+		return op.relaunch(start, g, f.repo, "carry on", "start over")
 	})
 }
 
@@ -681,7 +573,7 @@ func TestRelaunchStartsNoOtherSessionAfterALaunchThatNeverReturns(t *testing.T) 
 
 	said := watchTerminal(t)
 	began := time.Now()
-	_, err := f.relaunch(start, g.Doc, f.repo, "carry on", "start over")
+	_, err := f.relaunch(start, g, f.repo, "carry on", "start over")
 	finishedNear(t, time.Since(began), launchLimit)
 	out := said()
 	t.Logf("relaunch said:\n%s%v", out, err)

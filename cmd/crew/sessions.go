@@ -655,11 +655,11 @@ func (c *Crew) stopJobs(jobs []string) []string {
 }
 
 // closeSession stops a session's process, if as lists it open and idle, before
-// launchSession starts another for its file. Resuming a session whose process is
-// open starts a copy of it ("already running in the background"), and a fresh
-// session would work beside it. A background session keeps its process open for
-// about an hour after its turn ends. It returns the job whose process stays open,
-// and then nothing should be launched in its place.
+// another starts in its place. Resuming a session whose process is open starts a
+// copy of it ("already running in the background"), and a fresh session would work
+// beside it. A background session keeps its process open for about an hour after its
+// turn ends. It returns the job whose process stays open, and then nothing should be
+// launched in its place.
 func (c *Crew) closeSession(as Agents, session string) (open string) {
 	for _, a := range as {
 		if a.SessionID != session || !a.open() {
@@ -693,28 +693,17 @@ func (c *Crew) removeSession(as Agents, job string) bool {
 	return true
 }
 
-// A launcher starts the background session a ledger file records, and resumes a goal
-// lead's. launchGoalLead builds a goal lead's, and is the only place its launch flags are
+// A launcher starts a goal lead's background session, and resumes it.
+// launchGoalLead builds it, and is the only place a goal lead's launch flags are
 // chosen; launchSession builds the command line around them. A worker's calls have
-// no launcher: driverAgent chooses what they run with. launchWorker builds one for
-// a worker's background session, and crew starts none of those now.
+// no launcher: driverAgent chooses what they run with.
 type launcher struct {
-	p      *Project
-	prefix string   // of the file's keys for the session: worker_name, lead_session, …
-	flags  []string // a fresh session's launch flags, but for its name, MCP config and model
-	model  string   // the model a fresh session runs on, or "" for the default; only launchWorker sets it
-	effort string   // the effort level a fresh session runs at, or "" for the user's own setting; only launchWorker sets it
+	p     *Project
+	flags []string // a fresh session's launch flags, but for its name and MCP config
 	// fingerprint is a hash of crew's and the project's part of what a fresh
 	// session loads now: its flags, with its settings as countedSettings has
 	// them, and its agent files.
 	fingerprint string
-}
-
-// newLauncher is the launcher of agent's sessions for project p, whose keys
-// start with prefix, with these settings and these launch flags besides the agent.
-func (c *Crew) newLauncher(p *Project, prefix, agent string, settings launchSettings, flags ...string) launcher {
-	flags, fingerprint := settings.flagsAndFingerprint(append([]string{"--agent", agent}, flags...), c.agentFiles(agent))
-	return launcher{p: p, prefix: prefix, flags: flags, fingerprint: fingerprint}
 }
 
 // sessionRoles are the agents that run as sessions of their own. Every other
@@ -751,31 +740,20 @@ func (c *Crew) subagents() []string {
 	return names
 }
 
-// A started (or resumed) background session.
+// A started (or resumed) background session of a goal lead.
 type launch struct {
 	job, session string
-	mode         string   // "resume", "fresh", or "fresh: <why>" when crew chose it
-	by           launcher // what started it
+	mode         string // "resume", "fresh", or "fresh: <why>" when crew chose it
+	fingerprint  string // of what a fresh session loads (launcher)
 }
 
-// record notes the session in d, the ledger file it was launched for: its job
-// and session, and for a fresh session, the fingerprint of what it loaded and
-// the model and effort it runs with. A file whose sessions never had a model or
-// effort, a goal's say, gets no key for it. Nothing reads those two keys now, and
-// writing them goes with launchWorker. It's the only place a session's keys are set.
-func (l launch) record(d Doc) {
-	d.Set(l.by.prefix+"_job", l.job)
-	d.Set(l.by.prefix+"_session", l.session)
+// record notes the session in g's file: its job and session, and for a fresh
+// session, the fingerprint of what it loaded. It's the only place those keys are set.
+func (l launch) record(g Goal) {
+	g.Set("lead_job", l.job)
+	g.Set("lead_session", l.session)
 	if l.mode != "resume" {
-		d.Set(l.by.prefix+"_fingerprint", l.by.fingerprint)
-		// An unset model or effort clears one the file records, but adds no empty key.
-		setUnlessNew := func(key, value string) {
-			if _, ok := d.Lookup(key); ok || value != "" {
-				d.Set(key, value)
-			}
-		}
-		setUnlessNew(l.by.prefix+"_model", l.by.model)
-		setUnlessNew(l.by.prefix+"_effort", l.by.effort)
+		g.Set("lead_fingerprint", l.fingerprint)
 	}
 }
 
@@ -790,28 +768,21 @@ var (
 	jobID    = regexp.MustCompile(`^[[:alnum:]_-]+$`)
 )
 
-// launchSession starts a background session for a ledger file in wt, or resumes
-// the one it records as <prefix>_session, and confirms it started. A fresh
-// session gets the launcher's flags, model and effort, the file's <prefix>_name
-// and the ledger as an extra directory. A resume passes only the session and
-// the prompt: a background session keeps the options it was started with
-// (agent, model, effort, permission mode, settings, --add-dir), and passing any
-// launch flag again makes Claude Code start a copy under a new session instead
-// of continuing this one. A fresh session takes the one it replaces out of agent
-// view once it has started. Both refresh the project's MCP config first
+// launchSession starts a background session for g's goal lead in checkout, or
+// resumes the one g records, and confirms it started. A fresh session gets the
+// launcher's flags, the goal's lead_name and the ledger as an extra directory. A
+// resume passes only the session and the prompt: a background session keeps the
+// options it was started with (agent, permission mode, settings, --add-dir), and
+// passing any launch flag again makes Claude Code start a copy under a new session
+// instead of continuing this one. A fresh session takes the one it replaces out of
+// agent view once it has started. Both refresh the project's MCP config first
 // (refreshMCPConfig), and close the recorded session's process (closeSession).
-func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bool) (launch, error) {
-	// Only a task can have a restack open, and no command starts a task's session
-	// here now, so this goes with launchWorker. What starts a task's work makes the
-	// check itself: crew dispatch, and the driver before each call (mayCall).
-	if err := c.refuseWhileRestacking(d); err != nil {
-		return launch{}, err
-	}
+func (c *Crew) launchSession(start launcher, g Goal, checkout, prompt string, resume bool) (launch, error) {
 	mcp, err := c.refreshMCPConfig(start.p)
 	if err != nil {
 		return launch{}, err
 	}
-	session := d.Get(start.prefix + "_session")
+	session := g.Get("lead_session")
 	// This refusal isn't notStarted, so relaunch doesn't start a fresh one either:
 	// what the ledger keeps for the session (goal notes, say) waits for a later tick.
 	if err := c.closeRecorded(session, resume); err != nil {
@@ -823,17 +794,9 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	} else {
 		// --add-dir takes more than one value, so it must never be the last flag
 		// before the prompt. The MCP flags go first: see refreshMCPConfig.
-		// --model and --effort take one value each, so they're safe before the prompt.
-		var options []string
-		if start.model != "" {
-			options = append(options, "--model", start.model)
-		}
-		if start.effort != "" {
-			options = append(options, "--effort", start.effort)
-		}
-		cmd = c.claude(slices.Concat([]string{"--name", d.Get(start.prefix + "_name"), "--add-dir", c.Home, "--bg"}, mcp, start.flags, options, []string{prompt})...)
+		cmd = c.claude(slices.Concat([]string{"--name", g.Get("lead_name"), "--add-dir", c.Home, "--bg"}, mcp, start.flags, []string{prompt})...)
 	}
-	cmd.Dir = wt
+	cmd.Dir = checkout
 	before := transcriptSize(session)
 	raw, err := c.tools.combinedOutput(cmd, launchLimit)
 	// A launch stopped at its limit may have started a session all the same.
@@ -871,16 +834,16 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 	case !ok:
 		return launch{}, notStarted{fmt.Sprintf("claude started job %s, but it failed straight away (see 'claude agents')", job)}
 	case started == "":
-		c.warn("job %s hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as %s_session in %s", job, start.prefix, d.Path)
+		c.warn("job %s hasn't reported its session after 30s, so crew can't confirm it started or record its session; check 'claude agents', then record its session as lead_session in %s", job, g.Path)
 	case resume && started != session:
 		// closeSession left no process open, but one can open again before the
 		// resume reaches it, and then Claude Code starts a copy.
 		c.warn("claude started a copy of session %s as %s; later followups resume the copy", session, started)
 	}
-	// A fresh session replaces the one the file records, so take that one out of
+	// A fresh session replaces the one the goal records, so take that one out of
 	// agent view, unless someone is using it. Then an upgrade that starts every
 	// session fresh leaves no stopped copy of each behind.
-	if replaced := d.Get(start.prefix + "_job"); !resume && replaced != "" {
+	if replaced := g.LeadJob(); !resume && replaced != "" {
 		// The new job runs already, so a failed listing only leaves the old one.
 		if as, err := c.listAgents(); err != nil {
 			c.warn("job %s, which job %s replaces, stays in agent view, since crew can't tell whether someone is using it: %v", replaced, job, err)
@@ -888,7 +851,7 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 			c.removeSession(as, replaced)
 		}
 	}
-	l := launch{job: job, session: started, mode: "fresh", by: start}
+	l := launch{job: job, session: started, mode: "fresh", fingerprint: start.fingerprint}
 	if resume {
 		l.mode = "resume"
 		// A resume that never reported its session continues the recorded one.
@@ -897,16 +860,6 @@ func (c *Crew) launchSession(start launcher, d Doc, wt, prompt string, resume bo
 		}
 	}
 	return l, nil
-}
-
-// refuseWhileRestacking refuses to start work in the worktree of d's task while a
-// clean restack of it is open. That works there without the ledger lock, so work
-// started meanwhile would be on a detached HEAD.
-func (c *Crew) refuseWhileRestacking(d Doc) error {
-	if d.restacking() {
-		return fail("crew is making %s's restack, or was stopped in it, so it started no session; try again once the restack is through: 'crew restack %s --finish' finishes one crew was stopped in", d.ID(), c.taskArg(Task{d}))
-	}
-	return nil
 }
 
 // closeRecorded closes the process of session, the one a ledger file records, or
@@ -973,22 +926,22 @@ func (c *Crew) waitForLaunch(job, recorded string, before int64) (session string
 	return session, true
 }
 
-// relaunch resumes the session a file records as <prefix>_session, or starts a
-// fresh one when it records none, when the resume fails, or when the session's
-// instructions or settings have changed since it started, by its
-// <prefix>_fingerprint. A session recorded before crew kept fingerprints has none,
-// so it counts as changed. A fresh session gets freshPrompt and then prompt.
-func (c *Crew) relaunch(start launcher, d Doc, wt, prompt, freshPrompt string) (launch, error) {
-	session := d.Get(start.prefix + "_session")
-	changed := session != "" && d.Get(start.prefix+"_fingerprint") != start.fingerprint
+// relaunch resumes the session g records for its goal lead, or starts a fresh one
+// when it records none, when the resume fails, or when the session's instructions or
+// settings have changed since it started, by its lead_fingerprint. A session
+// recorded before crew kept fingerprints has none, so it counts as changed. A fresh
+// session gets freshPrompt and then prompt.
+func (c *Crew) relaunch(start launcher, g Goal, checkout, prompt, freshPrompt string) (launch, error) {
+	session := g.Get("lead_session")
+	changed := session != "" && g.Get("lead_fingerprint") != start.fingerprint
 	if session != "" && !changed {
-		l, err := c.launchSession(start, d, wt, prompt, true)
+		l, err := c.launchSession(start, g, checkout, prompt, true)
 		if !errors.As(err, new(notStarted)) {
 			return l, err
 		}
 		c.warn("couldn't resume session %s, so crew tried a fresh one instead; %v", session, err)
 	}
-	l, err := c.launchSession(start, d, wt, freshPrompt+"\n"+prompt, false)
+	l, err := c.launchSession(start, g, checkout, freshPrompt+"\n"+prompt, false)
 	if errors.As(err, new(notStarted)) {
 		return l, fail("could not start a session; %v", err)
 	}
@@ -1108,21 +1061,4 @@ func (c *Crew) goalLeadSettings(p *Project) (launchSettings, error) {
 	lead.del("agent")
 	addPauseHook(lead)
 	return c.leanSessionSettings(lead, "goal-lead", p), nil
-}
-
-// launchWorker is the launcher of a background session for a worker of project p,
-// on model at effort, or on the defaults when they're "". It fails when the
-// worker's settings do (workerSettings).
-//
-// No command uses it: a driver runs a worker's calls. Only the Go tests do, and
-// crew-e2e.sh's start_worker.go. It goes with the rest of the old worker path.
-func (c *Crew) launchWorker(p *Project, model, effort string) (launcher, error) {
-	settings, err := c.workerSettings(p)
-	if err != nil {
-		return launcher{}, err
-	}
-	l := c.newLauncher(p, "worker", "implementer", settings, "--permission-mode", p.Settings["WORKER_PERMISSION_MODE"],
-		"--autocompact", p.Settings["WORKER_AUTOCOMPACT_WINDOW"])
-	l.model, l.effort = model, effort
-	return l, nil
 }

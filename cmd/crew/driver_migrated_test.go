@@ -18,7 +18,7 @@ import (
 func (f testCrew) migrated(t *testing.T, task Task, old oldTask) {
 	t.Helper()
 	f.set(t, task, "base_sha", f.tipOf(t, "main"))
-	for _, field := range old.fields {
+	for _, field := range append([]string{oldSession}, old.fields...) {
 		k, v, _ := strings.Cut(field, ": ")
 		f.set(t, task, k, v)
 	}

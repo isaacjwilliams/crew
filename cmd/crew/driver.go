@@ -163,6 +163,10 @@ func (d driver) takeSteps() (waitsOn string, err error) {
 // closeOldSession closes the background session that a task worked in before crew
 // migrate put it on a step. It refuses while that's in the middle of a turn, since the
 // two would work beside each other.
+//
+// crew has started no such session since v0.39.0. So this can go once every task in
+// flight at the upgrade to it is merged or abandoned, and with it what closes a task's
+// worker_session in crew dispatch and crew cleanup.
 func (d driver) closeOldSession() error {
 	records, err := d.task.Records()
 	if err != nil {

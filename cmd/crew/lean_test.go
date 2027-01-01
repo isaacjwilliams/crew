@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 )
 
 // fakeYourSetup gives a fake HOME a setup like the user's own: two plugins on and
@@ -183,16 +185,16 @@ func fingerprints(t *testing.T, c *Crew) map[string]string {
 		}
 		taken[session] = fingerprint
 	}
-	for session, launch := range map[string]func() (launcher, error){
-		"worker":    func() (launcher, error) { return c.launchWorker(p, "", "") },
-		"goal lead": func() (launcher, error) { return c.launchGoalLead(p) },
-	} {
-		l, err := launch()
-		if err != nil {
-			t.Fatal(err)
-		}
-		taken[session] = l.fingerprint
+	goalLead, err := c.launchGoalLead(p)
+	if err != nil {
+		t.Fatal(err)
 	}
+	taken["goal lead"] = goalLead.fingerprint
+	workers, err := c.driverAgent(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken["worker"] = workers.Fingerprint(agent.Implementer)
 	return taken
 }
 

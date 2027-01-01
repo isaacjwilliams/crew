@@ -100,7 +100,7 @@ func (c *Crew) hostUp(take bool) error {
 }
 
 // trustWorkRoot has the person accept Claude Code's trust dialog for WORK_ROOT, if
-// they haven't yet. Workers start there in background sessions, which can't show
+// they haven't yet. Workers' calls run there with no terminal, so they can't show
 // the dialog. crew install has made the folder by now. crew waits for claude
 // however the person leaves it, Ctrl+C or a closed terminal included, so host up
 // always goes on to enable the services and run crew doctor. Doctor flags the
