@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,14 +12,29 @@ import (
 )
 
 // failsChecks puts on record that the checks of criteria failed on the branch as
-// it is, as a gathering call's return does, and sends the task to fix them at step.
+// it is, and sends the task to fix them at step.
 func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
 	t.Helper()
 	head, err := branchHead(task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range recorded(failedOn(checked(head), criteria...)) {
+	f.gatheringFails(t, task, step, failedOn(checked(head), criteria...))
+}
+
+// gatheringFails puts on record what a gathering call that returns evidence
+// leaves when a check of it failed, and sends the task to fix that at step.
+func (f testCrew) gatheringFails(t *testing.T, task Task, step worker.FixingEvidence, evidence []worker.Evidence) {
+	t.Helper()
+	f.moves(t, task, "Fixed", worker.GatheringEvidence{})
+	at, _, err := stepIn(recordsAfter(t, task, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := add(t, task, Record{Payload: &Called{Step: at.ID, Session: "gathering", Host: f.Host}})
+	result := json.RawMessage(returning(worker.Gathered{Evidence: evidence}))
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: result, Exited: true}})
+	for _, e := range recorded(evidence) {
 		add(t, task, Record{Payload: &e})
 	}
 	f.moves(t, task, moveSomeFailed, step)
@@ -117,10 +133,7 @@ func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
 // the fix with, so it counts as a change to the code.
 func TestAFixCrewCantCompareIsOwedAReview(t *testing.T) {
 	f, task, wt := gatheringTask(t)
-	for _, e := range recorded(failedOn(checked(strings.Repeat("a", 40)), 2)) {
-		add(t, task, Record{Payload: &e})
-	}
-	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
+	f.gatheringFails(t, task, worker.FixingEvidence{}, failedOn(checked(strings.Repeat("a", 40)), 2))
 	before := len(recordsAfter(t, task, 0))
 	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "")))
 	if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
@@ -217,8 +230,9 @@ func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
 	head := wt.git("rev-parse", "HEAD")
 	onto, _ := parentMoves[0].move(t, f) // the parent gets new commits
+	gathered := len(calledHeads(t, task))
 	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "Restarted it.")))
-	heads := calledHeads(t, task)
+	heads := calledHeads(t, task)[gathered:]
 	if len(heads) != 2 || heads[0] != head {
 		t.Fatalf("the calls started on %q, want the fix's on %s, then the gathering's", heads, head)
 	}
