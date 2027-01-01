@@ -278,14 +278,14 @@ func (o spendOwners) callAt(session string, at time.Time) *ownedCall {
 func shareSpend(session []*ownedCall) {
 	var unsaid []*ownedCall // calls with nothing on record, since the last exited one with something
 	for _, call := range session {
-		recorded := call.usage()
+		recorded := call.ended().Usage
 		tokens := recorded.Total().Tokens()
-		if !call.exited() || tokens == 0 {
+		if !call.ended().Exited || tokens == 0 {
 			call.spent = call.sent
 			if len(call.sent.Models) == 0 {
 				call.spent = recorded
 			}
-			if tokens == 0 && (call.exited() || call.leftByItsDriver()) {
+			if tokens == 0 && (call.ended().Exited || call.ended().leftByItsDriver()) {
 				unsaid = append(unsaid, call)
 			}
 			continue
@@ -294,7 +294,7 @@ func shareSpend(session []*ownedCall) {
 		others := tokens - call.sent.Total().Tokens() // what the record holds besides the call's own
 		for _, earlier := range unsaid {
 			sent := earlier.sent.Total().Tokens()
-			if earlier.exited() || others > sent/2 {
+			if earlier.ended().Exited || others > sent/2 {
 				call.spent = without(call.spent, earlier.sent)
 				others -= sent
 			}

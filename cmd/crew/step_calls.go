@@ -3,10 +3,10 @@ package main
 // The calls a task's steps made, as its records have them.
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
@@ -39,26 +39,8 @@ func stepCalls(records []Record) []stepCall {
 	return calls
 }
 
-// exited is whether the call's process exited of its own accord (CallEnded.Exited).
-func (c stepCall) exited() bool {
-	e := c.end.CallEnded()
-	return e != nil && e.Exited
-}
-
-// leftByItsDriver is whether another driver than its own recorded its end.
-func (c stepCall) leftByItsDriver() bool {
-	e := c.end.CallEnded()
-	return e != nil && e.leftByItsDriver()
-}
-
-// usage is what the call's records say it spent: nothing until it ends, or when
-// crew couldn't tell.
-func (c stepCall) usage() agent.Usage {
-	if e := c.end.CallEnded(); e != nil {
-		return e.Usage
-	}
-	return agent.Usage{}
-}
+// ended is what the record of the call's end says: nothing while it has none.
+func (c stepCall) ended() *CallEnded { return cmp.Or(c.end.CallEnded(), &CallEnded{}) }
 
 // ranOnlyInSteps is whether every call made for the task with these records is
 // on record with its step. It's false for a task crew dispatched before it ran

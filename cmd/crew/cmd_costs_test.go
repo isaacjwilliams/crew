@@ -299,6 +299,7 @@ type machineCall struct {
 	session string
 	dollars map[string]float64 // what its record says it spent, by model
 	stopped bool               // crew ended it
+	runs    bool               // it has no end on record yet
 }
 
 func called(began string, step worker.Step, session string, dollars map[string]float64) machineCall {
@@ -312,6 +313,9 @@ func ran(t *testing.T, task Task, calls ...machineCall) {
 		began := costsDay(t, c.began)
 		stepped := add(t, task, Record{At: began, Payload: &Stepped{Step: c.step.Name(), Move: "dispatch"}})
 		called := add(t, task, Record{At: began, Payload: &Called{Step: stepped.ID, Session: c.session, Host: "here"}})
+		if c.runs {
+			continue
+		}
 		usage := agent.Usage{Models: map[string]agent.Spend{}}
 		for model, dollars := range c.dollars {
 			usage.Models[model] = agent.Spend{Output: int(dollars * 50_000), Dollars: dollars}
@@ -631,31 +635,18 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 	twenty := map[string]float64{opus: 20}
 	for name, c := range map[string]struct {
 		call  machineCall
-		runs  bool
 		weeks [2]float64 // what's spent in each
 	}{
-		"one that exited":    {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), false, [2]float64{0, 20}},
-		"one crew stopped":   {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", stopped: true}, false, [2]float64{0, 20}},
-		"one that runs":      {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), true, [2]float64{0, 20}},
-		"one within a range": {called("2026-11-22 23:45", worker.Implementing{}, "s", twenty), false, [2]float64{20, 0}},
+		"one that exited":    {called("2026-11-22 23:55", worker.Implementing{}, "s", twenty), [2]float64{0, 20}},
+		"one crew stopped":   {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", stopped: true}, [2]float64{0, 20}},
+		"one that runs":      {machineCall{began: "2026-11-22 23:55", step: worker.Implementing{}, session: "s", runs: true}, [2]float64{0, 20}},
+		"one within a range": {called("2026-11-22 23:45", worker.Implementing{}, "s", twenty), [2]float64{20, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
 			task := f.task(t)
 			f.movedAt(t, task, costsDay(t, "2026-11-20 09:00"), "dispatch", worker.Implementing{})
 			ran(t, task, c.call)
-			if c.runs {
-				records, err := task.Records()
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Remove(task.RecordsPath()); err != nil {
-					t.Fatal(err)
-				}
-				if err := task.AddRecords(records[:len(records)-1]...); err != nil { // without its end
-					t.Fatal(err)
-				}
-			}
 			began := costsDay(t, c.call.began)
 			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/s.jsonl",
 				dollarsLine("m1", began.Add(time.Minute), 15, `{"type":"text"}`),
@@ -691,12 +682,7 @@ func aMinuteApart(t *testing.T, task Task) {
 	for i := range records {
 		records[i].At = begun.Add(time.Duration(i) * time.Minute)
 	}
-	if err := os.Remove(task.RecordsPath()); err != nil {
-		t.Fatal(err)
-	}
-	if err := task.AddRecords(records...); err != nil {
-		t.Fatal(err)
-	}
+	rewriteRecords(t, task, records)
 }
 
 // A task whose spend this machine's transcripts may not hold whole is left out
