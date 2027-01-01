@@ -185,6 +185,56 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	}
 }
 
+// gathersWithBody is gathersHere, and the call gives the PR a new body too.
+func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
+	return func() string {
+		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...), PRBody: body})
+	}
+}
+
+// A new body goes on record between a gathering call's evidence and its move. The
+// fix follows all the same, told of that call's failed checks and no earlier one's.
+func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
+	f, task, wt := gatheringTask(t)
+	before := len(recordsAfter(t, task, 0))
+	calls := f.driveTurns(t, task, takingTurns(t,
+		gathersWithBody(wt, "It pages.", 2), fixes(wt, commitsNothing, "Restarted it."),
+		gathersWithBody(wt, "It pages by 100.", 1), fixes(wt, commitsNothing, "Restarted it.")))
+	want := []string{"SomeFailed", "FixedOutsideCode", "SomeFailed", "FixedOutsideCode"}
+	if moves := movesOf(t, task); len(moves) < 4 || !slices.Equal(moves[len(moves)-4:], want) {
+		t.Fatalf("the task made the moves %q since %d records, want them to end %q", stepsSince(t, task, before), before, want)
+	}
+	head := wt.git("rev-parse", "HEAD")[:12]
+	for call, failed := range map[int]string{
+		1: "### 2. It sorts. (on " + head + ")\n\nthe check of 2: FAIL",
+		3: "### 1. It pages. (on " + head + ")\n\nthe check of 1: FAIL",
+	} {
+		_, told, _ := strings.Cut(calls[call].Prompt, "# The checks that failed\n")
+		if !strings.HasSuffix(strings.TrimSpace(told), "\n\n"+failed) || strings.Count(told, "###") != 1 {
+			t.Errorf("fixing call %d is told of the checks\n%s\nwant only\n%s", call, told, failed)
+		}
+	}
+}
+
+// A task that stopped for want of the failed check on record goes on with the
+// records as they are.
+func TestADriverFixesACheckRecordedBeforeANewBody(t *testing.T) {
+	f, task, _ := gatheringTask(t)
+	head, err := branchHead(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range recorded(failedOn(checked(head), 2)) {
+		add(t, task, Record{Payload: &e})
+	}
+	add(t, task, Record{Payload: &PRBody{Text: "It pages."}})
+	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
+	calls := f.driveTurns(t, task, takingTurns(t))
+	if len(calls) != 1 || !strings.Contains(calls[0].Prompt, "\n\nthe check of 2: FAIL\n") {
+		t.Errorf("crew made the calls %+v, want the fix of the failed check", calls)
+	}
+}
+
 // The failed checks ran on the head the task came with, so a fixing call starts
 // on that, even when the task's parent has moved since. The base check waits for
 // the next gathering.
@@ -252,16 +302,22 @@ func failsAndIsFixed(wt gitRepo, criteria ...int) []func() string {
 func TestTheThirdFailedGatheringAsksTheLead(t *testing.T) {
 	for name, c := range map[string]struct {
 		failed [3][]int
+		bodies bool // whether each gathering call gives the PR a new body too
 		says   string
 	}{
-		"one criterion each time": {[3][]int{{2}, {2}, {2}}, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
-		"criteria taking turns":   {[3][]int{{2}, {1}, {1, 2}}, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
+		"one criterion each time": {[3][]int{{2}, {2}, {2}}, false, "\nFailed: 2. It sorts.\nFailed: 2. It sorts.\nFailed: 2. It sorts."},
+		"criteria taking turns":   {[3][]int{{2}, {1}, {1, 2}}, false, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 1. It pages.; 2. It sorts."},
+		"a new body each time":    {[3][]int{{2}, {1}, {2}}, true, "\nFailed: 2. It sorts.\nFailed: 1. It pages.\nFailed: 2. It sorts."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := gatheringTask(t)
 			var turns []func() string
-			for _, criteria := range c.failed {
-				turns = append(turns, failsAndIsFixed(wt, criteria...)...)
+			for i, criteria := range c.failed {
+				round := failsAndIsFixed(wt, criteria...)
+				if c.bodies { // each unlike the one on record, or crew refuses it
+					round[0] = gathersWithBody(wt, fmt.Sprintf("It pages, take %d.", i+1), criteria...)
+				}
+				turns = append(turns, round...)
 			}
 			calls := f.driveTurns(t, task, takingTurns(t, turns...))
 			if len(calls) != 5 {
