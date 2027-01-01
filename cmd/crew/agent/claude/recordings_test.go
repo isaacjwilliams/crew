@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,103 +17,36 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/agenttest"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
+	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// A recording is one recorded call, as record wrote it: what crew sent it,
-// and its output.
-type recording struct {
-	sent
-	output string // the path of its output file
-}
+// A recording is a recorded call, as this package reads one.
+type recording struct{ recordings.Call }
 
-// sent is what crew sent a call: its command line and its stdin, with the
-// session and scratch directory the run that sent them chose.
-type sent struct {
-	call
-	stdin []byte
-}
-
-// readRecordings reads the recording in dir: each call's files, from 1.json
-// on, as record wrote them. It's none when dir holds no 1.json. It names each
-// call's output, and reads none: a call that has lost its output is an error.
-func readRecordings(dir string) ([]recording, error) {
+// readable is calls, each as a recording.
+func readable(calls []recordings.Call) []recording {
 	var rs []recording
-	for n := 1; ; n++ {
-		base := filepath.Join(dir, fmt.Sprint(n))
-		b, err := os.ReadFile(base + ".json")
-		if errors.Is(err, fs.ErrNotExist) {
-			return rs, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		r := recording{output: base + ".output"}
-		if err := json.Unmarshal(b, &r.call); err != nil {
-			return nil, fmt.Errorf("%s.json: %w", base, err)
-		}
-		if r.stdin, err = os.ReadFile(base + ".stdin"); err != nil {
-			return nil, err
-		}
-		if _, err := os.Stat(r.output); err != nil {
-			return nil, err
-		}
-		rs = append(rs, r)
+	for _, c := range calls {
+		rs = append(rs, recording{c})
 	}
+	return rs
 }
 
-func TestARecordingThatHasLostACallsOutputCantBeRead(t *testing.T) {
-	dir := t.TempDir()
-	for name, data := range map[string]string{"1.json": "{}", "1.stdin": ""} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := "stat " + filepath.Join(dir, "1.output") + ": no such file or directory"
-	if rs, err := readRecordings(dir); err == nil || err.Error() != want {
-		t.Errorf("got %v and the error %v, want the error %q", rs, err, want)
-	}
-}
-
-// everyRecording is each recording in testdata, by its directory, whichever
-// case it records. Under -record it skips t: a case's test may be about to
-// make or remake its recording, so the recordings are read on a run that
-// records nothing.
+// everyRecording is each recording in testdata, by its directory (recordings.Every).
 func everyRecording(t *testing.T) map[string][]recording {
 	t.Helper()
-	if *record {
-		t.Skip("the recordings may be about to change: run without -record to check them")
-	}
-	dirs, err := filepath.Glob("testdata/*")
-	if err != nil || len(dirs) == 0 {
-		t.Fatalf("no recordings in testdata: %v", err)
-	}
 	all := map[string][]recording{}
-	for _, dir := range dirs {
-		if all[dir], err = readRecordings(dir); err != nil {
-			t.Fatal(err)
-		}
+	for dir, calls := range recordings.Every(t, "testdata/*") {
+		all[dir] = readable(calls)
 	}
 	return all
-}
-
-func TestRecordLeavesEveryRecordingUnread(t *testing.T) {
-	defer func(was bool) { *record = was }(*record)
-	*record = true
-	read := false
-	t.Run("check", func(t *testing.T) {
-		everyRecording(t)
-		read = true
-	})
-	if read {
-		t.Error("read every recording under -record")
-	}
 }
 
 // lines is every line of a recorded call's output.
 func (r recording) lines(t *testing.T) []claude.Line {
 	t.Helper()
-	lines, _, err := claude.ReadLines(r.output, 0)
+	lines, _, err := claude.ReadLines(r.Output, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +56,7 @@ func (r recording) lines(t *testing.T) []claude.Line {
 // spec is as much of the spec crew started the recorded call from as Read
 // needs: its output, and the schema its command line holds.
 func (r recording) spec() agent.Spec {
-	spec := agent.Spec{Output: r.output}
+	spec := agent.Spec{Output: r.Output}
 	if i := slices.Index(r.Args, "--json-schema"); i >= 0 {
 		spec.Schema = []byte(r.Args[i+1])
 	}
@@ -158,7 +90,7 @@ func (r recording) last(t *testing.T) agent.Return {
 	t.Helper()
 	returns := r.returns(t)
 	if len(returns) == 0 {
-		t.Fatalf("%s ends no turn", r.output)
+		t.Fatalf("%s ends no turn", r.Output)
 	}
 	return returns[len(returns)-1]
 }
@@ -194,22 +126,6 @@ func TestRecordingsRanOnlyOnHaiku(t *testing.T) {
 				if ok := haiku(m) || l.ParentToolUseID != "" && allowedModel(dir, m); !ok {
 					t.Errorf("%s call %d has a message from the model %q", dir, i+1, m)
 				}
-			}
-		}
-	}
-}
-
-// No recording holds what public takes out of a call's output: the account's
-// usage and details, and the UID in Claude Code's temp directory.
-func TestRecordingsArePublic(t *testing.T) {
-	for dir, recorded := range everyRecording(t) {
-		for i, r := range recorded {
-			output, err := os.ReadFile(r.output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if kept, err := public(output); err != nil || !bytes.Equal(kept, output) {
-				t.Errorf("%s call %d's output holds what public takes out: %v", dir, i+1, err)
 			}
 		}
 	}
@@ -641,7 +557,7 @@ func TestARecordedCallIsDoneOnceItHasExitedByItself(t *testing.T) {
 		for _, r := range rs {
 			want := len(r.returns(t)) > 0 && r.Exit != 143 // TERM
 			if got := progressOf(r.events(t)).Done(); got != want {
-				t.Errorf("%s: done is %v, want %v", r.output, got, want)
+				t.Errorf("%s: done is %v, want %v", r.Output, got, want)
 			}
 		}
 	}
@@ -671,13 +587,13 @@ func TestARecordedCallIsntDoneWhileATurnIsUnderWayOrDue(t *testing.T) {
 	} {
 		t.Run(tc.dir+": "+tc.name, func(t *testing.T) {
 			r := all["testdata/"+tc.dir][0]
-			whole, err := os.ReadFile(r.output)
+			whole, err := os.ReadFile(r.Output)
 			if err != nil {
 				t.Fatal(err)
 			}
 			end := tc.pick(r.lines(t))[tc.nth-1] + 1
-			r.output = filepath.Join(t.TempDir(), "cut.output")
-			if err := os.WriteFile(r.output, bytes.Join(bytes.SplitAfter(whole, []byte("\n"))[:end], nil), 0o644); err != nil {
+			r.Output = filepath.Join(t.TempDir(), "cut.output")
+			if err := os.WriteFile(r.Output, bytes.Join(bytes.SplitAfter(whole, []byte("\n"))[:end], nil), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if len(r.returns(t)) == 0 {
@@ -787,7 +703,7 @@ func TestAResumeRefusedForItsSchemaEndsNoTurn(t *testing.T) {
 // diagnostic, and that claude exited 1.
 func assertRefusedWithNoTurn(t *testing.T, r recording, why string) {
 	t.Helper()
-	if output, _ := os.ReadFile(r.output); string(output) != why+"\n" {
+	if output, _ := os.ReadFile(r.Output); string(output) != why+"\n" {
 		t.Errorf("the output is %q, want only %q", output, why+"\n")
 	}
 	if events, want := r.events(t), []agent.Event{agent.Diagnostic{Text: why}}; !slices.Equal(events, want) {
@@ -802,7 +718,7 @@ func assertRefusedWithNoTurn(t *testing.T, r recording, why string) {
 func sentID(t *testing.T, r recording, field string) string {
 	t.Helper()
 	var sent map[string]any
-	lines := bytes.Split(bytes.TrimSpace(r.stdin), []byte("\n"))
+	lines := bytes.Split(bytes.TrimSpace(r.Stdin), []byte("\n"))
 	last := lines[len(lines)-1]
 	if json.Unmarshal(last, &sent) != nil {
 		t.Fatalf("stdin ends with a line that isn't JSON: %s", last)
