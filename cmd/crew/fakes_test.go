@@ -507,8 +507,8 @@ func newFakes(t *testing.T) *fakes {
 // crew's services among them (fakeServices), with the /bin/sh that reloads one
 // on a Mac. Every other tool is the real one, even in tests: need looks it up
 // for real, and run runs it for real, so crew doctor reads the installed git's
-// version. start answers only what crew starts and
-// watches, codex exec and the agent's claude -p: any other command is a miss.
+// version. start answers only what crew starts and watches, codex exec and the
+// agent's claude -p: any other command is a miss.
 var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl", "/bin/sh"}
 
 func (f *fakes) need(tool string) error {
