@@ -88,9 +88,9 @@ func TestCostsCountEachMessageInTheRangeOnce(t *testing.T) {
 // Each message is priced at its model's rates, a cache write at its bucket's,
 // and a model there's no rate for is reported with its tokens, not priced.
 func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
-	var short, long claudeUsage
-	short.Input, short.Output, short.CacheRead, short.CacheWrite = 20_000, 1_000_000, 40_000, 40_000
-	short.CacheWriteKept.OneHour = 20_000
+	var atLimit, long claudeUsage
+	atLimit.Input, atLimit.Output, atLimit.CacheRead, atLimit.CacheWrite = 20_000, 1_000_000, 40_000, 40_000
+	atLimit.CacheWriteKept.OneHour = 20_000
 	long.Input, long.Output, long.CacheRead, long.CacheWrite = 1_000_000, 1_000_000, 1_000_000, 2_000_000
 	long.CacheWriteKept.OneHour = 1_000_000
 	for _, c := range []struct {
@@ -105,8 +105,9 @@ func TestCostsPriceEachMessageAtItsModelsRates(t *testing.T) {
 		{"claude-sonnet-5-6", long, 2 + 10 + 0.1 + 2.5 + 4},
 		{"claude-sonnet-5-5", long, 2 + 10 + 0.1 + 2.5 + 4},
 		{"claude-fable-5-2", long, 8 + 40 + 0.2 + 10 + 16},
-		// Haiku charges more for a prompt over 100,000 tokens, and short's is that many.
-		{"claude-haiku-5-5", short, 0.002 + 0.5 + 0.0004 + 0.0025 + 0.004},
+		// Haiku charges more for a prompt over 100,000 tokens. atLimit's is exactly
+		// that many, so it pays the usual price.
+		{"claude-haiku-5-5", atLimit, 0.002 + 0.5 + 0.0004 + 0.0025 + 0.004},
 		{"claude-haiku-5-5", long, 0.5 + 2.5 + 0.05 + 0.625 + 1},
 	} {
 		r, _ := rateOf(c.model, c.usage)
@@ -323,7 +324,8 @@ func finishedTask(t *testing.T, id, created, merged string) Task {
 
 // ranOnTheMachine gives a task the records the machine leaves of one that was
 // created and merged at those times: the lead's draft and ready, its dispatch
-// to its first step, the merge crew sync saw, and the driver's last move.
+// to its first step, the merge crew sync saw, and the driver's last move. With
+// a step on record, finishOf reads its history as it does a real task's.
 func ranOnTheMachine(t *testing.T, task Task, created, merged time.Time) {
 	t.Helper()
 	c := testCrew{}
@@ -653,7 +655,8 @@ func TestCostsKeepATaskThatFinishedBeforeAnotherMachineTookOver(t *testing.T) {
 }
 
 // Before crew migrate, costs can't tell when a merged task finished, so it
-// refuses rather than leave the task out unsaid.
+// refuses rather than leave the task out unsaid. The task has no step on record,
+// since a driven one's history is read without the migration.
 func TestCostsRefuseBeforeCrewMigrate(t *testing.T) {
 	task := taskFile(t, "a", "---\nstatus: merged\n---\n## Log\n")
 	if err := os.Remove(ledgerFormatPath(task.projectDir())); err != nil {
@@ -852,7 +855,7 @@ func TestCostsInForAProjectCountsItsSpendAndTotalsWhatBelongsToNone(t *testing.T
 	for _, want := range []string{
 		"$5.50, from leads for every project",
 		"Not priced there, as there's no rate for it: claude-mystery-1, 4,000 tokens.",
-		"claude-haiku-5-5, for a prompt over 100,000 tokens:", // a rate only the spend left out used
+		"claude-haiku-5-5, for a prompt over 100,000 tokens:", // listed, though only the spend left out used the model
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report doesn't say %q:\n%s", want, out.String())
