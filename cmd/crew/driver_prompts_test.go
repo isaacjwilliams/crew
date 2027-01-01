@@ -31,17 +31,25 @@ func (f testCrew) stepPrompt(t *testing.T, task Task, step worker.Caller) string
 	return prompt
 }
 
-// The schema a call is held to names its result's fields but doesn't explain
-// them, so each step's prompt has an entry for every one.
-func TestStepPromptsExplainEveryField(t *testing.T) {
+// everyCallersTask is a task whose records hold what every step's prompt gives, and
+// each step that makes a call.
+func everyCallersTask(t *testing.T) (testCrew, Task, []worker.Caller) {
+	t.Helper()
 	f, task, _ := addressingTask(t, nil, everyKind...)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2) // which FixingEvidence's prompt gives
 	implemented(t, task)                               // which Observing's gives the purpose of
 	judging := worker.JudgingResolution{Conflict: worker.Conflict{Was: "HEAD"}, Then: worker.HandingOver{}}
 	f.enter(t, task, judging) // whose prompt gives how the branch here was settled
-	for _, step := range []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
+	return f, task, []worker.Caller{worker.Implementing{}, worker.Exhaling{}, worker.ProposingSplit{}, worker.Observing{}, worker.AddressingObserver{}, worker.AddressingReview{},
 		worker.SecurityReviewing{}, worker.AddressingSecurity{}, worker.GatheringEvidence{}, worker.FixingEvidence{}, worker.OpeningPR{}, worker.Answering{}, worker.FixingCI{},
-		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, judging, worker.Trying{}} {
+		worker.Resolving{Then: worker.HandingOver{}}, worker.ResolvingRestack{}, judging, worker.Trying{}}
+}
+
+// The schema a call is held to names its result's fields but doesn't explain
+// them, so each step's prompt has an entry for every one.
+func TestStepPromptsExplainEveryField(t *testing.T) {
+	f, task, steps := everyCallersTask(t)
+	for _, step := range steps {
 		t.Run(step.Name(), func(t *testing.T) {
 			prompt := f.stepPrompt(t, task, step)
 			explainsEveryField(t, prompt, step.Call().Schema)
@@ -64,6 +72,30 @@ func TestReviewersPromptsExplainEveryField(t *testing.T) {
 			}
 			explainsEveryField(t, prompt, schema)
 		})
+	}
+}
+
+// Every agent that works on a task is told where its temporary files go, whichever
+// step's call it is and whatever its profile.
+func TestEveryAgentOnATaskIsToldWhereItsTemporaryFilesGo(t *testing.T) {
+	want, err := sharedPrompt("temp-files.md")
+	if err != nil || !strings.Contains(want, "`$TMPDIR`") {
+		t.Fatalf("the shared text doesn't name $TMPDIR: %v\n%s", err, want)
+	}
+	f, task, steps := everyCallersTask(t)
+	given := map[string]string{}
+	for _, step := range steps {
+		given[step.Name()] = f.stepPrompt(t, task, step)
+	}
+	for _, reviewer := range reviewers {
+		if given[reviewer], err = reviewerPrompt(reviewer, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, prompt := range given {
+		if !strings.Contains(prompt, "\n\n"+want+"\n") {
+			t.Errorf("%s's prompt doesn't say where temporary files go", name)
+		}
 	}
 }
 

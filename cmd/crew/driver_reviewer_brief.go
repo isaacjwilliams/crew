@@ -61,7 +61,7 @@ func reviewerPrompt(reviewer string, scope map[string]string, earlier string) (s
 			"Then mark each finding as the rubric's `Earlier reviews` section says.\n"
 	}
 	howToReturn := fillIn(string(returns), map[string]string{"FINDINGS": strings.TrimRight(string(findings), "\n")})
-	return fillIn(fillIn(string(change), scope), map[string]string{"EARLIER": earlierNote, "RETURN": howToReturn}), nil
+	return withTempFiles(fillIn(fillIn(string(change), scope), map[string]string{"EARLIER": earlierNote, "RETURN": howToReturn}))
 }
 
 // root is the copy of the branch the reviewer reads. Its path is the same each
