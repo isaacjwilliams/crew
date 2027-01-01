@@ -247,7 +247,7 @@ var runStep = func(errs io.Writer, args ...string) int {
 		return 1
 	}
 	cmd := exec.Command(exe, args...)
-	cmd.Args[0] = "crew" // callName names a stopped step 'crew sync …', whatever the binary's file
+	cmd.Args[0] = "crew" // callName names a stopped step 'crew cleanup …', whatever the binary's file
 	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
 	if errs != nil {
 		cmd.Stderr = errs
