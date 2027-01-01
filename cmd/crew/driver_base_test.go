@@ -1632,3 +1632,35 @@ func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
 		t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
 	}
 }
+
+// The driver notes the merge of a parent that crew sync hasn't seen, recording
+// the change of status as its own, once.
+func TestBaseCheckRecordsTheMergeOfAParentOnce(t *testing.T) {
+	const parentPR = "https://github.com/o/r/pull/11"
+	f, task := baseCheckedTask(t, true)
+	parentSquashMerged(t, f)
+	f.set(t, f.parent(), "status", "pr-open", "pr", parentPR)
+	f.fakes.gh.PRs = append(f.fakes.gh.PRs, fakePR{URL: parentPR, Branch: parentBranch, State: "MERGED", Base: "main"})
+
+	merges := func() (by []string) {
+		t.Helper()
+		history, err := f.parent().StatusHistory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range history {
+			if r.StatusChanged().To == Merged {
+				by = append(by, r.By)
+			}
+		}
+		return by
+	}
+	before := len(merges())
+
+	f.driveOn(t, f.enter(t, task, worker.Observing{}))
+	f.driveOn(t, f.enter(t, task, worker.Observing{}))
+
+	if merges := merges()[before:]; !slices.Equal(merges, []string{byCrewDrive}) {
+		t.Errorf("the parent's merge is recorded by %q, want once, by %s", merges, byCrewDrive)
+	}
+}

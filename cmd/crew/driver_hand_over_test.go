@@ -744,3 +744,143 @@ func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
 		{"a", callReturned, told(step, why, answerTold(refused.Text, "Record it."))},
 	})
 }
+
+// Each hand-over writes the whole PR body, in place of what the PR had: the
+// worker's recorded part, then the Evidence list from the newest records, in
+// either PR convention. The body is recorded as an older crew did.
+func TestEachHandOverWritesThePRBodyFromTheRecords(t *testing.T) {
+	for convention, recorded := range map[string]string{
+		"crew": "Adds paging.\n",
+		"repo": "## What\n\nAdds paging.\n\n## Evidence\n\n- `go test ./...` passes.\n\nCloses #12\n\n",
+	} {
+		t.Run(convention, func(t *testing.T) {
+			f, task, sha := prTask(t)
+			f.setting(t, "PR_CONVENTIONS="+convention)
+			if err := cmdUserCheck(f.Crew, []string{testTask, "3", "Only the user can judge the look."}); err != nil {
+				t.Fatal(err)
+			}
+			recordOlderPRBody(t, task, recorded)
+			handsOverWritingTheRecords := func() string {
+				t.Helper()
+				if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+					t.Fatalf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
+				}
+				records, err := task.Records()
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := f.ledgerProject("p")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, _ := prBody(p, task, records)
+				got := f.fakes.gh.PRs[0].Body
+				if got != want {
+					t.Errorf("the PR's body is\n%s\nwant\n%s", got, want)
+				}
+				return got
+			}
+			recordAllEvidence(t, task, sha, "go test ./...: ok")
+			handsOverWritingTheRecords()
+
+			// New work, and evidence for it: the next hand-over writes the list again.
+			next := gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
+			gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+			recordAllEvidence(t, task, next, "go test ./... -run Sort: ok")
+			if body := handsOverWritingTheRecords(); strings.Contains(body, sha[:12]) {
+				t.Errorf("the PR's body still lists the older evidence:\n%s", body)
+			}
+		})
+	}
+}
+
+// The repo's PR conventions shape the body, and change nothing of what a
+// hand-over refuses.
+func TestAHandOverRefusesTheSameUnderEitherPRConvention(t *testing.T) {
+	t.Setenv("GIT_AUTHOR_DATE", "2026-12-08T10:00:00Z")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-12-08T10:00:00Z")
+	for name, breaks := range map[string]func(t *testing.T, f testCrew, task Task, sha string){
+		"no evidence": func(t *testing.T, _ testCrew, task Task, _ string) { recordPRBody(t, task, bodyOnRecord) },
+		"no automated review": func(t *testing.T, f testCrew, task Task, sha string) {
+			f.recordAll(t, task, sha)
+			f.set(t, task, "auto_review", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused := map[string]handOverRefusal{}
+			for _, convention := range []string{"crew", "repo"} {
+				f, task, sha := prTask(t)
+				f.setting(t, "PR_CONVENTIONS="+convention)
+				breaks(t, f, task, sha)
+				_, _, err := f.readyToHandOver(t, task)
+				r, ok := errors.AsType[handOverRefusal](err)
+				if !ok {
+					t.Fatalf("with PR_CONVENTIONS=%s the checks gave %v, want a refusal", convention, err)
+				}
+				refused[convention] = r
+			}
+			if crew, repo := refused["crew"], refused["repo"]; crew.why != repo.why || crew.next != repo.next {
+				t.Errorf("PR_CONVENTIONS=crew refuses with %q and repo with %q, want the same", crew.why, repo.why)
+			}
+		})
+	}
+}
+
+// readyToHandOver makes the hand-over's checks as the driver does, with the
+// ledger locked.
+func (f testCrew) readyToHandOver(t *testing.T, task Task) (prBodyEdit, reviewStanding, error) {
+	t.Helper()
+	f.unlock()
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer f.unlock()
+	return driver{Crew: f.Crew, task: task}.readyToHandOver(p)
+}
+
+// A file on SENSITIVE_PATHS raises the task's risk at its hand-over, which
+// turns its automated review back on. The line crew logs says nothing of the
+// pre-PR passes, which are behind a task being handed over, even one that
+// opens no PR.
+func TestAHandOverRaisesTheRiskAndTurnsAutomatedReviewBackOn(t *testing.T) {
+	f, task, sha := evidenceCrew(t)
+	gitRepo{t, f.worktree()}.git("push", "-q", "origin", "HEAD:"+testBranch)
+	f.set(t, task, "risk", "medium", "pre_pr_review", "no")
+	f.recordAll(t, task, sha)
+	f.setting(t, "SENSITIVE_PATHS=a.go")
+	f.readyToHandOver(t, task)
+	if task.Risk() != RiskHigh || task.AutomatedReviewOff() {
+		t.Errorf("the task is %s risk with automated review off: %t; want high, and on", task.Risk(), task.AutomatedReviewOff())
+	}
+	if want := "risk → high: touches a.go; automated review back on"; !logged(task, want) {
+		t.Errorf("the task's Log holds %+v, want %q", task.LogEntries(), want)
+	}
+}
+
+// A hand-over that can't tell whether the task changed a sensitive path doesn't
+// pass, nor send a step after anything.
+func TestAHandOverThatCantCheckSensitivePathsDoesntPass(t *testing.T) {
+	f, task, sha := prTask(t)
+	f.recordAll(t, task, sha)
+	f.setting(t, "SENSITIVE_PATHS=':(nosuchmagic)db'")
+	_, _, err := f.readyToHandOver(t, task)
+	if _, refused := errors.AsType[handOverRefusal](err); refused || err == nil || !strings.Contains(err.Error(), "couldn't check SENSITIVE_PATHS") {
+		t.Errorf("the checks gave %v, want that SENSITIVE_PATHS couldn't be checked", err)
+	}
+}
+
+// Evidence on a commit that's only here doesn't pass: the PR's links to it
+// would lead nowhere.
+func TestAHandOverRefusesEvidenceOnWorkOriginDoesntHave(t *testing.T) {
+	f, task, _ := prTask(t)
+	sha := gitRepo{t, f.worktree()}.commit("more work", "b.go", "package a\n")
+	f.recordAll(t, task, sha)
+	_, _, err := f.readyToHandOver(t, task)
+	if err == nil || !strings.Contains(err.Error(), "ran on work the branch on origin doesn't have yet") {
+		t.Errorf("the checks gave %v, want the evidence refused for work origin doesn't have", err)
+	}
+}
