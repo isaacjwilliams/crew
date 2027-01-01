@@ -245,7 +245,8 @@ func (p *Project) worktreeLog(t Task) string {
 // cleanup work there without the ledger lock. Dispatch holds it from making the
 // worktree until the task's first step is on record, so cleanup never removes a
 // worktree that work is starting in. The driver holds it while it makes the
-// worktree, checks a step's base, merges the base or hands the task over. Close the file to let it go.
+// worktree, checks a step's base, merges the base or hands the task over. Close
+// the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {

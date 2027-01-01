@@ -3,8 +3,9 @@ package main
 import "slices"
 
 // evidenceStanding says which commits' work a task's evidence counts for, which
-// the driver goes by, at a hand-over and when it picks the checks to run. Evidence counts for the commit its
-// check ran on, and for each one crew has kept it for since (EvidenceJudged).
+// the driver goes by, at a hand-over and when it picks the checks to run.
+// Evidence counts for the commit its check ran on, and for each one crew has
+// kept it for since (EvidenceJudged).
 type evidenceStanding struct {
 	task    Task
 	repo    string

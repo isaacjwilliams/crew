@@ -1,7 +1,7 @@
 package main
 
-// Making tasks and readying them (crew new, crew ready), and the checks a
-// build's hand-over passes.
+// Making tasks and readying them (crew new, crew ready), the checks a build's
+// hand-over passes, and where a task's branch and PR stand against its base.
 
 import (
 	"errors"
@@ -491,7 +491,7 @@ func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 }
 
 // noteBases records what onGitHub and parentOnGitHub say, as crew sync would,
-// and where t's branch starts on its parent's now, as the driver.
+// and where t's branch starts on its parent's now.
 // crew sync may not have looked since the worker opened or moved its PR, since
 // the parent merged, or since a rebase moved the branch off base_sha. Call it
 // with the lock held.
@@ -526,7 +526,7 @@ func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR)
 type offBase struct {
 	abandoned string // the task it's stacked on (abandonedParent), when that was abandoned: the branch has nowhere to move
 	rebase    rebase // what moves the branch, when that's what is due
-	retarget  string // why the PR has to move (retargetReason)
+	retarget  bool   // the PR has to move (retargetReason)
 	astray    bool   // no rebase is due, but the branch doesn't start on its base (startsOnBase): it holds commits the base lacks
 }
 
@@ -540,7 +540,7 @@ func (c *Crew) offBase(p *Project, t Task) (offBase, error) {
 	if gone, ok := idx.abandonedParent(t); ok {
 		return offBase{abandoned: gone.ID()}, nil
 	}
-	off := offBase{retarget: idx.retargetReason(t, repo)}
+	off := offBase{retarget: idx.retargetReason(t, repo) != ""}
 	if !stacked {
 		off.astray = !startsOnBase(t, repo)
 		return off, nil

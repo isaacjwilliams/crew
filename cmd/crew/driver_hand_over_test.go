@@ -38,8 +38,9 @@ func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
 }
 
 // handOverOnce has the driver hand the task over, for a test that goes on from
-// there. It leaves the task pr-open with no step on record, as crew hand-over
-// did, so the test puts it at the step it needs.
+// there. It takes the driver's records back out and leaves the task pr-open with
+// no step on record, so the steps a test sees it come to are its own. The test
+// puts it at the step it needs.
 func (f testCrew) handOverOnce(t *testing.T, task Task) {
 	t.Helper()
 	before := len(contents(t, Doc{Path: task.RecordsPath()}))
@@ -52,16 +53,8 @@ func (f testCrew) handOverOnce(t *testing.T, task Task) {
 	if err := os.Truncate(task.RecordsPath(), int64(before)); err != nil {
 		t.Fatal(err)
 	}
-	records, err := task.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
 	// With the driver's records gone, this is what says the task was handed over.
-	status := newRecord("crew hand-over", records)
-	status.Payload = &StatusChanged{To: PROpen}
-	if err := task.AddRecords(status); err != nil {
-		t.Fatal(err)
-	}
+	add(t, task, Record{By: "crew hand-over", Payload: &StatusChanged{To: PROpen}})
 	f.unlock()
 }
 

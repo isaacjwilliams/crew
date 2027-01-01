@@ -3,7 +3,7 @@ package main
 // The base check a BaseChecked step starts with: whether the task's branch and
 // its PR are where the task belongs now, and what crew does when they aren't.
 // It reads where they are from the ledger and git (offBase), and has a branch
-// that starts off its base settled even when its PR needn't move. It rebases the
+// that starts off its base settled even when its PR is on the base. It rebases the
 // branch here only: whether origin takes the push holds up no step that doesn't
 // need origin.
 
