@@ -388,7 +388,7 @@ func init() {
 		order:   410,
 		usage:   `crew set TASK KEY VALUE... [--project P]`,
 		text: `Write a front-matter field (not status pr-open:
-crew hand-over sets that). TASK can be a
+a task's driver sets that). TASK can be a
 proposal's file; an accepted one keeps its task.
 go_ahead "OTHER... STATUS": crew tick dispatches
 the ready TASK once each OTHER is pr-open, merged
@@ -474,15 +474,15 @@ func (c *Crew) checkTaskSet(t Task, key, value string) (string, error) {
 	if key == "status" && t.stepStatus().driven {
 		return value, checkSetDriven(t, Status(value))
 	}
-	// done means a spike's conclusion is recorded, which crew hand-over checks.
+	// Done is a spike whose report a lead is through with, which crew dismiss records.
 	if key == "status" && Status(value) == Done {
-		return "", fail("only crew hand-over sets done, once the spike's conclusion is recorded: crew hand-over %s", t.ID())
+		return "", fail("nobody sets done: crew dismiss %s marks a spike done, once its driver has reported it", t.ID())
 	}
 	if key == "status" && Status(value) == Reported {
 		return "", fail("nobody sets reported: a spike is reported once its driver has its conclusion, until crew dismiss %s", t.ID())
 	}
 	if key == "status" && Status(value) == PROpen {
-		return "", fail("use crew hand-over %s: it checks the evidence, the risk tier and the security review before the PR goes to the user", t.ID())
+		return "", fail("nobody sets pr-open: a task's driver hands it over, once it has checked the evidence, the risk tier and the security review")
 	}
 	if err := c.checkStacks(t, key, value); err != nil {
 		return "", err

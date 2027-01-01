@@ -46,7 +46,7 @@ func installedAgents() string {
 const minClaude = "2.1.354"
 
 // minGit is the oldest git whose merge-tree takes --merge-base, which
-// crew hand-over checks evidence with. patch-id --verbatim (patchesOf) needs
+// crew checks evidence with. patch-id --verbatim (patchesOf) needs
 // 2.39.
 const minGit = "2.40"
 

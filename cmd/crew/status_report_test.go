@@ -421,7 +421,7 @@ func goalLedger(t *testing.T, tasks ...string) *Crew {
 			fields = append(fields, "base: main")
 		}
 		made := reportTask(t, c, "p", id, false, fields...)
-		// Only crew hand-over moves a task to pr-open, and records that it did.
+		// Only a hand-over moves a task to pr-open, and records that it did.
 		if status == string(PROpen) {
 			add(t, made, Record{Payload: &StatusChanged{To: PROpen}})
 		}

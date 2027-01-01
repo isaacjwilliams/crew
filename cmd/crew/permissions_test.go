@@ -297,7 +297,6 @@ func TestAWorkerIsRefusedWhatCrewOrTheUserDoesOnGitHub(t *testing.T) {
 			"gh run delete 123",
 			`crew reply 007-fix 99 "Fixed."`,
 			"crew review-summary 007-fix /tmp/summary.md",
-			"crew hand-over 007-fix",
 			"git push --force",
 			"git push -f origin HEAD",
 			"git push --force-with-lease=" + ownBranch + ":" + someSHA + " origin " + ownBranch,

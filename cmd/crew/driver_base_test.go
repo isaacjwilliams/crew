@@ -1441,10 +1441,7 @@ func handedOverForRetarget(t *testing.T, prBase string) (testCrew, Task, string)
 	}
 	recordPRBody(t, task, "Adds paging.\n\n## Risk\nMedium: read the paging.\n")
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
-	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("hand-over: %v", err)
-	}
-	f.unlock()
+	f.handOverOnce(t, task)
 	body := f.fakes.gh.PRs[0].Body
 	f.fakes.gh.PRs[0].Base = prBase
 	for k, v := range map[string]string{"pr_base": prBase, "base_sha": gitRepo{t, f.repo}.git("rev-parse", "origin/main"), "pr_state": "open"} {
@@ -1620,14 +1617,7 @@ func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
 		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
 	}
 	f.fakes.gh.PRs[0].Body = ""
-	// A review round takes the task out of pr-open.
-	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("hand-over after the retarget: %v", err)
-	}
-	f.unlock()
+	f.handOverOnce(t, task)
 	if got := f.fakes.gh.PRs[0].Body; got != body {
 		t.Errorf("the next hand-over wrote the PR body\n%s\nwant\n%s", got, body)
 	}

@@ -293,15 +293,16 @@ func TestEvidenceIsNeverTooLongWithNoListForIt(t *testing.T) {
 	})
 }
 
-// crew hand-over sends the PR no body that GitHub won't take, and says what does.
+// A hand-over sends the PR no body that GitHub won't take, and says how long it
+// is and which checks' evidence takes the room.
 func TestHandOverRefusesEvidenceTooLongForThePR(t *testing.T) {
 	f, task := draftToHandOver(t)
 	f.recordLong(t, task, 60000, 5000, 5000)
 	before := f.fakes.gh.PRs[0].Body
-	err := cmdHandOver(f.Crew, []string{testTask})
-	const want = "and these take more: 1. To fix it, run crew drive " + testTask + ", which has those checks run again and shorter evidence returned, then hands over"
-	if err == nil || !strings.Contains(err.Error(), "the PR's Evidence list is ") || !strings.Contains(err.Error(), want) {
-		t.Errorf("hand-over with evidence too long for the PR = %v, want it refused with how long it is, and %q", err, want)
+	moved := f.handedOver(t, task)
+	const want = "and these take more: 1"
+	if moved.Move != moveRefusedEvidence || !strings.Contains(moved.Why, "the PR's Evidence list is ") || !strings.HasSuffix(moved.Why, want) {
+		t.Errorf("the hand-over made the move %s: %s; want %s, with how long the list is, ending %q", moved.Move, moved.Why, moveRefusedEvidence, want)
 	}
 	if f.fakes.gh.PRs[0].Body != before {
 		t.Error("the refused hand-over changed the PR's body")

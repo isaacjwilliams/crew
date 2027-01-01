@@ -91,7 +91,7 @@ func prBody(p *Project, t Task, records []Record) (string, bool) {
 	return handOverBody(unreadWork{}, p, t, records)
 }
 
-// handOverBody is the task's whole PR body, as crew hand-over writes it, from the body
+// handOverBody is the task's whole PR body, as a hand-over writes it, from the body
 // on record and what unread tells of. It's false when no body is recorded.
 func handOverBody(unread unreadWork, p *Project, t Task, records []Record) (string, bool) {
 	r, ok := prBodyRecord(records)
@@ -124,7 +124,7 @@ func (b *PRBody) lengthWithoutEvidence(unread unreadWork, p *Project, t Task) in
 	return utf8.RuneCountInString(b.whole(unread, p, t, nil))
 }
 
-// prEvidenceList is the Evidence section crew hand-over writes at the end of a
+// prEvidenceList is the Evidence section a hand-over writes at the end of a
 // task's PR body.
 func prEvidenceList(t Task, records []Record) string {
 	list := evidenceHeading + "\n"

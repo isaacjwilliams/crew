@@ -256,7 +256,7 @@ func (c *Crew) noteTasksInFlight(p *Project, say func(string, ...any)) (changed 
 }
 
 // mover says who moves a task whose branch or PR is off its base: crew restack,
-// or, before its first hand-over, the task's own worker.
+// or, before its first hand-over, the task's driver.
 func mover(t Task) string {
 	switch handedOver, err := t.HandedOver(); {
 	case err != nil:

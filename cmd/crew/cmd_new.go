@@ -1,7 +1,7 @@
 package main
 
-// Making tasks, and the checked moves of a task's status: crew new, crew ready
-// and crew hand-over.
+// Making tasks and readying them (crew new, crew ready), and the checks a
+// build's hand-over passes.
 
 import (
 	"errors"
@@ -373,284 +373,17 @@ func cmdReady(c *Crew, args []string) error {
 	return nil
 }
 
-func init() {
-	addCommand("hand-over", cmdHandOver)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   170,
-		usage:   `crew hand-over TASK`,
-		text: `Hand a build's PR over to you (status pr-open),
-once every acceptance criterion has recorded
-evidence from a commit that holds the branch's own
-work as it is now. A check recorded as not run
-counts only for a user check. A high-risk task
-also needs a recorded security review, and a branch
-that touches SENSITIVE_PATHS makes it high risk.
-crew drive records both, then hands over. The
-evidence repo must have every file published. It
-then writes the PR body recorded from the worker's
-return, with the Evidence list from the evidence,
-or alone when the project's PR_CONVENTIONS is repo.
-Mark a spike done once its conclusion is recorded
-(crew conclude)`,
-	})
-}
-
-// crew hand-over TASK: the worker's work is ready for whoever reads it next.
-// The task's kind says what that needs (handOverPR, handOverReport) and which
-// status it moves to. It's the only way into pr-open (crew set refuses it), so
-// every return of a PR to the user, after a review round or a restack, checks
-// the branch as it is then.
-func cmdHandOver(c *Crew, args []string) error {
-	if len(args) == 0 {
-		return usage("crew hand-over TASK")
-	}
-	t, err := c.resolveTask(args[0])
-	if err != nil {
-		return err
-	}
-	rules, err := t.rules()
-	if err != nil {
-		return fail("%v", err)
-	}
-	// A spike hands over from the ledger alone, so the project needn't be
-	// cloned here.
-	p, err := c.ledgerProject(t.Project())
-	if err != nil {
-		return err
-	}
-	// The PR body is written without the ledger lock: the task's worktree lock
-	// keeps a second hand-over from writing its body in between.
-	held, err := c.worktreeLock(p, t)
-	if err != nil {
-		return err
-	}
-	defer held.Close()
-	// Read what the checks need from outside the ledger (git, GitHub) first, so
-	// a slow network doesn't hold up other crew commands; check it under the lock.
-	check, err := rules.handOver(c, t)
-	if err != nil {
-		return err
-	}
-	// Check under the lock: crew sync may be marking the task merged, or the
-	// lead abandoning it, at the same moment.
-	if err := c.lock(); err != nil {
-		return err
-	}
-	edit, err := checkHandOver(c, t, rules, check)
-	if err != nil {
-		return err
-	}
-	// GitHub can be slow to take a PR body, so crew writes it without the lock,
-	// then checks again: the task or its records may have changed meanwhile.
-	if edit.url != "" {
-		status := t.Status()
-		c.unlock()
-		if err := edit.write(); err != nil {
-			return err
-		}
-		if err := c.lock(); err != nil {
-			return err
-		}
-		again, err := checkHandOver(c, t, rules, check)
-		if err != nil {
-			return err
-		}
-		// Someone else changed the status: their change stands, and the worker
-		// learns why before it hands over again.
-		if t.Status() != status {
-			return fail("the task became '%s' while crew hand-over wrote its PR body, so it wasn't handed over: find out why it changed before you hand over again", t.Status())
-		}
-		// The body is built from the task's records, so the same body means
-		// the PR has what the records say now.
-		if again.url != edit.url || again.body != edit.body {
-			return fail("the task's PR or its body changed while crew hand-over wrote it: hand over again")
-		}
-	}
-	if err := t.SetStatus(rules.handedOver, "crew hand-over"); err != nil {
-		return err
-	}
-	t.Touch()
-	t.Log("handed over")
-	if inWorkerOrGoalLead() {
-		c.recordNews(taskProjectDir(t), handedOverNews(t, rules.handedOver))
-	}
-	c.commit("hand over " + t.ID())
-	fmt.Printf("handed over: %s (%s)\n", t.ID(), rules.handedOver)
-	return nil
-}
-
-// handedOverNews is what leads hear once t is handed over, with the status it
-// has now.
-func handedOverNews(t Task, now Status) string {
-	return fmt.Sprintf("%s: handed over (%s)", t.ID(), now)
-}
-
-// checkHandOver makes crew hand-over's checks, with the ledger lock held: the
-// task is in flight and not pr-open, and its kind's checks pass. Then, for a
-// task with a PR, it gives the body to write to it, or no edit otherwise.
-func checkHandOver(c *Crew, t Task, rules kindRules, check func() error) (prBodyEdit, error) {
-	if st := t.Status(); !st.InFlight() || st == PROpen {
-		return prBodyEdit{}, fail("task is '%s': only a task in flight, and not in pr-open, can be handed over", st)
-	}
-	if err := check(); err != nil {
-		return prBodyEdit{}, err
-	}
-	if !rules.pr || t.PR() == "" {
-		return prBodyEdit{}, nil
-	}
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return prBodyEdit{}, err
-	}
-	records, err := t.Records()
-	if err != nil {
-		return prBodyEdit{}, fail("can't read the PR body recorded for this task: %v", err)
-	}
-	unread, err := unreadIn(t, records)
-	if err != nil {
-		return prBodyEdit{}, err
-	}
-	return prBodyFor(p, t, records, unread)
-}
-
-func init() {
-	addCommand("check-base", cmdCheckBase)
-	addHelp(helpEntry{
-		section: helpTasks,
-		order:   180,
-		usage:   `crew check-base TASK`,
-		text: `Before a task's first hand-over: say whether its
-branch holds its parent's latest commit and its PR
-targets its base, and if not, give the commands
-that move them (used by workers)`,
-	})
-}
-
-// crew check-base TASK: whether the task's branch and PR are where the task
-// belongs, as its first hand-over will check them (refuseOffBase). Its worker
-// runs it before each costly step of its first run, such as a review, so the
-// step reads the branch as it will be handed over, and not commits a rebase
-// replaces. It refuses with the commands that move them, and says nothing is
-// to move otherwise. After the first hand-over, its driver restacks a task.
-func cmdCheckBase(c *Crew, args []string) error {
-	if len(args) == 0 {
-		return usage("crew check-base TASK")
-	}
-	t, err := c.resolveTask(args[0])
-	if err != nil {
-		return err
-	}
-	switch handedOver, err := t.HandedOver(); {
-	case err != nil:
-		return fail("can't tell whether %s has been handed over: %v", t.ID(), err)
-	case handedOver:
-		return fail("%s has been handed over: crew restacks it when its base moves", t.ID())
-	}
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return err
-	}
-	onGitHub, parentOnGitHub, err := c.readTaskPRs(p, t)
-	if err != nil {
-		return err
-	}
-	if err := fetchForCheck(p.Repo()); err != nil {
-		return err
-	}
-	if err := c.lock(); err != nil {
-		return err
-	}
-	if err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew check-base", "carry on"); err != nil {
-		return err
-	}
-	fmt.Println("nothing to move: carry on")
-	return nil
-}
-
-// handOverPR checks a build is ready for the user: the evidence recorded shows
-// every acceptance criterion holding on the code they would merge
+// checkReadyForUser checks a build is ready for the user: the evidence recorded
+// shows every acceptance criterion holding on the code they would merge
 // (checkEvidence), a high-risk task has a security review (which a branch that
-// touches a sensitive path needs), no security finding is still to be dealt with,
-// and automated review has run, while it's on for the task. At the first
-// hand-over, the branch and the PR are also where the task belongs
-// (refuseOffBase), and the automated review read the branch's own commits as
-// they are now (staleReview). It reads the branch and the PR first, and sends
-// unsent evidence to its repo, before crew hand-over takes the lock, so a slow
-// network doesn't hold up other crew commands. Once nothing refuses, crew
-// hand-over writes the PR body (prBodyFor).
-func handOverPR(c *Crew, t Task) (func() error, error) {
-	p, err := c.loadProject(t.Project())
-	if err != nil {
-		return nil, err
-	}
-	handedOver, err := t.HandedOver()
-	if err != nil {
-		return nil, fail("can't tell whether this is %s's first hand-over: %v", t.ID(), err)
-	}
-	first := !handedOver
-	var onGitHub, parentOnGitHub *gitHubPR
-	if first {
-		if onGitHub, parentOnGitHub, err = c.readTaskPRs(p, t); err != nil {
-			return nil, err
-		}
-	}
-	// The PR's branch on origin may have commits from elsewhere, a suggestion
-	// applied on GitHub say, that the evidence and raiseRisk have to see. The
-	// fetch comes after the PRs, as in crew sync, so a merge GitHub reported is
-	// in the refs a rebase is planned from.
-	if err := fetchForCheck(p.Repo()); err != nil {
-		return nil, err
-	}
-	// As the driver's hand-over does (evidenceOnOrigin), so a link on the PR opens. A worker
-	// waits here, so crew tick does a push that needs longer than crew evidence's.
-	if err := c.pushEvidence(p, evidenceLockWait, evidenceTalkTime); err != nil {
-		return nil, fail("links to %s's evidence don't all open yet: %v\nHand over again once its evidence repo has every file; crew tick keeps sending them", p.Name, err)
-	}
-	return func() error {
-		// Before the PR check: a worker whose parent merged can't open its PR on
-		// the parent's branch once GitHub has deleted it.
-		if first {
-			err := c.refuseOffBase(p, t, onGitHub, parentOnGitHub, "crew hand-over", "hand over again")
-			// The PRs read before the first check are recorded once: by a
-			// check made again, crew sync may have recorded newer ones.
-			onGitHub, parentOnGitHub = nil, nil
-			if err != nil {
-				return err
-			}
-		}
-		if err := c.checkReadyForUser(p, t); err != nil {
-			return err
-		}
-		// Any rebase before the first hand-over, onto a parent that moved or onto
-		// a base the branch conflicted with, leaves the last review on commits the
-		// PR no longer holds. Later hand-overs skip this: a review round's commits
-		// aren't automated review's to read, and a restack changes no work of the
-		// task's own.
-		if first && atoiOr0(t.AutoReviews(p.Settings["AUTO_REVIEWS"])) > 0 {
-			reviews, err := t.AutomatedReviews()
-			if err != nil {
-				return fail("can't tell whether automated review still covers your branch: %v", err)
-			}
-			if n := len(reviews); n > 0 {
-				newest := reviews[n-1]
-				if why := staleReview(t, newest, p.Repo()); why != "" {
-					return fail("automated review %d no longer covers your branch: %s. Run a pass of automated review, then hand over again", newest.Number, why)
-				}
-			}
-		}
-		return nil
-	}, nil
-}
-
-// checkReadyForUser makes the checks every hand-over of a build makes, whether
-// crew hand-over or the driver runs it. What a step can settle it refuses with a
-// handOverRefusal; any other error is a plain one. It may raise the task's risk.
-// Call it with the ledger lock held.
+// touches a sensitive path needs), no security finding is still to be dealt
+// with, and automated review has run, while it's on for the task. What a step
+// can settle it refuses with a handOverRefusal; any other error is a plain one.
+// It may raise the task's risk. Call it with the ledger lock held.
 func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	if t.PR() == "" && t.Get("pr_mode") != "none" {
 		return refuse("RefusedNoPR", worker.HandingOver.RefusedNoPR,
-			"task has no PR", fmt.Sprintf(": record it with crew set %s pr <url>", t.ID()))
+			"task has no PR")
 	}
 	if err := checkEvidence(t, p.Repo()); err != nil {
 		return err
@@ -671,8 +404,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	}
 	if _, open := openSecurityFindings(records); open {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"nothing on record says what was done about what its security review found",
-			": "+runDrive(t, "has the findings on record acted on"))
+			"nothing on record says what was done about what its security review found")
 	}
 	awaitsSecurity, err := t.AwaitsSecurityReview()
 	if err != nil {
@@ -680,8 +412,7 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	}
 	if awaitsSecurity {
 		return refuse("RefusedSecurity", worker.HandingOver.RefusedSecurity,
-			"no security review recorded, and the task is high risk",
-			": "+runDrive(t, "has /security-review run and its findings acted on"))
+			"no security review recorded, and the task is high risk")
 	}
 	awaits, err := t.AwaitsAutomatedReview(p.Settings["AUTO_REVIEWS"])
 	if err != nil {
@@ -689,44 +420,32 @@ func (c *Crew) checkReadyForUser(p *Project, t Task) error {
 	}
 	if awaits {
 		return refuse(moveRefusedNoReview, worker.HandingOver.RefusedNoReview,
-			"automated review hasn't run for this task", ": run a pass of automated review, then hand over again")
+			"automated review hasn't run for this task")
 	}
 	return nil
 }
 
-// A handOverRefusal is a hand-over crew's checks refused, and the move that
-// takes the driver to the step that settles it. The error is what crew hand-over
-// tells whoever ran it: why, then what to do about it. The driver passes on only why,
-// since the step it enters has instructions of its own.
+// A handOverRefusal is a hand-over crew's checks refused: why, which the step
+// that settles it is told, and the move that takes the driver to that step.
 type handOverRefusal struct {
-	error
 	why  string
 	next stepMove
 }
 
-func (r handOverRefusal) Unwrap() error { return r.error }
+func (r handOverRefusal) Error() string { return r.why }
 
-// refuse refuses a hand-over for why. whatToDo follows why in what crew
-// hand-over says, so it starts with the punctuation between them. enter is the
-// move the driver makes for the refusal, stored under the name move.
-func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why string) S, why, whatToDo string) error {
-	return handOverRefusal{fail("%s", why+whatToDo), why, stepMove{move, enter(worker.HandingOver{}, why)}}
+// refuse refuses a hand-over for why. enter is the move the driver makes for the
+// refusal, stored under the name move.
+func refuse[S worker.Step](move string, enter func(from worker.HandingOver, why string) S, why string) error {
+	return handOverRefusal{why, stepMove{move, enter(worker.HandingOver{}, why)}}
 }
 
-// runDrive tells whoever ran crew hand-over to run crew drive, for a refusal that
-// the driver settles: does says how.
-func runDrive(t Task, does string) string {
-	return fmt.Sprintf("run crew drive %s, which %s, then hands over", t.ID(), does)
-}
-
-// prBodyEdit is a body for crew hand-over to write to a PR: the body on
-// record, and, unless the project follows its repo's own PR conventions, the
-// commits no automated review has read (unreadIn) and the Evidence list from the
-// evidence records (handOverBody). Each hand-over writes it again, so both follow the
-// newest records and the branch as it is. A failed write refuses the hand-over and
-// leaves it to try again.
+// prBodyEdit is a body for the driver to write to a PR: the body on record,
+// and, unless the project follows its repo's own PR conventions, the commits no
+// automated review has read (unreadIn) and the Evidence list from the evidence
+// records (handOverBody). Each hand-over writes it again, so both follow the
+// newest records and the branch as it is.
 type prBodyEdit struct {
-	p         *Project
 	url, body string
 }
 
@@ -737,25 +456,15 @@ type prBodyEdit struct {
 func prBodyFor(p *Project, t Task, records []Record, unread unreadWork) (prBodyEdit, error) {
 	body, ok := handOverBody(unread, p, t, records)
 	if !ok {
-		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText,
-			"no PR body recorded", ": "+runDrive(t, "has its worker write it"))
+		return prBodyEdit{}, refuse("RefusedNoText", worker.HandingOver.RefusedNoText, "no PR body recorded")
 	}
 	if fit := evidenceFitIn(p, t, records, unread); fit.tooLong() {
-		// why has a colon of its own, so what to do is a new sentence.
-		return prBodyEdit{}, refuseEvidence(fit.why(), ". To fix it, "+runDrive(t, "has those checks run again and shorter evidence returned"))
+		return prBodyEdit{}, refuseEvidence(fit.why())
 	}
-	return prBodyEdit{p, t.PR(), body}, nil
+	return prBodyEdit{t.PR(), body}, nil
 }
 
-// write writes the body to the PR. Call it without the ledger lock.
-func (e prBodyEdit) write() error {
-	if err := e.p.editPRBody(e.url, e.body, os.Stderr); err != nil {
-		return fail("couldn't write the PR body: gh pr edit %s failed", e.url)
-	}
-	return nil
-}
-
-// readTaskPRs reads the PRs refuseOffBase places a task by, before crew takes
+// readTaskPRs reads the PRs crew places a task by (noteBases), before crew takes
 // the lock, so a slow network doesn't hold up other crew commands: the task's
 // own and its parent's, as GitHub has them now (the parent's may have merged
 // since crew sync looked), each nil when there's none to read. When it can't
@@ -781,58 +490,17 @@ func (c *Crew) readTaskPRs(p *Project, t Task) (*gitHubPR, *gitHubPR, error) {
 	return onGitHub, parentOnGitHub, nil
 }
 
-// fetchForCheck fetches the project's clone from origin, for a check of the
-// branches as origin has them.
-func fetchForCheck(repo string) error {
-	if fetchOrigin(repo) != nil {
-		return fail("couldn't check the branch as origin has it: git fetch origin failed in %s", repo)
-	}
-	return nil
-}
-
-// refuseOffBase refuses, before a task's first hand-over, while its branch or
-// its PR isn't where the task belongs now, and tells the worker how to move
-// them (rebaseFor, afterPush). A stacked task's branch belongs on its parent's
-// latest commit, or on what the parent merged into, and every task's PR targets
-// its base. After the first hand-over, its driver restacks the task instead.
-//
-// It first records what onGitHub and parentOnGitHub say, as crew sync would:
-// the PRs of the task and its parent, read before the lock (readTaskPRs), or
-// nil when there was none to read, as the crew command `by`. afterRetarget is
-// what the worker does once a retarget is all it had to run, such as "hand over
-// again". Call it with the lock held.
-func (c *Crew) refuseOffBase(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR, by, afterRetarget string) error {
-	if err := c.noteBases(p, t, onGitHub, parentOnGitHub, by); err != nil {
-		return err
-	}
-	off, err := c.offBase(p, t)
-	if err != nil {
-		return err
-	}
-	switch {
-	case off.abandoned != "":
-		return fail("%s, the task your branch is stacked on, was abandoned, so your branch has nowhere to move before its first hand-over: ask what its base should be", off.abandoned)
-	case off.rebase.reason != "":
-		return fail("your branch has to move before its first hand-over (%s): %s%s", off.rebase.reason, off.rebase.steps(), off.rebase.afterPush(t, off.retarget))
-	case off.astray && off.retarget != "":
-		return fail("your PR has to move before its first hand-over (%s), but your branch doesn't start on %s, so the PR would bring other commits there: ask what to do", off.retarget, t.Base())
-	case off.retarget != "":
-		return fail("your PR has to move before its first hand-over (%s): run `gh pr edit --base %s`, then %s", off.retarget, t.Base(), afterRetarget)
-	}
-	return nil
-}
-
 // noteBases records what onGitHub and parentOnGitHub say, as crew sync would,
-// and where t's branch starts on its parent's now, as the crew command `by`.
+// and where t's branch starts on its parent's now, as the driver.
 // crew sync may not have looked since the worker opened or moved its PR, since
 // the parent merged, or since a rebase moved the branch off base_sha. Call it
 // with the lock held.
-func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR, by string) error {
+func (c *Crew) noteBases(p *Project, t Task, onGitHub, parentOnGitHub *gitHubPR) error {
 	parent, stacked := c.branches(p.Name).parentOf(t)
 	changed := onGitHub != nil && onGitHub.record(t)
 	if stacked && parentOnGitHub != nil {
 		recorded := parentOnGitHub.record(parent)
-		merged, err := parentOnGitHub.noteMerge(parent, by)
+		merged, err := parentOnGitHub.noteMerge(parent, byCrewDrive)
 		if err != nil {
 			return fail("%s merged, but crew can't record it: %v", parent.ID(), err)
 		}
@@ -930,7 +598,7 @@ func checkEvidence(t Task, repo string) error {
 	n := len(t.AcceptanceCriteria())
 	if n == 0 {
 		return refuse(moveRefusedCriteria, worker.HandingOver.RefusedCriteria,
-			"## Acceptance criteria has no '- ' items to show evidence for", ": ask for them to be written that way")
+			"## Acceptance criteria has no '- ' items to show evidence for")
 	}
 	records, err := t.Records()
 	if err != nil {
@@ -952,20 +620,16 @@ func checkEvidence(t Task, repo string) error {
 		}
 	}
 	if gaps := recorded.Gaps(n); len(gaps) > 0 {
-		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n),
-			": "+runDrive(t, "has each one's check run and recorded"))
+		return refuseEvidence(fmt.Sprintf("no evidence recorded for acceptance criteria %s of %d", numberList(gaps), n))
 	}
 	if criteria := flawed[flawNotRun]; len(criteria) > 0 {
-		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)),
-			": "+runDrive(t, "has each check run")+". Only a user check may be left to the user: one the user agreed to, recorded with crew user-check")
+		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s is recorded as not run", numberList(criteria)))
 	}
 	if criteria := flawed[flawFailed]; len(criteria) > 0 {
-		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)),
-			": "+runDrive(t, "has each check run again, and what still fails fixed"))
+		return refuseEvidence(fmt.Sprintf("the newest evidence for acceptance criteria %s says the check failed", numberList(criteria)))
 	}
 	if criteria := flawed[flawOverruled]; len(criteria) > 0 {
-		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)),
-			": "+runDrive(t, "has them run again"))
+		return refuseEvidence(fmt.Sprintf("the user asked for the checks of acceptance criteria %s to run again", numberList(criteria)))
 	}
 	work, err := ownWork(t, repo)
 	if err != nil {
@@ -992,21 +656,20 @@ func checkEvidence(t Task, repo string) error {
 		}
 	}
 	items := recorded.Naming(stale)
-	// Not a handOverRefusal: a push settles it, not a step. The driver has pushed
-	// by now, so only crew hand-over should come to this.
+	// Not a handOverRefusal: a push settles it, not a step, and the driver pushes
+	// the branch before it hands over.
 	if items != "" && !staleHere && slices.ContainsFunc(work, branchWork.here) {
-		return fail("evidence for acceptance criteria %s ran on work the branch on origin doesn't have yet. Push the branch, then hand over again", items)
+		return fail("evidence for acceptance criteria %s ran on work the branch on origin doesn't have yet", items)
 	}
 	if items != "" {
-		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items),
-			": "+runDrive(t, "has each check run again, or its evidence judged to still hold"))
+		return refuseEvidence(fmt.Sprintf("evidence for acceptance criteria %s ran on other work than the branch has now, here and on origin", items))
 	}
 	return nil
 }
 
 // refuseEvidence refuses a hand-over whose evidence has to be gathered again.
-func refuseEvidence(why, whatToDo string) error {
-	return refuse(moveRefusedEvidence, worker.HandingOver.RefusedEvidence, why, whatToDo)
+func refuseEvidence(why string) error {
+	return refuse(moveRefusedEvidence, worker.HandingOver.RefusedEvidence, why)
 }
 
 // numberList is the numbers ns, comma-separated.
@@ -1016,25 +679,4 @@ func numberList(ns []int) string {
 		s[i] = strconv.Itoa(n)
 	}
 	return strings.Join(s, ", ")
-}
-
-// handOverReport checks a spike's conclusion is recorded, so whoever reads it
-// next is sent one, and that its worktree is clean, so crew cleanup can remove
-// it.
-func handOverReport(_ *Crew, t Task) (func() error, error) {
-	return func() error {
-		conclusion, err := t.Conclusion()
-		if err != nil {
-			return fail("%v", err)
-		}
-		if conclusion == "" {
-			return fail("%s has no conclusion recorded: record it with crew conclude %s \"<the conclusion, in a line>\", then hand over again", t.ID(), t.ID())
-		}
-		if wt := t.Worktree(); wt != "" && isDir(wt) {
-			if out, _ := uncommitted(wt); out != "" {
-				return fail("%s has changes that aren't committed: commit or delete them, so it can be cleaned up, then hand over again", wt)
-			}
-		}
-		return nil
-	}, nil
 }

@@ -56,7 +56,7 @@ func TestWithoutDeliveredKeepsASpikeWhoseReportWaits(t *testing.T) {
 }
 
 // What crew decides from a task's statuses, on changes crew's own commands
-// made: crew set, and crew hand-over's change to pr-open (crew set refuses it).
+// made: crew set, and a hand-over's change to pr-open (crew set refuses it).
 func TestStatusAnswersFromChangesCrewCommandsMake(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.task(t, "status: draft")

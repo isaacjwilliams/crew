@@ -9,7 +9,7 @@ import (
 
 // UserCheck, a user_check record, is the user's agreement that one of the
 // task's criteria is theirs to check, a live smoke test say, so its worker may
-// leave it to them: crew hand-over lets its evidence say the check wasn't run.
+// leave it to them: a hand-over lets its evidence say the check wasn't run.
 // crew user-check writes it, and crew migrate wrote one for each criterion a
 // brief started "User check:" and each a decision of the user's named.
 type UserCheck struct {

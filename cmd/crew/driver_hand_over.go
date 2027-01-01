@@ -27,7 +27,7 @@ const (
 // of worker.HandingOver named Refused…, and no other step has one.
 func isRefusal(move string) bool { return strings.HasPrefix(move, "Refused") }
 
-// handOver is HandingOver's work, which makes no call: crew hand-over's checks,
+// handOver is HandingOver's work, which makes no call: the checks (checkReadyForUser),
 // then the task's whole PR body written from the records, and word of the evidence
 // crew kept (tellOfJudgings), the passes of automated review that ended and the
 // fixes none of them read (tellOfPasses). The task moves to WithUser, or to the
@@ -152,7 +152,7 @@ type reviewStanding struct {
 	unread unreadWork
 }
 
-// readyToHandOver makes crew hand-over's checks. It gives the body the records give the
+// readyToHandOver makes the checks of a hand-over. It gives the body the records give the
 // task's PR, or no edit for a task with none, and how the review of it stands. Call it
 // with the ledger lock held.
 func (d driver) readyToHandOver(p *Project) (edit prBodyEdit, standing reviewStanding, err error) {

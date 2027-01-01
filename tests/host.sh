@@ -33,7 +33,7 @@ check "crew doctor finds the lead's settings for this machine" '[[ $doctor_out =
 check "crew doctor finds a git new enough for the evidence check" '[[ $doctor_out == *"ok   git $(git --version | cut -d" " -f3) >= 2.40"* ]]'
 mkdir -p "$HOME/old-git" && printf '#!/bin/sh\n[ "$1" = --version ] && { echo "git version 2.39.5 (Apple Git-154)"; exit; }\nexec %s "$@"\n' "$(command -v git)" >"$HOME/old-git/git" && chmod +x "$HOME/old-git/git"
 doctor_out=$(PATH="$HOME/old-git:$H/bin:$PATH" crew doctor 2>&1 || true)
-check "crew doctor flags a git too old for the evidence check, and says to upgrade it" '[[ $doctor_out == *"FAIL git 2.39.5 >= 2.40 — upgrade git: crew hand-over checks evidence with git merge-tree --merge-base"* && $doctor_out == *"Some required checks failed."* ]]'
+check "crew doctor flags a git too old for the evidence check, and says to upgrade it" '[[ $doctor_out == *"FAIL git 2.39.5 >= 2.40 — upgrade git: crew checks evidence with git merge-tree --merge-base"* && $doctor_out == *"Some required checks failed."* ]]'
 mkdir -p "$HOME/old-claude" && printf '#!/bin/sh\n[ "$1" = --version ] && { echo "2.1.353 (Claude Code)"; exit; }\nexec %s "$@"\n' "$(command -v claude)" >"$HOME/old-claude/claude" && chmod +x "$HOME/old-claude/claude"
 doctor_out=$(PATH="$HOME/old-claude:$H/bin:$PATH" crew doctor 2>&1 || true)
 check "crew doctor flags a Claude Code whose observer and reviewer calls return nothing" '[[ $doctor_out == *"FAIL claude 2.1.353 >= 2.1.354 — run '"'"'claude update'"'"'"* && $doctor_out == *"Some required checks failed."* ]]'

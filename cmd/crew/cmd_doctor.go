@@ -95,7 +95,7 @@ func (c *Crew) checkSetup() error {
 		d.check(t+" installed", err == nil, "")
 	}
 	if v, ok := c.tools.version("git"); ok {
-		d.check(fmt.Sprintf("git %s >= %s", v, minGit), versionAtLeast(v, minGit), "upgrade git: crew hand-over checks evidence with git merge-tree --merge-base")
+		d.check(fmt.Sprintf("git %s >= %s", v, minGit), versionAtLeast(v, minGit), "upgrade git: crew checks evidence with git merge-tree --merge-base")
 	}
 	if v, ok := c.tools.version("claude"); ok {
 		d.check(fmt.Sprintf("claude %s >= %s", v, minClaude), versionAtLeast(v, minClaude), "run 'claude update'")

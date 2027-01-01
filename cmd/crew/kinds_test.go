@@ -34,18 +34,18 @@ func TestKindRules(t *testing.T) {
 	fix, _ := KindFix.rules()
 	refine, _ := KindRefine.rules()
 	if !slices.Contains(build.brief, "## Size") || !slices.Contains(build.design, "## Plan") || !slices.Contains(build.design, "## Structure") ||
-		!build.pr || build.keys != nil || build.link != "" || build.handedOver != PROpen {
+		!build.pr || build.keys != nil || build.link != "" {
 		t.Errorf("build's rules: %+v", build)
 	}
 	if !slices.Contains(spike.brief, "## Plan") || slices.Contains(spike.brief, "## Size") || spike.design != nil ||
-		spike.pr || spike.keys != nil || spike.link != "informs" || spike.linkTo != Draft || spike.linkUnknown || spike.handedOver != Done {
+		spike.pr || spike.keys != nil || spike.link != "informs" || spike.linkTo != Draft || spike.linkUnknown {
 		t.Errorf("spike's rules: %+v", spike)
 	}
 	if !slices.Equal(fix.brief, build.brief) || !slices.Equal(fix.design, build.design) || !fix.pr || !slices.Equal(fix.keys, []string{"fixes", "missed_by"}) ||
-		fix.link != "fixes" || fix.linkTo != Merged || !fix.linkUnknown || fix.handedOver != PROpen {
+		fix.link != "fixes" || fix.linkTo != Merged || !fix.linkUnknown {
 		t.Errorf("fix's rules: %+v", fix)
 	}
-	if !slices.Equal(refine.brief, build.brief) || !slices.Equal(refine.design, build.design) || !refine.pr || refine.keys != nil || refine.link != "" || refine.handedOver != PROpen {
+	if !slices.Equal(refine.brief, build.brief) || !slices.Equal(refine.design, build.design) || !refine.pr || refine.keys != nil || refine.link != "" {
 		t.Errorf("refine's rules: %+v", refine)
 	}
 }

@@ -244,9 +244,8 @@ func (p *Project) worktreeLog(t Task) string {
 // a task's worktree, or edits its PR, at a time. crew restack --finish and crew
 // cleanup work there without the ledger lock. Dispatch holds it from making the
 // worktree until the task's first step is on record, so cleanup never removes a
-// worktree that work is starting in. crew hand-over holds it while it writes the
-// PR body, and the driver while it makes the worktree, checks a step's base,
-// merges the base or hands the task over. Close the file to let it go.
+// worktree that work is starting in. The driver holds it while it makes the
+// worktree, checks a step's base, merges the base or hands the task over. Close the file to let it go.
 func (c *Crew) worktreeLock(p *Project, t Task) (*os.File, error) {
 	held, err := flock(c.path(".crew-worktree-"+p.Name+"-"+t.ID()+".lock"), 0, time.Sleep)
 	if errors.Is(err, errLocked) {

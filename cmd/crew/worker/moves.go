@@ -168,10 +168,10 @@ func (AddressingReview) OutOfBudget(ReviewAddressed) HandingOver { return Handin
 // another review would run the same reviewer on the same head.
 func (AddressingReview) Incomplete(ReviewAddressed) HandingOver { return HandingOver{} }
 
-// crew hand-over's checks pass.
+// The hand-over's checks pass.
 func (HandingOver) HandedOver() WithUser { return WithUser{} }
 
-// crew hand-over's refusals, by what settles them: the task has no PR; its PR
+// The hand-over's refusals, by what settles them: the task has no PR; its PR
 // has no text recorded; the evidence is missing, wasn't run, says its check
 // failed, is older than the branch's own work, or is too long for the PR; no automated review is recorded
 // while AUTO_REVIEWS is above 0; the task is high risk, and has no security review;

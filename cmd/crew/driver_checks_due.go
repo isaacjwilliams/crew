@@ -30,7 +30,7 @@ const toBeJudged = ""
 func (c dueCheck) toJudge() bool { return c.why == toBeJudged }
 
 // checksDue are the task's checks that are due on the branch's own work here, by
-// criterion. Each one whose evidence crew hand-over would refuse here is among them. When
+// criterion. Each one whose evidence a hand-over would refuse here is among them. When
 // that evidence is too long for the PR, the checks whose evidence takes the most room are:
 // a call has to run them to return less without making anything up.
 func checksDue(p *Project, t Task, records []Record) ([]dueCheck, error) {

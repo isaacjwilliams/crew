@@ -14,7 +14,7 @@
      - How to revert: whether reverting the merge is enough, and anything a revert alone doesn't
        undo, such as data written, settings changed or a deploy step.
      - Notes for reviewers: only for a trade-off or an open question. Leave it out otherwise.
-     - No Evidence section: `crew hand-over` adds it at the end, an item per gate (acceptance
+     - No Evidence section: crew adds it at the end, an item per gate (acceptance
        criterion) from the evidence on record. -->
 <The objective, in a sentence.>
 

@@ -68,7 +68,7 @@ crew upgrade runs it`,
 // text (migrateReviews). It leaves the text as it is.
 //
 // Format 10 records each task's evidence and security review from the prose
-// under its ## Evidence, as crew hand-over read them there (migrateEvidence).
+// under its ## Evidence, as a hand-over read them there (migrateEvidence).
 // It leaves the prose as it is.
 //
 // Format 11 records each review round a task file holds only as text, read in

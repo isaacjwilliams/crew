@@ -125,7 +125,7 @@ open_question() { open_questions "$1" "$2" | tail -n 1; }
 # Records a change of the task's status, as if crew set had made it at the time given: task-file "YYYY-MM-DD HH:MM" status.
 # The time is written as crew writes it, with Z for UTC, so it sorts with crew's own records.
 status_at() {
-  printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$*" | sha1sum | cut -c1-8)" \
+  printf '{"id":"%s","at":"%s","by":"crew set","status":{"to":"%s"}}\n' "$(printf '%s' "$* $(date +%s%N)" | sha1sum | cut -c1-8)" \
     "$(date -d "$2" -Iseconds | sed 's/+00:00$/Z/')" "$3" >>"${1%.md}.records.jsonl"
 }
 # Gives the task a hand-over in its history without the PR a real one takes: task-file. It writes the Log line too,
@@ -143,9 +143,8 @@ answer_all() {
     crew answer "$1" "$id" "${2:-Answered.}" >/dev/null
   done
 }
-# What a task needs before its hand-over: the evidence for each acceptance criterion, recorded on
-# its branch as it is now, here or on origin. Hand-over decides from those records. Recording it
-# again names the new commit.
+# The evidence for each acceptance criterion of a task, recorded on its branch as it is now,
+# here or on origin. Recording it again names the new commit.
 record_evidence() {  # task
   local f b sha n i repo=$SB/webapp; f=$(crew path "$1"); b=$(crew get "$1" branch)
   [[ $(crew get "$1" project) == "${P2:-}" ]] && repo=$SB/shop   # the second project's clone, once there is one
@@ -171,28 +170,26 @@ evidence_for() {
 security_review() {
   record_as "$1" "crew record-security-review" security_review "$(jq -nc --arg findings "$2" '{findings: $findings}')"
 }
-# The worker's part of its PR body, recorded as its driver does: all of it but the Evidence
-# list, which crew hand-over writes from the evidence records.
+# The commit the evidence recorded for a task's first criterion names, as crew show prints it.
+evidence_commit() { crew show "$1" | sed -n -E 's/^### 1\..*\(on ([0-9a-f]+)\)$/\1/p'; }
+resumes() { grep -c -- "--resume" "$HOME/claude-calls.log"; }
+launches() { grep -cE -- " --bg | --agent implementer " "$HOME/claude-calls.log"; }   # goal leads' sessions and workers' calls
+# Records the PR body a worker's return gives, for a task with a PR.
 pr_body() {  # task
   [[ -n $(crew get "$1" pr) ]] || return 0
   record_as "$1" "crew drive" pr_body "$(jq -nc '{text: "The objective.\n\n## Risk\n\nLow risk: approve from the evidence.\n"}')"
 }
-# The commit the evidence recorded for a task's first criterion names, as crew show prints it.
-evidence_commit() { crew show "$1" | sed -n -E 's/^### 1\..*\(on ([0-9a-f]+)\)$/\1/p'; }
-# What a worker does to put its task in pr-open: evidence for each acceptance criterion and
-# its PR body, the first time, then crew hand-over. A refusal fails the
-# suite, since the checks after it would run against a task that isn't pr-open.
-resumes() { grep -c -- "--resume" "$HOME/claude-calls.log"; }
-launches() { grep -cE -- " --bg | --agent implementer " "$HOME/claude-calls.log"; }   # goal leads' sessions and workers' calls
-hand_over() {  # task: records evidence and, unless it has one, an automated review, since hand-over needs both
+# Puts a task in pr-open, with what its driver's hand-over would find on record: evidence for
+# each acceptance criterion, an automated review and a PR body. Go tests make the hand-over itself.
+hand_over() {  # task
   local f wt; f=$(crew path "$1"); wt=$(crew get "$1" worktree)
-  # The review hand_over records reads the branch's own commits, so a branch with none gets one first.
+  # The review recorded here reads the branch's own commits, so a branch with none gets one first.
   (($(recorded "$f" automated_review))) || [[ -n $(git -C "$wt" log --oneline "origin/$(crew get "$1" base)..HEAD") ]] ||
     work "$wt" "$(basename "$f" .md).txt"
   (($(recorded "$f" evidence))) || record_evidence "$1"
   (($(recorded "$f" automated_review))) || review "$1" 1
   (($(recorded "$f" pr_body))) || pr_body "$1"
-  crew hand-over "$1" >/dev/null || { FAIL=$((FAIL + 1)); printf '  FAIL: hand_over %s refused at line %s\n' "$1" "${BASH_LINENO[0]}"; }
+  sed -i 's/^status: .*/status: pr-open/' "$f"; fake_hand_over "$f"
 }
 # The latest --settings sets CREW_PROJECT to project $1, CREW_HOME to the home, and
 # CREW_LEAD_FINGERPRINT to nothing: a background session takes its environment from
@@ -490,112 +487,32 @@ check "workers get the shipped settings, with their project and the home, when t
   '[[ $(given_settings) == "$(jq -c . "$L/config/worker-settings.json")" ]] && session_env "$P"'
 check "git worktrees don't call wt" '[[ ! -e $HOME/wt-calls.log ]]'
 in_flight 1; WT=$(crew get 1 worktree)
-# The hand-over to the user: crew hand-over is the one way into pr-open, and checks
-# the task every time. Three criteria; the nested bullet isn't one.
+# Three acceptance criteria; the nested bullet isn't one.
 sed -i '/^## Acceptance criteria$/a - z2\n  - nested, not a criterion\n- z3' "$F1"
-check "hand-over refuses a task without a PR" '[[ $(crew hand-over 1 2>&1) == *"task has no PR"* && $(crew get 1 status) == working ]]'
-mode=$(crew get 1 pr_mode); crew set 1 pr_mode none
-check "hand-over needs no PR when the task opens none" '[[ $(crew hand-over 1 2>&1) == *"no evidence recorded for acceptance criteria 1, 2, 3 of 3"* ]]'
-crew set 1 pr_mode "$mode"
 check "worker can update the ledger from its worktree" \
   '(cd "$WT" && crew set 1 pr https://github.com/isaac/webapp/pull/12) && [[ $(crew get 1 pr) == https://github.com/isaac/webapp/pull/12 ]]'
 refused=0
 for st in draft ready working needs-input addressing-feedback merged abandoned; do
   crew set 1 status "$st"; out=$(crew set 1 status pr-open 2>&1) && continue
-  [[ $out == *"use crew hand-over 001-saved-search-filters: it checks the evidence"* && $(crew get 1 status) == "$st" ]] && refused=$((refused + 1))
+  [[ $out == *"nobody sets pr-open: a task"*"driver hands it over"* && $(crew get 1 status) == "$st" ]] && refused=$((refused + 1))
 done
 crew set 1 status working
-check "crew set refuses status pr-open from every other status, and names crew hand-over" '((refused == 7))'
+check "crew set refuses status pr-open from every other status, and says a driver hands a task over" '((refused == 7))'
 refused=0
 crew set 1 status 'pr-open ' 2>/dev/null || refused=$((refused + 1))
 crew set 1 status $'\tpr-open' 2>/dev/null || refused=$((refused + 1))
 crew set 1 status pr-open "" 2>/dev/null || refused=$((refused + 1))  # joined with a space
 check "crew set refuses pr-open with a space or tab around it, which reading the status back would drop" \
   '((refused == 3)) && [[ $(crew get 1 status) == working ]]'
-sed -i -e '/^## Evidence$/a ### 1. z2\n```\nok\n```\n### 3. z\nok' "$F1"
-check "hand-over refuses evidence typed under ## Evidence but not recorded, and names the missing criteria and the command that gathers them" \
-  'out=$(crew hand-over 1 2>&1); (($? == 1)) && [[ $out == *"no evidence recorded for acceptance criteria 1, 2, 3 of 3: run crew drive 001-saved-search-filters, which has each one'"'"'s check run and recorded"* && $(crew get 1 status) == working ]]'
-sed -i -e '/^### 3. z$/i ### 2. z3\nseen' -e 's/^\(- z[23]\?\)$/1. \1/' "$F1"
-check "hand-over refuses acceptance criteria that aren't '- ' items, and says to ask" '[[ $(crew hand-over 1 2>&1) == *"no '"'"'- '"'"' items to show evidence for: ask"* ]]'
-sed -i 's/^1\. \(- z[23]\?\)$/\1/' "$F1"
-# A hand-over waiting for the ledger lock checks the task as it is once it has it
-# (-o: the hand-over mustn't inherit the lock flock holds).
-flock -o "$L/.crew.lock" bash -c 'crew hand-over 1 >"$HOME/hand-over.out" 2>&1 & sleep 0.5; sed -i "s/^status: .*/status: abandoned/" "$1"' _ "$F1"
-check "a hand-over waiting on the lock refuses a task abandoned meanwhile" \
-  'wait_for "grep -q abandoned \"\$HOME/hand-over.out\"" && [[ $(crew get 1 status) == abandoned ]]'
-# A task in flight may be waiting on a collaborator's question when its worker finishes.
-crew set 1 status needs-input
 # Risk tiers: a branch that changes a file matching one of SENSITIVE_PATHS makes its
-# task high risk, at the hand-over and at every sync; high risk needs a security review.
+# task high risk at every sync.
 commit_in() { (cd "$1" && shift && for f in "$@"; do mkdir -p "$(dirname "$f")" && echo x >"$f"; done && git add -A && git commit -qm "change $*"); }
-commit_in "$WT" src/search.ts src/oauth.ts
-# The evidence names the commit it ran on, and that commit holds the branch's own work as
-# it is now.
-record_evidence 1; E1=$(evidence_commit 1); pr_body 1
-commit_in "$WT" src/filters.ts
-check "hand-over refuses evidence recorded before a later commit of the branch's own, naming each item" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1), 2 (on $E1), 3 (on $E1) ran on other work than the branch has now, here and on origin: run crew drive 001-saved-search-filters, which has each check run again, or its evidence judged to still hold, then hands over"* && $(crew get 1 status) == needs-input ]]'
-record_evidence 1; E1=$(evidence_commit 1)
-# Only the user's checks may be left to them: those recorded with crew user-check,
-# at brief time or later, when the user decides it. Criterion 1 is recorded; 3
-# isn't, until then, and nothing typed into the file makes it one.
-cp "$F1" "$SB/f1-before-user-checks"; cp "${F1%.md}.records.jsonl" "$SB/f1-records-before-user-checks"
-crew user-check 1 1 "Only a real terminal shows it" >/dev/null
-for n in 1 3; do evidence_for 1 "$n" "$(git -C "$WT" rev-parse HEAD)" false "It needs a real terminal. To try: run it."; done
-out=$(crew hand-over 1 2>&1); st=$?
-check "hand-over refuses evidence recorded as not run, unless it's a recorded user check" \
-  '((st == 1)) && [[ $out == *"evidence for acceptance criteria 3 is recorded as not run: run crew drive 001-saved-search-filters, which has each check run, then hands over"* && $(crew get 1 status) == needs-input ]]'
-sed -i '/^## Decisions$/a - 2026-11-24 — Criterion 3 is a user check: only a real terminal shows it (user)' "$F1"
-check "a Decision typed into the file doesn't make a check the user's" '[[ $(crew hand-over 1 2>&1) == *"acceptance criteria 3 is recorded as not run"* ]]'
-crew user-check 1 3 "Only a real terminal shows it" >/dev/null
-out=$(crew hand-over 1 2>&1)
-check "hand-over accepts evidence recorded as not run once it's a recorded user check" \
-  '[[ $out != *"not run"* && $out == *"automated review hasn'"'"'t run"* ]]'
-# crew never reads the PR body back, so nothing a person or a worker writes in it
-# changes what hand-over decides: here, a list from before crew wrote the Evidence,
-# missing an item, naming a commit that isn't one, and saying a check didn't run.
-# The stub's pr view shows the body, so a hand-over that read it would see the edits.
-printf 'The objective.\n\n## Evidence\n\n1. z (on %s): `ok`\n2. z2 (on %s): `ok`\n3. z3 (on %s): `ok`\n' "$E1" "$E1" "$E1" >"$HOME/gh-pr-body-12"
-calls=$(wc -l <"$HOME/gh-calls.log"); out_before=$(crew hand-over 1 2>&1)
-sed -i -e '/^2\. /d' -e "s/(on $E1)/(on 0123abc)/" -e '/^3\. /a \   Not done: it needs a real terminal.' "$HOME/gh-pr-body-12"
-out_after=$(crew hand-over 1 2>&1)
-check "hand-over decides the same whatever the PR body's Evidence says, and never reads the body" \
-  '[[ $out_after == "$out_before" && $out_after == *"automated review hasn'"'"'t run"* ]] && ! tail -n +$((calls + 1)) "$HOME/gh-calls.log" | grep -q body'
-cp "$SB/f1-before-user-checks" "$F1"; cp "$SB/f1-records-before-user-checks" "${F1%.md}.records.jsonl"
-echo 'SENSITIVE_PATHS=":(nosuchmagic)db"' >>"$PE"
-out=$(crew hand-over 1 2>&1); st=$?
-check "hand-over refuses when it can't check SENSITIVE_PATHS, rather than hand over unchecked" \
-  '((st == 1)) && [[ $out == *"couldn'"'"'t check SENSITIVE_PATHS (:(nosuchmagic)db): git diff failed"* && $(crew get 1 status) == needs-input ]]'
-sed -i 's/^SENSITIVE_PATHS=.*/SENSITIVE_PATHS="db\/migrate :(glob)**\/auth*"/' "$PE"
-# Automated review has to have run first, wherever the task's PR is and whatever its tier.
-refused=0
-for r in low medium; do
-  crew set 1 risk "$r"
-  [[ $(crew hand-over 1 2>&1) == *"automated review hasn't run for this task: run a pass of automated review, then hand over again"* && $(crew get 1 status) == needs-input ]] && refused=$((refused + 1))
-done
-check "hand-over refuses a low- and a medium-risk task with a PR until an automated review is recorded, and leaves its status" '((refused == 2))'
-# Where no review is due, the same hand-over goes through. Each case then puts the task back to needs-input.
-echo AUTO_REVIEWS=0 >>"$PE"; crew hand-over 1 >/dev/null; project_off=$(crew get 1 status); crew set 1 status needs-input
-sed -i '/^AUTO_REVIEWS=0$/d' "$PE"
-crew set 1 auto_review no; crew hand-over 1 >/dev/null; task_off=$(crew get 1 status); crew set 1 status needs-input
-crew set 1 auto_review ""
-pr=$(crew get 1 pr); mode=$(crew get 1 pr_mode); crew set 1 pr_mode none; crew set 1 pr ""
-crew hand-over 1 >/dev/null; no_pr=$(crew get 1 status); crew set 1 status needs-input
-crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
-check "hand-over needs no automated review when the project's AUTO_REVIEWS is 0, the task's is off, or it has no PR" \
-  '[[ $project_off == pr-open && $task_off == pr-open && $no_pr == pr-open ]]'
-crew set 1 risk low
-review 1 1   # what the worker's automated review leaves
-rm "$HOME/gh-pr-body-12"   # so the check below sees only what this hand-over writes
-check "hand-over sets pr-open from any status in flight, and logs it, once every acceptance criterion has evidence, and leaves the tier of a branch that touches no sensitive path" \
-  'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew get 1 risk) == low && $(section "$F1" "## Log" | tail -1) == *" — handed over" ]]'
-check "hand-over writes the PR body through gh: the worker's part, then the Evidence list" \
-  '[[ $(head -1 "$HOME/gh-pr-body-12") == *"Posted by Claude through"* && $(sed -n 3p "$HOME/gh-pr-body-12") == "The objective." && $(grep -c "^## Evidence$" "$HOME/gh-pr-body-12") == 1 ]]'
-check "hand-over refuses a task handed over already, and so does crew set" \
-  '[[ $(crew hand-over 1 2>&1) == *"task is '"'"'pr-open'"'"': only a task in flight, and not in pr-open, can be handed over"* && $(crew set 1 status pr-open 2>&1) == *"use crew hand-over"* ]]'
+echo 'SENSITIVE_PATHS="db/migrate :(glob)**/auth*"' >>"$PE"
+commit_in "$WT" src/search.ts
+git -C "$WT" push -q -u origin HEAD 2>/dev/null
+crew set 1 risk low; hand_over 1
 check "status shows a pr-open task's look" '[[ $(crew status | grep "^  001-saved-search-filters ") == *"  low: approve from the evidence"* ]]'
 # Someone else pushes to the PR's branch: a suggestion applied on GitHub, say.
-git -C "$WT" push -q -u origin HEAD 2>/dev/null
 (cd "$SB/other-clone" && git fetch -q origin && git checkout -q -b from-github origin/agent/saved-search-filters && commit_in . config/auth.yml >/dev/null && git push -q origin HEAD:agent/saved-search-filters)
 echo OPEN >"$HOME/gh-pr-state"; out=$(crew sync 2>&1); rm "$HOME/gh-pr-state"
 check "sync fetches and raises the risk of a task whose branch on origin gained a sensitive path after its hand-over, and logs it" \
@@ -605,33 +522,7 @@ check "sync records an open PR's state with its review decision, its base, its c
 echo OPEN >"$HOME/gh-pr-state"; row=$(crew status | grep "^  001-saved-search-filters "); rm "$HOME/gh-pr-state"
 check "status shows a pr-open task raised after its hand-over as waiting on its security review, once on its row, and on the awaiting review line" \
   '[[ $row == *"not yet: "*"no security review yet"*"  high" && $(grep -o "security review" <<<"$row" | wc -l) == 1 && $(crew status | grep "^awaiting review in ") == *"#12 high (no security review yet)"* ]]'
-# A review round's own commits: its return to pr-open is a hand-over, so they're checked too.
-crew set 1 status addressing-feedback; crew set 1 risk medium; crew set 1 auto_review no
-git -C "$WT" pull -q --ff-only; commit_in "$WT" db/migrate/001_add_filters.sql app/auth.rb; git -C "$WT" push -q origin HEAD; record_evidence 1
-out=$(crew hand-over 1 2>&1); st=$?
-check "hand-over after a review round raises the risk of a branch whose own commits and origin's both touch sensitive paths, naming the first, then refuses it without a security review" \
-  '((st == 1)) && [[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out == *"high risk: run crew drive 001-saved-search-filters, which has /security-review run and its findings acted on, then hands over"* && $(crew get 1 risk) == high && $(crew get 1 status) == addressing-feedback ]]'
-check "a raise at the hand-over turns the task's automated review back on, and logs why" \
-  '[[ $(crew config AUTO_REVIEWS --task 1) == 3 && $(section "$F1" "## Log" | grep -c " — risk → high: touches app/auth.rb (+2 more); automated review back on$") == 1 ]]'
-# A task that makes no PR has no pr to tell its hand-over raise from a raise before its passes.
-hand_overs_aside "$F1"
-crew set 1 risk low; crew set 1 pre_pr_review no; crew set 1 pr_mode none; crew set 1 pr ""
-out=$(crew hand-over 1 2>&1)
-hand_overs_back "$F1"; crew set 1 pre_pr_review yes; crew set 1 pr_mode "$mode"; crew set 1 pr "$pr"
-check "a raise at the hand-over of a task that makes no PR says nothing of the pre-PR passes: they're behind it" \
-  '[[ $out == *"risk → high: touches app/auth.rb (+2 more)"* && $out != *"pre-PR passes"* ]]'
 security_review 1 "No findings."
-git -C "$SB/webapp" remote set-url origin "$SB/nowhere.git"; out=$(crew hand-over 1 2>&1); st=$?
-git -C "$SB/webapp" remote set-url origin "$SB/remote.git"
-check "hand-over refuses when it can't fetch, since origin may have commits it hasn't seen" \
-  '((st == 1)) && [[ $out == *"couldn'"'"'t check the branch as origin has it: git fetch origin failed"* && $(crew get 1 status) == addressing-feedback ]]'
-clear_review "$F1"   # the review recorded before the raise
-out=$(crew hand-over 1 2>&1); st=$?
-check "hand-over refuses a task whose automated review was turned back on until a review is recorded" \
-  '((st == 1)) && [[ $out == *"automated review hasn'"'"'t run for this task: run a pass of automated review, then hand over again"* && $(crew get 1 status) == addressing-feedback ]]'
-review 1 1
-check "hand-over hands a high-risk task over once its security review and its automated review are recorded" \
-  'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(crew status | grep "^  001-saved-search-filters ") == *"  high: read the diff; security review ran" ]]'
 # Whether a pr-open task's PR can merge now: crew status reads the PR on GitHub as it
 # runs. The ledger's last sync says the PR is open and clear throughout.
 merge_note() { crew status | grep "^  001-saved-search-filters "; }
@@ -668,31 +559,9 @@ check "when GitHub can't be read, status goes by the last sync and says so, and 
   '[[ $(crew get 1 mergeable) == unknown && $a == *" can merge (couldn'"'"'t read GitHub; as of the last sync)  high"* && $b == *" not yet: GitHub still checking for conflicts (couldn'"'"'t read GitHub; as of the last sync)  high"* ]]'
 # Back as it was: the last sync found the PR clear, and GitHub has it merged.
 sed -i '/^mergeable: unknown$/d' "$F1"; rm "$HOME/gh-pr-state" "$HOME/gh-pr-base-12" "$HOME/gh-pr-checks"
-returned=0
-for st in needs-input working; do
-  crew set 1 status "$st"; crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open ]] && returned=$((returned + 1))
-done
-check "hand-over takes a task back to pr-open from needs-input and working too, as after a question or a restack" '((returned == 2))'
 # Back to the project's automated review setting.
 crew set 1 auto_review ""
 sed -i '/^SENSITIVE_PATHS=/d' "$PE"; git -C "$SB/other-clone" checkout -q main
-# A merge of the base leaves the branch's own work as it was, so its evidence stays
-# current; a merge whose conflict the worker resolved changes it.
-main_moves() { (cd "$SB/webapp" && mkdir -p "$(dirname "$1")" && echo "from main" >"$1" && git add "$1" && git commit -qm "main: $1" && git push -q); }
-merge_main() { (cd "$WT" && git fetch -q origin && { git merge -q --no-edit origin/main >/dev/null 2>&1 || { echo resolved >src/search.ts && git commit -qam "Merge main"; }; } && git push -q origin HEAD); }
-E1=$(evidence_commit 1)
-main_moves docs/guide.md; merge_main; crew set 1 status addressing-feedback
-check "evidence stays current through a merge of the base, though it ran before the merge" \
-  'crew hand-over 1 >/dev/null && [[ $(crew get 1 status) == pr-open && $(git -C "$WT" rev-list --merges "$E1..HEAD") != "" ]]'
-main_moves src/search.ts; merge_main; crew set 1 status addressing-feedback
-check "a merge of the base whose conflict the worker resolved makes the evidence stale" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on other work than the branch has now, here and on origin"* && $(crew get 1 status) == addressing-feedback ]]'
-record_evidence 1; hand_over 1
-# Evidence that ran on a commit origin doesn't have yet isn't what the user would merge.
-crew set 1 status addressing-feedback; commit_in "$WT" src/unpushed.ts; record_evidence 1; E1=$(evidence_commit 1)
-check "hand-over refuses evidence that ran on a commit the branch on origin lacks, and says a push is all that's missing" \
-  '[[ $(crew hand-over 1 2>&1) == *"evidence for acceptance criteria 1 (on $E1)"*" ran on work the branch on origin doesn'"'"'t have yet. Push the branch, then hand over again" && $(crew get 1 status) == addressing-feedback ]]'
-git -C "$WT" push -q origin HEAD; hand_over 1
 check "find by PR number" '[[ $(crew find "#12") == 001-saved-search-filters ]]'
 calls=$(wc -l <"$HOME/claude-calls.log"); out=$(env -u CLAUDECODE crew attach 1 2>&1)
 check "attach refuses without a terminal, and runs no claude" '[[ $out == *"needs your own terminal"* && $(wc -l <"$HOME/claude-calls.log") == "$calls" ]]'
@@ -1392,164 +1261,8 @@ at_step "$FB" with-user; restacks "$FB"
 check "and crew restack refuses it, saying why" '((st == 1)) && [[ $out == *"not restacking $(basename "$FB" .md): PR targets main, not release/old, but the branch holds commits"* && $(steps "$FB") == with-user ]]'
 rm -f "$HOME/gh-pr-base-34"; crew set "$FB" status abandoned >/dev/null
 rm -f "$HOME/gh-pr-state"
-
-# First runs whose parent moves: crew hand-over refuses a stacked task's first hand-over off its
-# parent's latest commit and gives the task's own worker the rebase, which the worker runs. Each
-# test worker below does only what crew's messages say.
-echo OPEN >"$HOME/gh-pr-state"
-tid() { basename "$1" .md; }
-own() { git rev-list "$1..$(tip "$2")"; }  # parent-tip branch: the commits the branch adds to it
-run_given() {  # worktree message: what a worker does with commands crew gives it: runs each, in order, as written
-  local cmd
-  while IFS= read -r cmd; do (cd "$1" && bash -c "$cmd" >/dev/null 2>&1) || return 1; done < <(grep -o '`[^`]*`' <<<"$2" | tr -d '`')
-}
-first_run() {  # task pr: a first run up to its hand-over: work pushed, a PR, evidence, and a pass of automated review
-  work "$(crew get "$1" worktree)" "$(tid "$1").txt"
-  [[ -z $2 ]] || crew set "$1" pr "https://github.com/isaac/webapp/pull/$2"
-  record_evidence "$1"; [[ -z $2 ]] || pr_body "$1"; review "$1" 1
-}
-STALE="no longer covers your branch"
-FP=$(new_in_flight "First-run parent" --branch first-parent)
-WTP=$(crew get "$FP" worktree); work "$WTP" p1.txt; crew set "$FP" pr https://github.com/isaac/webapp/pull/61; hand_over "$FP"
-
-# The parent moves while the child's worker is idle before its hand-over, with a file it hasn't committed.
-FA=$(crew new "Idle when its parent moved" --branch idle-child --on "$(tid "$FP")"); fill "$FA"; crew ready "$FA" >/dev/null
-crew set "$FA" model opus; in_flight "$FA"; WTA=$(crew get "$FA" worktree)
-first_run "$FA" 62; echo draft >"$WTA/notes.txt"
-work "$WTP" p2.txt; out=$(crew sync)
-check "sync says a child's worker rebases before its first hand-over" '[[ $out == *"$(tid "$FA"): needs a restack, $(tid "$FP") moved (its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how)"* ]]'
-out=$(crew hand-over "$FA" 2>&1); st=$?
-check "a first hand-over off the parent's latest commit is refused with the rebase onto it, the cut and the lease" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FA" base_sha)\`. $(tip first-parent) is origin/agent/first-parent now;"*"\`crew force-push $(tid "$FA") $(git rev-parse origin/agent/idle-child)\`"* && $out != *"base main"* && $(crew get "$FA" status) == working ]]'
-bs=$(crew get "$FA" base_sha); run_given "$WTA" "$out"; out=$(crew hand-over "$FA" 2>&1); st=$?
-check "after the rebase, hand-over refuses the automated review that read the parent's old commits" \
-  '((st == 1)) && [[ $out == *"automated review 1 $STALE: it read from $(cut -c1-12 <<<"$bs"), and your branch now leaves origin/agent/first-parent at $(tip first-parent | cut -c1-12). Run a pass of automated review, then hand over again"* && $(crew get "$FA" status) == working ]]'
-review "$FA" 2; out=$(crew hand-over "$FA" 2>&1); st=$?
-check "and hands over once a review has read the rebased branch: on the parent's tip, with only the child's commits" \
-  '((st == 0)) && [[ $(crew get "$FA" status) == pr-open && $(git rev-parse origin/agent/idle-child) == $(tip idle-child) && $(git log --format=%s "$(own "$(tip first-parent)" idle-child)" -1) == "add $(tid "$FA").txt" && $(own "$(tip first-parent)" idle-child | wc -l) == 1 ]]'
-check "the first run asked nothing, and its uncommitted file is still in its worktree" \
-  '[[ $(git -C "$WTA" status --porcelain) == "?? notes.txt" ]] && ! section "$FA" "## Open questions" | grep -q "^- \["'
-out=$(crew tick 2>&1)
-check "and once it's handed over on the parent's tip, tick has no restack to send it" '[[ $out != *"$(tid "$FA"):"*restack* ]]'
-crew set "$FA" status abandoned >/dev/null
-
-# The parent moves while one child's turn runs straight to its hand-over, and while another waits on an answer.
-FB=$(new_in_flight "Busy when its parent moved" --branch busy-child --on "$(tid "$FP")")
-FE=$(new_in_flight "Asking when its parent moved" --branch asking-child --on "$(tid "$FP")")
-first_run "$FB" 63; first_run "$FE" 66
-crew ask "$FE" "Which way? A or B." >/dev/null; crew set "$FE" status needs-input
-work "$WTP" p3.txt; n=$(launches)
-refused=0
-for _ in 1 2; do [[ $(crew hand-over "$FB" 2>&1) == *"your branch has to move before its first hand-over"* && $(crew get "$FB" status) == working ]] && refused=$((refused + 1)); done
-check "a worker that hands over again without acting on the move is refused again, and the task stays off pr-open" '((refused == 2)) && ! git merge-base --is-ancestor "$(tip first-parent)" "$(tip busy-child)"'
-out=$(crew hand-over "$FB" 2>&1); run_given "$(crew get "$FB" worktree)" "$out"
-check "a hand-over refused for a stale review hands over after a new one" \
-  '[[ $(crew hand-over "$FB" 2>&1) == *"automated review 1 $STALE"* ]] && review "$FB" 2 && crew hand-over "$FB" >/dev/null && [[ $(crew get "$FB" status) == pr-open && $(own "$(tip first-parent)" busy-child | wc -l) == 1 && $(launches) == "$n" ]]'
-at_step "$FE" implementing; restacks "$FE"; off_the_machine "$FE"
-check "a first run gets no restack by hand, which says who rebases it" \
-  '((st == 4)) && [[ $out == *"$(tid "$FE") hasn'"'"'t been handed over: its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how"* ]]'
-answer_all "$FE" "A."; n=$(launches); crew set "$FE" status working
-out=$(crew hand-over "$FE" 2>&1); run_given "$(crew get "$FE" worktree)" "$out"; review "$FE" 2
-check "once answered, it reaches pr-open on the parent's tip with only its own commit, and no new worker" \
-  'crew hand-over "$FE" >/dev/null && [[ $(crew get "$FE" status) == pr-open && $(own "$(tip first-parent)" asking-child | wc -l) == 1 && $(launches) == "$n" ]]'
-crew set "$FB" status abandoned >/dev/null; crew set "$FE" status abandoned >/dev/null
-
-# The parent is rewritten, and then gets a new commit, with no crew sync in between.
-FG=$(new_in_flight "Moved twice before a sync" --branch twice-child --on "$(tid "$FP")")
-first_run "$FG" 67; WTG=$(crew get "$FG" worktree)
-(cd "$WTP" && git commit -q --amend -m "add p3.txt, reworded" && git push -q -f origin HEAD 2>/dev/null)
-run_given "$WTG" "$(crew hand-over "$FG" 2>&1)"; work "$WTP" p4.txt; out=$(crew hand-over "$FG" 2>&1); run_given "$WTG" "$out"
-check "a second rebase before a sync cuts where the first one left the branch, so the branch keeps only its own commits" \
-  '[[ $out == *"git rebase --onto $(tip first-parent) $(git -C "$WTP" rev-parse HEAD~1)"* ]] && review "$FG" 2 && crew hand-over "$FG" >/dev/null && [[ $(crew get "$FG" status) == pr-open && $(own "$(tip first-parent)" twice-child | wc -l) == 1 ]]'
-crew set "$FG" status abandoned >/dev/null
-
-# A worker that checks its base before each costly step of its first run:
-# the parent moves before its evidence and its review, and one review reads the branch it hands over.
-FL=$(new_in_flight "Checks its base" --branch checking-child --on "$(tid "$FP")")
-WTL=$(crew get "$FL" worktree); work "$WTL" "$(tid "$FL").txt"; out=$(crew check-base "$FL" 2>&1); st=$?
-check "check-base lets a first run whose branch holds its parent's latest commit carry on" '((st == 0)) && [[ $out == "nothing to move: carry on" ]]'
-work "$WTP" p5.txt; out=$(crew check-base "$FL" 2>&1); st=$?
-check "check-base gives a first run whose parent moved the rebase hand-over would give, and changes no status" \
-  '((st == 1)) && [[ $out == *"your branch has to move before its first hand-over ($(tid "$FP") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip first-parent) $(crew get "$FL" base_sha)\`"*"\`crew force-push $(tid "$FL") $(git rev-parse origin/agent/checking-child)\`"* && $(crew get "$FL" status) == working ]]'
-run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && record_evidence "$FL"; crew set "$FL" pr https://github.com/isaac/webapp/pull/72; pr_body "$FL"
-work "$WTP" p6.txt; out=$(crew check-base "$FL" 2>&1); run_given "$WTL" "$out"; crew check-base "$FL" >/dev/null && review "$FL" 1
-check "with a check before its evidence and its review, it hands over after one review, on the parent's tip, with only its own commits" \
-  'crew hand-over "$FL" >/dev/null && [[ $(crew get "$FL" status) == pr-open && $(recorded "$FL" automated_review) == 1 && $(own "$(tip first-parent)" checking-child | wc -l) == 1 ]]'
-out=$(crew check-base "$FL" 2>&1); st=$?
-check "check-base leaves a task that has been handed over to crew's restacks" '((st == 1)) && [[ $out == *"$(tid "$FL") has been handed over: crew restacks it when its base moves"* ]]'
-crew set "$FL" status abandoned >/dev/null
-
-# The lead moves a first run onto another parent, a worker opens its PR on the wrong branch, and the
-# lead moves a stacked first run to the default branch. crew sync reads none of their PRs.
-edits() { grep -c "^gh pr edit --base $1\$" "$HOME/gh-calls.log"; }  # base: how many times a worker retargeted a PR to it
-FR=$(new_in_flight "Replacement parent" --branch replacement-parent --on "$(tid "$FP")")
-FH=$(new_in_flight "Moved to another parent" --branch moved-child --on "$(tid "$FP")")
-first_run "$FH" 68; echo agent/first-parent >"$HOME/gh-pr-base-68"; work "$(crew get "$FR" worktree)" r1.txt
-crew set "$FH" base agent/replacement-parent >/dev/null; e=$(edits agent/replacement-parent)
-out=$(crew hand-over "$FH" 2>&1); run_given "$(crew get "$FH" worktree)" "$out"
-(($(edits agent/replacement-parent) > e)) && echo agent/replacement-parent >"$HOME/gh-pr-base-68"  # GitHub moves the PR
-check "a first run moved onto another parent gets the rebase onto it and its PR's retarget" \
-  '[[ $out == *"your branch has to move before its first hand-over ($(tid "$FR") moved): rebase your branch with \`git fetch origin && git rebase --onto $(tip replacement-parent) "*"Your PR targets agent/first-parent, not your base: after pushing, run \`gh pr edit --base agent/replacement-parent\`."* && $(cat "$HOME/gh-pr-base-68") == agent/replacement-parent ]]'
-check "and hands over on the new parent once a review has read it there, with only its own commits" \
-  '[[ $(crew hand-over "$FH" 2>&1) == *"automated review 1 $STALE"* ]] && review "$FH" 2 && crew hand-over "$FH" >/dev/null && [[ $(crew get "$FH" status) == pr-open && $(own "$(tip replacement-parent)" moved-child | wc -l) == 1 ]]'
-FI=$(new_in_flight "PR on the wrong branch" --branch wrong-pr-base)
-first_run "$FI" 69; echo agent/first-parent >"$HOME/gh-pr-base-69"; e=$(edits main)
-check "check-base gives a first run whose PR targets another branch the retarget, then has it carry on" \
-  '[[ $(crew check-base "$FI" 2>&1) == *"your PR has to move before its first hand-over (PR targets agent/first-parent, not main): run \`gh pr edit --base main\`, then carry on" ]]'
-check "sync says a first run's own worker retargets its PR, not crew restack" \
-  '[[ $(crew sync 2>&1) == *"$(tid "$FI"): PR targets agent/first-parent, not main (its own worker moves its branch and PR before its first hand-over; crew check-base and crew hand-over tell it how)"* ]]'
-out=$(crew hand-over "$FI" 2>&1); st=$?; run_given "$(crew get "$FI" worktree)" "$out"
-(($(edits main) > e)) && echo main >"$HOME/gh-pr-base-69"
-check "a first run whose PR targets another branch than its base gets the retarget alone" \
-  '((st == 1)) && [[ $out == *"your PR has to move before its first hand-over (PR targets agent/first-parent, not main): run \`gh pr edit --base main\`, then hand over again" && $(cat "$HOME/gh-pr-base-69") == main ]] && crew hand-over "$FI" >/dev/null && [[ $(crew get "$FI" status) == pr-open ]]'
-FJ=$(new_in_flight "Moved off its parent" --branch unstacked-child --on "$(tid "$FP")")
-first_run "$FJ" 70; echo agent/first-parent >"$HOME/gh-pr-base-70"; crew set "$FJ" base main >/dev/null; out=$(crew hand-over "$FJ" 2>&1); st=$?
-check "a first run moved to a base its branch doesn't start on is told to ask, and stays off pr-open" \
-  '((st == 1)) && [[ $out == *"your PR has to move before its first hand-over (PR targets agent/first-parent, not main), but your branch doesn'"'"'t start on main"*"ask what to do"* && $(crew get "$FJ" status) == working ]]'
-FK=$(new_in_flight "Moved while handing over" --branch moving-child --on "$(tid "$FP")")
-first_run "$FK" 71
-# The lead moves the child to another parent while crew hand-over reads the first parent's PR, which GitHub calls merged.
-cat >"$HOME/gh-pr-view-hook" <<HOOK
-#!/bin/sh
-case "\$*" in *"/pull/61 --json state"*) ;; *) exit 0 ;; esac
-crew set "$FK" base agent/replacement-parent >/dev/null; echo MERGED >"$HOME/gh-pr-state-61"; rm "\$0"
-HOOK
-chmod +x "$HOME/gh-pr-view-hook"; before="$(crew get "$FR" status) $(crew get "$FR" pr_state)"
-crew hand-over "$FK" >/dev/null 2>&1; rm -f "$HOME/gh-pr-state-61"
-check "a parent's PR read before the child moved to another parent isn't recorded on the new one" \
-  '[[ $(crew get "$FK" base) == agent/replacement-parent && "$(crew get "$FR" status) $(crew get "$FR" pr_state)" == "$before" && $(crew get "$FP" status) != merged ]]'
-for t in "$FR" "$FH" "$FI" "$FJ" "$FK"; do crew set "$t" status abandoned >/dev/null; done
-
-# The parent merges while one child has its PR open and another has none yet.
-FC=$(new_in_flight "PR open when its parent merged" --branch merged-child --on "$(tid "$FP")")
-FD=$(new_in_flight "No PR when its parent merged" --branch merged-child-no-pr --on "$(tid "$FP")")
-first_run "$FC" 64; first_run "$FD" ""
-echo agent/first-parent >"$HOME/gh-pr-base-64"
-# The parent merges on GitHub while crew hand-over reads its PR, after the hand-over's first fetch.
-cat >"$HOME/gh-pr-view-hook" <<HOOK
-#!/bin/sh
-case "\$*" in *"/pull/61 --json state"*) ;; *) exit 0 ;; esac
-cd "$SB/other-clone" && { git fetch -q origin && git checkout -q -B main origin/main && git merge -q --squash origin/agent/first-parent &&
-  git commit -qm "First-run parent (#61)" && git push -q origin main && git push -q origin --delete agent/first-parent; } >/dev/null 2>&1
-echo MERGED >"$HOME/gh-pr-state-61"; rm "\$0"
-HOOK
-chmod +x "$HOME/gh-pr-view-hook"
-e=$(edits main); out=$(crew hand-over "$FC" 2>&1); run_given "$(crew get "$FC" worktree)" "$out"; git pull -q --ff-only
-check "a first hand-over notes the merge of a parent that crew sync hasn't seen, and records it as its change" \
-  '[[ $(crew get "$FP" status) == merged && $(crew get "$FP" pr_state) == merged && $(status_history "$FP" | tail -1) == "merged crew hand-over" ]] && section "$FP" "## Log" | grep -q "PR merged"'
-(($(edits main) > e)) && echo main >"$HOME/gh-pr-base-64"  # GitHub moves the PR
-check "after a merge, the refusal has the worker rebase onto the default branch as merged, retarget its PR and record its base" \
-  '[[ $out == *"($(tid "$FP") merged)"*"git rebase --onto $(git rev-parse origin/main) "*"Your base is now main: after pushing, run \`gh pr edit --base main\` and \`crew set $(tid "$FC") base main\`."* && $(crew get "$FC" base) == main && $(cat "$HOME/gh-pr-base-64") == main && $(git log -1 --format=%s origin/main) == "First-run parent (#61)" ]]'
-review "$FC" 2; crew hand-over "$FC" >/dev/null
-check "and it hands over on the default branch, with only its own commits" '[[ $(crew get "$FC" status) == pr-open && $(git log --format=%s origin/main..origin/agent/merged-child) == "add $(tid "$FC").txt" ]]'
-out=$(crew check-base "$FD" 2>&1); st=$?
-check "a child with no PR yet gets the move from check-base, and the same from hand-over, which needs no PR first" \
-  '((st == 1)) && [[ $out == *"Your base is now main: after pushing, run \`crew set $(tid "$FD") base main\`."* && $out != *"gh pr edit"* && $(crew hand-over "$FD" 2>&1) == "$out" ]]'
-run_given "$(crew get "$FD" worktree)" "$out"; crew set "$FD" pr https://github.com/isaac/webapp/pull/65; echo main >"$HOME/gh-pr-base-65"; pr_body "$FD"; review "$FD" 2
-check "then opens its PR on the default branch and hands over, with only its own commits" \
-  'crew hand-over "$FD" >/dev/null && [[ $(crew get "$FD" status) == pr-open && $(crew get "$FD" base) == main && $(git log --format=%s origin/main..origin/agent/merged-child-no-pr) == "add $(tid "$FD").txt" ]]'
-crew set "$FC" status abandoned >/dev/null; crew set "$FD" status abandoned >/dev/null
-crew cleanup "$FP" >/dev/null; rm -f "$HOME/gh-pr-state" "$HOME/gh-pr-state-61" "$HOME"/gh-pr-base-6?
+# Lets the abandoned task's driver finish, so no tick below starts it.
+crew tick >/dev/null 2>&1
 
 # Goals: a goal lead plans every item; crew tick dispatches the ready tasks, passes
 # the goal lead its input, and closes the goal once every task is done.
@@ -2026,30 +1739,21 @@ commit_in "$KWT" spike/paging.ts
 echo 'SENSITIVE_PATHS="spike"' >>"$PE"; out=$(crew sync 2>&1); sed -i '/^SENSITIVE_PATHS=/d' "$PE"
 check "sync leaves a spike that touches a sensitive path without a risk tier: it has none to raise" '[[ $out != *"risk →"* && -z $(crew get "$KS" risk) ]]'
 check "sync looks for no PR for a spike: one under its branch's name is someone else's" '[[ $out != *"$KSI: found PR"* && -z $(crew get "$KS" pr) ]]'   # the gh stub finds a PR for any branch
-check "set refuses done: only hand-over sets it, once the conclusion is recorded" \
-  '[[ $(crew set "$KS" status done 2>&1) == *"only crew hand-over sets done, once the spike'"'"'s conclusion is recorded: crew hand-over $KSI"* && $(crew get "$KS" status) == working ]]'
-check "hand-over refuses a spike with no conclusion recorded, naming the command that records one" \
-  '[[ $(crew hand-over "$KS" 2>&1) == "crew: $KSI has no conclusion recorded: record it with crew conclude $KSI \"<the conclusion, in a line>\", then hand over again" && $(crew get "$KS" status) == working ]]'
-# The report is prose for people: crew reads the conclusion from its record alone.
-sed -i '/^## Automated reviews$/i ## Report\nAnswer: yes, from the report\nTried: paging by cursor.\n' "$KS"
-check "hand-over refuses a spike whose report starts with an Answer: line, but has no conclusion recorded" \
-  '[[ $(crew hand-over "$KS" 2>&1) == *"$KSI has no conclusion recorded"* && $(crew get "$KS" status) == working ]]'
-KR=${KS%.md}.records.jsonl; head=$(git -C "$L" rev-parse HEAD)
+check "set refuses done, and says crew dismiss marks a spike done" \
+  '[[ $(crew set "$KS" status done 2>&1) == *"nobody sets done: crew dismiss $KSI marks a spike done"* && $(crew get "$KS" status) == working ]]'
+# The report a worker writes, which crew show gives the conclusion after.
+sed -i '/^## Automated reviews$/i ## Report\nTried: paging by cursor.\n' "$KS"
+KR=${KS%.md}.records.jsonl; head=$(git -C "$L" rev-parse HEAD); sum=$(cksum <"$KS")
 o1=$(crew conclude "$KS" "  " 2>&1); r1=$?; o2=$(crew conclude "$KA" "yes" 2>&1); r2=$?
 check "conclude refuses an empty conclusion, and a task that isn't a spike, saying why and changing nothing" \
   '((r1 == 1 && r2 == 1)) && [[ $o1 == "crew: give $KSI'"'"'s conclusion, in a line: an empty one tells whoever reads it nothing" && $o2 == "crew: $KAI is a build: only a spike records a conclusion" && $(recorded "$KS" concluded) == 0 && $(recorded "$KA" concluded) == 0 && $(git -C "$L" rev-parse HEAD) == "$head" ]]'
-sed -i 's/^Answer: yes, from the report$/We tried paging by cursor./' "$KS"
 out=$(crew conclude "$KS" "no, it pages by offset"); crew conclude "$KS" $'yes, 100 rows a page\n  by cursor' >/dev/null
 check "conclude records a spike's conclusion beside the task, in a line, and commits it, leaving the task file be" \
-  '[[ $out == "recorded $KSI'"'"'s conclusion; hand it over with crew hand-over $KSI" && $(recorded "$KS" concluded) == 2 && $(git -C "$L" log -1 --format=%s) == "conclude $KSI" && -z $(git -C "$L" status --porcelain -- projects) && $(section "$KS" "## Report") != *"100 rows"* ]]'
+  '[[ $out == "recorded $KSI'"'"'s conclusion" && $(recorded "$KS" concluded) == 2 && $(git -C "$L" log -1 --format=%s) == "conclude $KSI" && -z $(git -C "$L" status --porcelain -- projects) && $(cksum <"$KS") == "$sum" ]]'
 check "show gives the last conclusion recorded, under ## Conclusion after the report, and not the one it replaced" \
   '[[ $(crew show "$KS" | section /dev/stdin "## Conclusion") =~ ^"yes, 100 rows a page by cursor (recorded "[0-9-]{10}" "[0-9:]{5}" by crew conclude)"$ && $(crew show "$KS") != *"offset"* && $(crew show "$KS" | grep -n "^## " | grep -A1 ":## Report$") == *":## Conclusion" ]]'
-touch "$KWT/scratch.log"; head=$(git -C "$L" rev-parse HEAD); sum=$(cksum <"$KS")
-check "hand-over refuses a spike whose worktree has changes it didn't commit, which cleanup would leave behind, with its conclusion recorded and the ledger left as it was" \
-  '[[ $(crew hand-over "$KS" 2>&1) == *"$KWT has changes that aren'"'"'t committed: commit or delete them"* && $(crew get "$KS" status) == working && $(git -C "$L" rev-parse HEAD) == "$head" && $(cksum <"$KS") == "$sum" ]]'
-rm "$KWT/scratch.log"
-check "hand-over moves a spike with its conclusion recorded to done, whatever its report starts with, without a PR or evidence, and logs it" \
-  '[[ $(crew hand-over "$KS") == "handed over: $KSI (done)" && $(crew get "$KS" status) == done && $(section "$KS" "## Log" | tail -1) == *" — handed over" ]]'
+# A done spike whose report nobody has dismissed, for the checks below.
+sed -i 's/^status: .*/status: done/' "$KS"
 sum=$(cksum <"$KR"); out=$(crew conclude "$KS" "no, after all" 2>&1); rc=$?
 check "conclude refuses a done spike, whose conclusion has gone out, and records nothing" \
   '((rc == 1)) && [[ $out == "crew: $KSI is done, so its conclusion has gone to whoever reads its report, and can'"'"'t change now" && $(cksum <"$KR") == "$sum" ]]'
@@ -2074,17 +1778,16 @@ setstate "done" null
 out=$(crew tick 2>&1)
 check "a report the goal lead has been sent isn't sent again" '[[ $out != *"goal $G8"* && $(resumes) == $((n + 1)) ]]'
 # In a home that upgraded, but hasn't run crew migrate yet, crew can't read a
-# spike's conclusion: hand-over leaves the spike in flight, and the goal lead
-# isn't sent a report without its conclusion. crew migrate records the
-# conclusions from the Answer: lines the reports start with, and both go on.
+# spike's conclusion: the goal lead isn't sent a report without its conclusion. crew migrate
+# records the conclusions from the Answer: lines the reports start with, and both go on.
 KW=$(crew new "Try an index" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8"); KWI=$(basename "$KW" .md)
 KX=$(crew new "Try a cache" --kind spike --informs "$KD" --answers "$KDF" --goal "$GF8"); KXI=$(basename "$KX" .md)
 sed -i -e "s/^status: .*/status: working/" -e '/^## Automated reviews$/i ## Report\nAnswer: no, the index is too big\n' "$KW"
 sed -i -e "s/^status: .*/status: done/" -e '/^## Automated reviews$/i ## Report\nAnswer: yes, a cache halves it\n' "$KX"
 crew commit "spikes from before the upgrade" >/dev/null; echo 2 >"$PD/ledger-format"
-o1=$(crew hand-over "$KW" 2>&1); r1=$?; setstate "done" null; n=$(resumes); o2=$(crew goal followup "$GF8" 2>&1); r2=$?
-check "before crew migrate, hand-over leaves a spike in flight, and the goal lead isn't sent a report without its conclusion, each saying to migrate" \
-  '((r1 == 1 && r2 == 3)) && [[ $o1 == "crew: can'"'"'t read $KWI'"'"'s conclusion: $(basename "$PD")'"'"'s ledger isn'"'"'t migrated to this crew'"'"'s records yet: run crew migrate" && $(crew get "$KW" status) == working && $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
+setstate "done" null; n=$(resumes); o2=$(crew goal followup "$GF8" 2>&1); r2=$?
+check "before crew migrate, the goal lead isn't sent a report without its conclusion, and is told to migrate" \
+  '((r2 == 3)) && [[ $o2 == *"goal $G8: can'"'"'t read $KXI'"'"'s conclusion: "*"run crew migrate; its report is sent once crew can read it"* && $o2 == *"nothing new for goal $G8"* && -z $(crew get "$KX" report_sent) && $(resumes) == "$n" ]]'
 out=$(crew migrate)
 check "migrate records the conclusions from the Answer: lines the spikes' reports start with, but not over one recorded before, and dismisses the done spike no lead dismissed" \
   '[[ $out == "$(basename "$PD"): recorded 2 spike conclusion(s) from their reports"$NL*" question(s) into records$NL$(basename "$PD"): recorded the status history of 0 task(s) from their Logs$NL$(basename "$PD"): moved 0 decision(s) and 0 user check(s) into records$NL$(basename "$PD"): dismissed 1 spike(s) done already$NL$(basename "$PD"): recorded the nudges and followups of "*" task(s) from their Logs$NL$(basename "$PD"): recorded 0 automated review(s), 0 finding(s), 0 outcome(s) and 0 decision(s) of the user'"'"'s from the task files$NL$(basename "$PD"): recorded the evidence of "*" criterion(s) and "*" security review(s) from ## Evidence$NL$(basename "$PD"): recorded "*" review round(s) from the task files$NL$(basename "$PD"): recorded "*" word(s) on red CI from the review rounds'"'"' CI lines$NL$(basename "$PD"): put "*" task(s) on the step their work was at"* && $(cat "$PD/ledger-format") == 13 && $(recorded "$KS" concluded) == 2 && $(recorded "$KS" dismissed) == 1 && $(recorded "$KX" dismissed) == 1 && $(crew show "$KX" | section /dev/stdin "## Conclusion") == "yes, a cache halves it (recorded "*" by crew migrate)" ]]'
@@ -2412,8 +2115,8 @@ set_refused() {  # proposal key value: crew set refuses, names the proposal's ta
 check "set refuses to move a promoted proposal to another task, and changes nothing" 'set_refused "$SP" task 007-contestant-type-on-update'
 check "set refuses to clear an accepted proposal's task" 'set_refused "$SP" task ""'
 check "set refuses to change an accepted proposal's status while a task is linked" 'set_refused "$SP" status open'
-check "set runs no task checks on a proposal: status done gets the proposal's refusal, not crew hand-over" \
-  'set_refused "$SP" status done && [[ $(crew set "$SP" status done 2>&1) != *"hand-over"* ]]'
+check "set runs no task checks on a proposal: status done gets the proposal's refusal, not a task's" \
+  'set_refused "$SP" status done && [[ $(crew set "$SP" status done 2>&1) != *"nobody sets done"* ]]'
 
 # Project scope: a command works on --project, else CREW_PROJECT (which `lead` and
 # crew's own sessions set), else the current directory's repo, else every project.
@@ -2876,7 +2579,7 @@ as_worker set "$PI" status needs-input
 out=$(<"$HOME/news-heard")
 for heard in "merged; worktree cleaned up" "review round 1 recorded" "comment(s) from collaborators, for you" "recorded: red on" \
   " CI rounds the branch caused, for you" "recorded: conflicts with main" \
-  "dispatched for goal" "goal $G: input sent to its goal lead" "goal $G: done, every task finished" "$TPI: handed over (pr-open)" "$TPI: status → needs-input"; do
+  "dispatched for goal" "goal $G: input sent to its goal lead" "goal $G: done, every task finished" "$TPI: status → needs-input"; do
   check "a lead hears what crew did since its previous prompt: $heard" '[[ $out == *"$NL- "????-??-??" "??:??" "*$heard* ]]'
 done
 # Each time it heard anything, the lead got one paragraph: crew's lines under the heading, each with its time.
@@ -3178,13 +2881,13 @@ crew set "$DW" status merged
 check "dispatch goes ahead once that dependency merges" 'crew dispatch "$DT" >/dev/null && [[ $(crew get "$DT" status) == working ]]'
 
 # End to end: each change of status this run made through crew's commands is a record, in the order
-# its task's Log gives them. The tasks crew new didn't write have Logs written by hand. (crew check-base
+# its task's Log gives them. The tasks crew new didn't write have Logs written by hand. (A driver
 # noting a parent's merge is a Go test's.) A dispatch records a step instead, which its status follows from.
 logged_statuses() { section "$1" "## Log" | sed -n -E 's/^- [0-9-]+ [0-9:]+ — status → ([a-z-]+)$/\1/p'; }
 astray=$(for f in $(grep -l " — created as a" "$PD"/tasks/*.md); do [[ $(logged_statuses "$f") == "$(status_history "$f" | cut -d" " -f1)" ]] || basename "$f"; done)
 bys=$(cat "$PD"/tasks/*.records.jsonl | jq -r 'select(.status) | .by' 2>/dev/null | sort -u | paste -sd,)
 check "every task's status records follow the status lines in its Log, made by each command that sets a status" \
-  '[[ -z $astray && $bys == "crew hand-over,crew ready,crew set,crew sync" ]]'
+  '[[ -z $astray && $bys == "crew ready,crew set,crew sync" ]]'
 in_flight "$DT"   # so no later tick works on it
 
 # End to end: a spike whose one call asks a question. crew dispatch, and then crew tick, starts its
@@ -3292,6 +2995,7 @@ rm "$HOME/call-hold" "$HOME/call-returns"
 echo OPEN >"$HOME/gh-pr-state"
 CP=$(new_in_flight "Conflicting parent" --branch conflict-parent); WCP=$(crew get "$CP" worktree)
 work "$WCP" p.txt; crew set "$CP" pr https://github.com/isaac/webapp/pull/81; hand_over "$CP"
+tid() { basename "$1" .md; }
 CC=$(new_in_flight "Conflicting child" --branch conflict-child --on "$(tid "$CP")")
 work "$(crew get "$CC" worktree)" both.txt; crew set "$CC" pr https://github.com/isaac/webapp/pull/82; hand_over "$CC"
 (cd "$WCP" && echo y >both.txt && git add both.txt && git commit -qm "add both.txt too" && git push -q origin HEAD)

@@ -110,10 +110,7 @@ func makeHandedOver(t *testing.T, dir string) fakePR {
 	}
 	recordPRBody(t, task, "Stacked on #11.\n\nAdds paging.\n")
 	recordAllEvidence(t, task, sha, "go test ./...: ok")
-	if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-		t.Fatalf("hand-over: %v", err)
-	}
-	f.unlock()
+	f.handOverOnce(t, task)
 	return f.fakes.gh.PRs[0]
 }
 

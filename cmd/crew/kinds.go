@@ -1,15 +1,15 @@
 package main
 
 // A task's kind (build, spike, fix or refine), and what each kind asks of its
-// brief and its hand-over.
+// task.
 
 import (
 	"fmt"
 	"strings"
 )
 
-// A task's kind: what it makes, which decides what its brief needs and what its
-// hand-over checks. A build makes a PR; a spike tries a path on a branch nobody
+// A task's kind: what it makes, which decides what its brief needs and where it
+// ends up. A build makes a PR; a spike tries a path on a branch nobody
 // merges, and makes a report. A fix is a build that mends a defect live in
 // production, and names the task that caused it and the check that missed it. A
 // refine is any other change to existing work, with a build's rules, so that a
@@ -49,12 +49,6 @@ type kindRules struct {
 	link        string
 	linkTo      Status
 	linkUnknown bool
-	// handOver is what crew hand-over checks (handOverPR, handOverReport, in
-	// cmd_new.go): it reads what the checks need from outside the ledger, before
-	// crew takes the lock, and returns the checks to make with the lock held.
-	// handedOver is the status it moves the task to.
-	handOver   func(*Crew, Task) (func() error, error)
-	handedOver Status
 }
 
 // buildBrief is the sections a build's brief needs, and a fix's and a refine's:
@@ -69,22 +63,18 @@ var buildDesign = []string{"## Structure", "## Plan", "## Constraints and conven
 // kinds are the kinds of task, build first.
 var kinds = []kindRules{
 	{
-		kind:       KindBuild,
-		means:      "a PR for new work",
-		brief:      buildBrief,
-		design:     buildDesign,
-		pr:         true,
-		handOver:   handOverPR,
-		handedOver: PROpen,
+		kind:   KindBuild,
+		means:  "a PR for new work",
+		brief:  buildBrief,
+		design: buildDesign,
+		pr:     true,
 	},
 	{
-		kind:       KindSpike,
-		means:      "a report on a path tried on a branch nobody\nmerges",
-		brief:      []string{"## Goal", "## Plan", "## Acceptance criteria"},
-		link:       "informs",
-		linkTo:     Draft,
-		handOver:   handOverReport,
-		handedOver: Done,
+		kind:   KindSpike,
+		means:  "a report on a path tried on a branch nobody\nmerges",
+		brief:  []string{"## Goal", "## Plan", "## Acceptance criteria"},
+		link:   "informs",
+		linkTo: Draft,
 	},
 	{
 		// A spike needn't inform a draft, but a fix is ready only once it names
@@ -98,17 +88,13 @@ var kinds = []kindRules{
 		link:        "fixes",
 		linkTo:      Merged,
 		linkUnknown: true,
-		handOver:    handOverPR,
-		handedOver:  PROpen,
 	},
 	{
-		kind:       KindRefine,
-		means:      "a PR changing existing work any other way",
-		brief:      buildBrief,
-		design:     buildDesign,
-		pr:         true,
-		handOver:   handOverPR,
-		handedOver: PROpen,
+		kind:   KindRefine,
+		means:  "a PR changing existing work any other way",
+		brief:  buildBrief,
+		design: buildDesign,
+		pr:     true,
 	},
 }
 

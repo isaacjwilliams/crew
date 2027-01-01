@@ -1,7 +1,7 @@
 package main
 
 // A task's acceptance criteria, and the evidence for them by criterion: the
-// commit each names, which crew hand-over checks against the branch. The
+// commit each names, which a hand-over checks against the branch. The
 // evidence recorded through crew is read in record_evidence.go, and the
 // prose a task's ## Evidence held before records only by crew migrate
 // (migrate_evidence.go).
@@ -193,7 +193,7 @@ func fenceOpening(l string) string {
 const (
 	// evidenceHeading heads the section that shows a task's change works: in
 	// crew show, which prints its records there, and at the end of its PR body,
-	// where crew hand-over writes them.
+	// where a hand-over writes them.
 	evidenceHeading = "## Evidence"
 	// securityReview heads the entry under ## Evidence where crew show prints a
 	// high-risk task's security review: what it found and what the worker did

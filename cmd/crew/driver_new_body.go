@@ -82,7 +82,7 @@ const maxPRText = maxBodyLength / 4
 func (p *Project) checkPRBody(name string, body *PRBody, t Task) error {
 	var errs []error
 	if !p.FollowsRepoPRConventions() && hasHeading(body.Text, evidenceHeading) {
-		errs = append(errs, fmt.Errorf("%s has an %s section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence", name, evidenceHeading))
+		errs = append(errs, fmt.Errorf("%s has an %s section of its own: leave it out, since crew adds the Evidence list from the recorded evidence", name, evidenceHeading))
 	}
 	if length := body.lengthWithoutEvidence(unreadWork{}, p, t); length > maxPRText {
 		errs = append(errs, fmt.Errorf("%s is %d characters long with crew's own lines, and crew takes %d: shorten it", name, length, maxPRText))

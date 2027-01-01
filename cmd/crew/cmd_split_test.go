@@ -174,9 +174,9 @@ func splitParent(t *testing.T, f testCrew) {
 	splitTask(t, f.Crew, parentTask, "002-a", "003-b")
 }
 
-// Before its first hand-over, a task stacked on a split task is told to move
-// onto the last piece, and once it has, nothing is left to move.
-func TestCheckBaseMovesATaskStackedOnASplitTaskOntoTheLastPiece(t *testing.T) {
+// A task stacked on a split task has to move onto the last piece, and once it
+// has, nothing is left to move.
+func TestATaskStackedOnASplitTaskMovesOntoTheLastPiece(t *testing.T) {
 	f := newTestCrew(t, "git")
 	g := gitRepo{t, f.repo}
 	g.git("push", "-q", "origin", "main:refs/heads/"+parentBranch)
@@ -184,29 +184,43 @@ func TestCheckBaseMovesATaskStackedOnASplitTaskOntoTheLastPiece(t *testing.T) {
 	g.git("fetch", "-q", "origin")
 	parentTip := g.git("rev-parse", "origin/"+parentBranch)
 	reportTask(t, f.Crew, "p", parentTask, false, "project: p", "status: pr-open", "base: main", "branch: "+parentBranch)
-	f.task(t, "base: "+parentBranch, "base_sha: "+parentTip)
+	task := f.task(t, "base: "+parentBranch, "base_sha: "+parentTip)
 	wt := gitRepo{t, f.worktree()}
 	wt.git("merge", "-q", "--ff-only", parentTip)
 	wt.commit("page", "page.go", "package a // pages\n")
 	wt.git("push", "-q", "origin", "HEAD:"+testBranch)
 	splitParent(t, f)
-	checkBase := func() error {
-		err := cmdCheckBase(f.Crew, []string{testTask})
-		f.unlock()
-		return err
+	p, err := f.loadProject("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offBaseAsFetched := func() offBase {
+		t.Helper()
+		g.git("fetch", "-q", "origin")
+		if err := f.lock(); err != nil {
+			t.Fatal(err)
+		}
+		defer f.unlock()
+		// As the driver's base check does, before it looks.
+		if err := f.noteBases(p, task, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		off, err := f.offBase(p, task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return off
 	}
 
-	err := checkBase()
 	onto := gitRepo{t, f.origin}.git("rev-parse", "agent/b")
-	rebase := "git rebase --onto " + onto + " " + parentTip
-	if err == nil || !strings.Contains(err.Error(), rebase) {
-		t.Fatalf("check-base = %v, want it to give %q", err, rebase)
+	if r := offBaseAsFetched().rebase; r.onto != onto || r.baseSHA != parentTip {
+		t.Fatalf("the rebase that's due is onto %q from %q, want onto agent/b's %q from %q", r.onto, r.baseSHA, onto, parentTip)
 	}
 	wt.git("fetch", "-q", "origin")
 	wt.git("rebase", "-q", "--onto", onto, parentTip)
 	wt.git("push", "-q", "--force", "origin", "HEAD:"+testBranch)
-	if err := checkBase(); err != nil {
-		t.Errorf("check-base once on agent/b = %v, want nothing to move", err)
+	if off := offBaseAsFetched(); off != (offBase{}) {
+		t.Errorf("once on agent/b, offBase = %+v, want nothing to move", off)
 	}
 }
 

@@ -129,10 +129,9 @@ its hand-over; the last one recorded stands
 }
 
 // crew conclude TASK "<conclusion>": records a spike's conclusion, in a line,
-// for the lead or goal lead who owns the draft it informs. crew hand-over marks
-// the spike done only once it has one. Until then the worker may record a
-// better one, and the last one stands; once the spike is done, its conclusion
-// has gone out, so this refuses.
+// for the lead or goal lead who owns the draft it informs. Until the spike is
+// done its worker may record a better one, and the last one stands; once it's
+// done, its conclusion has gone out, so this refuses.
 func cmdConclude(c *Crew, args []string) error {
 	if len(args) != 2 {
 		return usage(`crew conclude TASK "<conclusion>"`)
@@ -168,7 +167,7 @@ func cmdConclude(c *Crew, args []string) error {
 		return err
 	}
 	c.commit("conclude " + t.ID())
-	fmt.Printf("recorded %s's conclusion; hand it over with crew hand-over %s\n", t.ID(), t.ID())
+	fmt.Printf("recorded %s's conclusion\n", t.ID())
 	return nil
 }
 

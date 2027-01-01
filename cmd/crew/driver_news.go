@@ -125,3 +125,9 @@ func declinedNews(t Task, records []Record) string {
 	}
 	return fmt.Sprintf("; findings declined: %s (`crew show %s` gives the reasons)", strings.Join(declined, ", "), t.ID())
 }
+
+// handedOverNews is what leads hear once t is handed over, with the status it
+// has now.
+func handedOverNews(t Task, now Status) string {
+	return fmt.Sprintf("%s: handed over (%s)", t.ID(), now)
+}

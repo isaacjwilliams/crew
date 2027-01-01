@@ -239,7 +239,7 @@ func TestSyncReportsAStackedChildWhoseParentMoved(t *testing.T) {
 	}
 	f.pushFromElsewhere(t, testBranch, "parent.txt", "more\n")
 	out := f.sync(t)
-	if want := "002-child: needs a restack, 001-task moved"; !strings.Contains(out, want) {
+	if want := "002-child: needs a restack, 001-task moved (" + movesBeforeHandOver + ")"; !strings.Contains(out, want) {
 		t.Errorf("sync said %q, want %q", out, want)
 	}
 	if child.Get("base_sha") != parentTip || g.git("rev-parse", "agent/child") != childTip {

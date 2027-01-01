@@ -35,7 +35,6 @@
       "Bash(gh run delete *)",
       "Bash(crew reply *)",
       "Bash(crew review-summary *)",
-      "Bash(crew hand-over *)",
       "Bash(git push --force *)",
       "Bash(git push -f *)",
       "Bash(git push --force-with-lease*)",

@@ -37,6 +37,34 @@ func (f testCrew) handedOver(t *testing.T, task Task) *Stepped {
 	return nil
 }
 
+// handOverOnce has the driver hand the task over, for a test that goes on from
+// there. It leaves the task pr-open with no step on record, as crew hand-over
+// did, so the test puts it at the step it needs.
+func (f testCrew) handOverOnce(t *testing.T, task Task) {
+	t.Helper()
+	before := len(contents(t, Doc{Path: task.RecordsPath()}))
+	// handedOver leaves the driver with no step's call to run until the test ends.
+	read := readingOf
+	defer func() { readingOf = read }()
+	if moved := f.handedOver(t, task); moved.Move != moveHandedOver {
+		t.Fatalf("the hand-over made the move %s: %s; want %s", moved.Move, moved.Why, moveHandedOver)
+	}
+	if err := os.Truncate(task.RecordsPath(), int64(before)); err != nil {
+		t.Fatal(err)
+	}
+	records, err := task.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With the driver's records gone, this is what says the task was handed over.
+	status := newRecord("crew hand-over", records)
+	status.Payload = &StatusChanged{To: PROpen}
+	if err := task.AddRecords(status); err != nil {
+		t.Fatal(err)
+	}
+	f.unlock()
+}
+
 // bodyOnRecord is the PR's body that recordAll records.
 const bodyOnRecord = "Adds paging.\n"
 
@@ -139,40 +167,6 @@ func TestEachHandOverRefusalLeadsToTheStepThatSettlesIt(t *testing.T) {
 	}
 }
 
-// crew hand-over tells whoever ran it what crew drive will do about a refusal.
-// The driver acts on open security findings without running the review again, and
-// runs a failed check before anything is fixed.
-func TestAHandOverRefusalSaysWhatCrewDriveWillDo(t *testing.T) {
-	for name, c := range map[string]struct {
-		record Payload
-		says   string
-	}{
-		"a security finding still open": {&SecurityFindings{Findings: []string{"A token in a log line."}},
-			"has the findings on record acted on"},
-		"a failed check": {&CriterionEvidence{Criterion: 2, Ran: true, Failed: true, Shows: "1 test failed"},
-			"has each check run again, and what still fails fixed"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, task, sha := prTask(t)
-			f.recordAll(t, task, sha)
-			if e, ok := c.record.(*CriterionEvidence); ok {
-				e.Commit = sha
-			}
-			add(t, task, Record{Payload: c.record})
-			p, err := f.loadProject("p")
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			_, _, err = driver{Crew: f.Crew, task: task}.readyToHandOver(p)
-			want := ": run crew drive " + testTask + ", which " + c.says + ", then hands over"
-			if err == nil || !strings.HasSuffix(err.Error(), want) {
-				t.Errorf("the hand-over says %v, want it to end %q", err, want)
-			}
-		})
-	}
-}
-
 // A refused hand-over moves the task to the step its refusal leads to, told why,
 // and leaves the PR as it was, though a body is recorded for it.
 func TestARefusedHandOverMovesTheTaskAndLeavesItsPR(t *testing.T) {
@@ -220,10 +214,9 @@ func TestATaskWithNoPRIsHandedOverWithoutABody(t *testing.T) {
 }
 
 // A hand-over that passes puts the branch and the evidence clone on origin,
-// writes the PR's whole body, the one crew hand-over writes from the same
-// records, and gives the task to the user. A review that read an earlier commit
-// is enough.
-func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
+// writes the PR's whole body from the records, and gives the task to the user. A
+// review that read an earlier commit is enough.
+func TestAHandOverThatPassesWritesTheWholeBody(t *testing.T) {
 	for conventions, lists := range map[string]int{"crew": 1, "repo": 0} {
 		t.Run(conventions, func(t *testing.T) {
 			f, task, _ := prTask(t)
@@ -249,15 +242,12 @@ func TestAHandOverThatPassesWritesCrewHandOversBody(t *testing.T) {
 			if pr.Base != "main" {
 				t.Errorf("the PR targets %s, want main", pr.Base)
 			}
-			f.fakes.gh.PRs[0].Body = ""
-			f.set(t, task, "auto_review", "no") // a first crew hand-over still refuses the review's commit
-			// crew hand-over refuses a task that's still pr-open.
-			f.enter(t, task, worker.HandingOver{})
-			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
+			edit, _, err := f.readyToHandOver(t, task)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if want := f.fakes.gh.PRs[0].Body; pr.Body != want {
-				t.Errorf("the driver wrote the body\n%s\nwant crew hand-over's\n%s", pr.Body, want)
+			if pr.Body != edit.body || !strings.Contains(pr.Body, strings.TrimSpace(bodyOnRecord)) {
+				t.Errorf("the driver wrote the body\n%s\nwant all the records give\n%s", pr.Body, edit.body)
 			}
 			if n := strings.Count(pr.Body, evidenceHeading); n != lists {
 				t.Errorf("the body has %d Evidence lists, want %d:\n%s", n, lists, pr.Body)
@@ -356,11 +346,7 @@ func TestAHandOverStoppedBeforeItsMoveIsMadeOnce(t *testing.T) {
 		t.Run(conventions, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
 			f.setting(t, "PR_CONVENTIONS="+conventions)
-			f.set(t, task, "status", "working")
-			if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-				t.Fatal(err)
-			}
-			f.unlock()
+			f.handOverOnce(t, task)
 			body := f.fakes.gh.PRs[0].Body
 			f.fakes.gh.PRs[0].Body = "as it was"
 			f.enter(t, task, worker.HandingOver{})

@@ -21,17 +21,17 @@ type GoAhead struct {
 }
 
 // newGoAhead is t's go-ahead waiting for each of after to reach st, or an
-// error when one's kind never reaches st: the status its hand-over moves it
-// to, and merged for a kind that makes a PR.
+// error when one's kind never reaches st: pr-open or merged for a kind that
+// makes a PR, and done for one that doesn't.
 func newGoAhead(t Task, after []Task, st Status) (*GoAhead, error) {
 	for _, a := range after {
 		r, err := a.rules()
 		if err != nil {
 			return nil, err
 		}
-		waits := []Status{r.handedOver}
+		waits := []Status{Done}
 		if r.pr {
-			waits = append(waits, Merged)
+			waits = []Status{PROpen, Merged}
 		}
 		if !slices.Contains(waits, st) {
 			return nil, fmt.Errorf("a go-ahead can wait for %s to be %s, not '%s'", namedFrom(t, a, a.ID()), orList(waits), st)

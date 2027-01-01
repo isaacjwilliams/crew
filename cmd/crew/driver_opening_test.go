@@ -556,7 +556,7 @@ func TestCheckPRText(t *testing.T) {
 		"a title too long":               {true, func(r *worker.PRText) { r.Title = strings.Repeat("é", 257) }, []string{"the PR's title (title) is longer than the 256 characters GitHub takes"}},
 		"crew's parts, all empty":        {false, func(r *worker.PRText) { *r = worker.PRText{Title: "t"} }, []string{"the PR's text leaves out objective", "the PR's text leaves out risk", "the PR's text leaves out revert"}},
 		"a whole body among crew's":      {false, func(r *worker.PRText) { r.Body = "b" }, []string{noPlace("body")}},
-		"an Evidence section in a part":  {false, func(r *worker.PRText) { r.Revert = "v\n\n## Evidence\n\nRan it." }, []string{"the PR's text has an ## Evidence section of its own: leave it out, since crew hand-over adds the Evidence list from the recorded evidence"}},
+		"an Evidence section in a part":  {false, func(r *worker.PRText) { r.Revert = "v\n\n## Evidence\n\nRan it." }, []string{"the PR's text has an ## Evidence section of its own: leave it out, since crew adds the Evidence list from the recorded evidence"}},
 		"no body in the repo's shape":    {true, func(r *worker.PRText) { r.Body = "" }, []string{"the PR's text leaves out body"}},
 		"a Risk heading of its own":      {false, func(r *worker.PRText) { r.Objective = "o\n\n## Risk\n\nMedium risk: read the diff." }, []string{"the PR's objective has a Risk heading: crew writes the Risk section below it"}},
 		"a code block left open":         {false, func(r *worker.PRText) { r.Risk, r.Notes = "r\n\n```\nls", "```\nls\n```" }, []string{"the PR's text never closes a code block in risk: what crew writes below it would show as code"}},

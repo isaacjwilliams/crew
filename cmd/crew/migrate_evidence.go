@@ -1,6 +1,6 @@
 package main
 
-// Format 10 of the ledger: crew hand-over decides from evidence records alone,
+// Format 10 of the ledger: a hand-over decides from evidence records alone,
 // so crew migrate records each task's evidence and security review from the
 // prose under its ## Evidence, as hand-over read them there before. This is
 // the only reader of that prose left.

@@ -355,13 +355,10 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 				if task.Base() != base || task.Get("base_sha") != onto || task.Get("earlier_base_shas") != old {
 					t.Errorf("base %s, base_sha %s, earlier_base_shas %q; want %s, %s and %s", task.Base(), task.Get("base_sha"), task.Get("earlier_base_shas"), base, onto, old)
 				}
-				// The PR's body is what crew hand-over writes for the task as it is now.
+				// The PR's body is what a hand-over writes for the task as it is now.
 				body := f.fakes.gh.PRs[0].Body
 				f.fakes.gh.PRs[0].Body = ""
-				f.enter(t, task, worker.HandingOver{})
-				if err := cmdHandOver(f.Crew, []string{testTask}); err != nil {
-					t.Fatal(err)
-				}
+				f.handOverOnce(t, task)
 				if next := f.fakes.gh.PRs[0].Body; body != next {
 					t.Errorf("the PR's body is\n%s\nwant what the next hand-over writes:\n%s", body, next)
 				}
