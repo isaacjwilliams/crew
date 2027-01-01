@@ -746,6 +746,25 @@ func costsFixture(t *testing.T) (testCrew, []string) {
 	return f, []string{"--from", "2026-11-16", "--to", "2026-11-22"}
 }
 
+// The spend that's no task's has a row for each who spent it.
+func TestCostsPrintARowForEachWhoSpentOutsideTasks(t *testing.T) {
+	r := costReport{total: 53, steps: map[string]float64{stepOther: 11, stepGardener: 6,
+		stepGoalLeadAgents: 9, stepGoalLead: 8, stepLeadAgents: 3, stepLead: 16}}
+	var out strings.Builder
+	r.print(&out)
+	want := `
+  Lead sessions                 $16    30%
+  Lead's agents               $3.00   5.7%
+  Goal-lead sessions          $8.00    15%
+  Goal leads' agents          $9.00    17%
+  Gardener                    $6.00    11%
+  Other Claude Code sessions    $11    21%
+`
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("report:\n%s\nwant the rows:%s", out.String(), want)
+	}
+}
+
 // crew costs --project P reports P's spend alone and says how much it left out
 // as no project's. The rules that decide whose spend each message is are tested
 // where they're kept: transcriptOwners, scanTranscripts and costsIn.
@@ -891,43 +910,6 @@ func TestCostsWithoutAProjectCountEveryProjectWherever(t *testing.T) {
 	t.Chdir(repo)
 	if got := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...); got != everywhere {
 		t.Errorf("run in a project's repo, the report is:\n%s\nwant:\n%s", got, everywhere)
-	}
-}
-
-// The spend that's no step's of a task has a row for each who spent it, read
-// from the transcripts: the brief reviews, whose median is per task, and the
-// lead's, the goal leads', the gardener's and everyone else's sessions.
-func TestCostsChargeTheSpendOutsideATasksSteps(t *testing.T) {
-	c, dates := costsFixture(t)
-	writeFile(t, c.Crew, "---\nstatus: working\n---\n", "projects", "p", "goals", "001-g.md")
-	p, err := c.loadProject("p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sent, text := costsDay(t, "2026-11-19 09:00"), `{"type":"text"}`
-	gardener, goalLead := transcriptFolder(gardenerCheckout(p)), transcriptFolder(goalCheckout(p, c.goals("p")[0]))
-	writeTranscript(t, claudeTranscripts(), gardener+"/s.jsonl", dollarsLine("gardener", sent, 6, text))
-	writeTranscript(t, claudeTranscripts(), goalLead+"/s.jsonl", dollarsLine("goal-lead", sent, 8, text))
-	writeTranscript(t, claudeTranscripts(), goalLead+"/s/subagents/agent-a.jsonl", dollarsLine("goal-agent", sent, 9, text))
-
-	got := crewPrints(t, c.Crew, append([]string{"costs"}, dates...)...)
-	rows := map[string]bool{}
-	for line := range strings.Lines(got) {
-		rows[strings.Join(strings.Fields(line), " ")] = true
-	}
-	for _, want := range []string{
-		"Brief review $3.00 3.1% 2 $1.50",
-		"Lead sessions $16 17%",
-		"Lead's agents $3.00 3.1%",
-		"Goal-lead sessions $8.00 8.3%",
-		"Goal leads' agents $9.00 9.4%",
-		"Gardener $6.00 6.3%",
-		"Other Claude Code sessions $11 11%",
-		"All $96 100% 2 $22",
-	} {
-		if !rows[want] {
-			t.Errorf("no row says %q:\n%s", want, got)
-		}
 	}
 }
 
