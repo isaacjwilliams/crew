@@ -20,9 +20,12 @@ type judgeCase struct {
 	diff      string
 }
 
-// judgeCases has a case for each rule. All of them are made up, for a shop that
-// doesn't exist. No case moves the branch's base, so nothing records a decision
-// with diffIncludingBaseChanges or diffWithoutBaseChanges.
+// judgeCases has a case for each rule, but not for each clause of one. No diff
+// adds another case of what a criterion says of every one, or removes a named
+// test, or makes wrong what a user's check says they'll see, or why it was left
+// to them. No case moves the branch's base, so nothing records a decision with
+// diffIncludingBaseChanges or diffWithoutBaseChanges. All the cases are made up,
+// for a shop that doesn't exist.
 //
 // A case checks the decision, not that its rule is what causes it. On 2026-12-31
 // each was also asked once with its rule's words cut from the prompt, and only
