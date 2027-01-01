@@ -464,6 +464,30 @@ func TestUnchangedSince(t *testing.T) {
 	}
 }
 
+// A clone holds its own commits, and nothing holds one it lacks, not even itself.
+func TestHolds(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	first := g.git("rev-parse", "HEAD")
+	second := g.commit("second")
+	lacked := strings.Repeat("1", 40)
+	for name, c := range map[string]struct {
+		tip, commit string
+		want        bool
+	}{
+		"an earlier commit":               {second, first, true},
+		"a later commit":                  {first, second, false},
+		"itself":                          {second, second, true},
+		"a commit the clone lacks":        {second, lacked, false},
+		"a tip the clone lacks":           {lacked, first, false},
+		"a commit the clone lacks itself": {lacked, lacked, false},
+		"a branch origin lacks":           {"", first, false},
+	} {
+		if got := holds(g.repo, c.tip, c.commit); got != c.want {
+			t.Errorf("%s: holds = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // Without a merge base, the work starts at the cut on record. Without that either,
 // workIn says what's missing.
 func TestWorkInWithoutAMergeBase(t *testing.T) {

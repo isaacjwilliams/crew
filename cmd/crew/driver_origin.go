@@ -331,12 +331,6 @@ func (d driver) originHolds(commit string) bool {
 	return holds(d.task.Worktree(), "refs/remotes/origin/"+d.task.Branch(), commit)
 }
 
-// holds says whether tip, in the worktree wt's repo, holds commit. It's false
-// when either doesn't exist.
-func holds(wt, tip, commit string) bool {
-	return isAncestor(wt, commit, tip)
-}
-
 // ahead says whether origin's copy of a branch, at there, holds every commit the
 // branch here, at here, has and more. there and here are tips'.
 func ahead(wt, there, here string) bool {

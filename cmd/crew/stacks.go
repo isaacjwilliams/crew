@@ -347,10 +347,14 @@ func startsOnBase(t Task, repo string) bool {
 	return isAncestor(repo, t.Get("base_sha"), "refs/remotes/origin/"+t.Base())
 }
 
-// isAncestor: commit is one of's commits. It's false when either is empty.
+// isAncestor: commit is one of's commits. It's false when either is empty or isn't in
+// the clone. holds asks the same with the two the other way round.
 func isAncestor(repo, commit, of string) bool {
 	return commit != "" && of != "" && gitOK(repo, "merge-base", "--is-ancestor", commit, of)
 }
+
+// holds: tip has commit in its history, or is at it. It's isAncestor, asked of the tip.
+func holds(repo, tip, commit string) bool { return isAncestor(repo, commit, tip) }
 
 // lastCommitOf is the last commit of origin/<base>, as last fetched, that t's branch
 // has, or empty when origin has no such branch.
