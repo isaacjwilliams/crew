@@ -245,6 +245,8 @@ func workIn(t Task, repo, c string) (branchWork, error) {
 		since = ""
 	}
 	for _, cut := range strings.Fields(t.Get("base_sha") + " " + t.Get("earlier_base_shas")) {
+		// With no merge base, since is empty and holds no cut, so any cut c contains is
+		// later. A cut at since would change nothing, so git isn't asked about it.
 		if cut != since && isAncestor(repo, cut, c) && !isAncestor(repo, cut, since) {
 			since = cut
 		}
@@ -517,7 +519,10 @@ func noteBaseSHA(t, parent Task, repo string) (bool, error) {
 func startOn(t Task, base, repo string) string {
 	old := t.Get("base_sha")
 	start := lastCommitOf(t, base, repo)
-	if start == "" || start == old || isAncestor(repo, old, "refs/heads/"+t.Branch()) && !isAncestor(repo, old, start) {
+	if start == old {
+		return old // nothing moved, so there's no need to ask git about history
+	}
+	if start == "" || isAncestor(repo, old, "refs/heads/"+t.Branch()) && !isAncestor(repo, old, start) {
 		return old
 	}
 	return start
