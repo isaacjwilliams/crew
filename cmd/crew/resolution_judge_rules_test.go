@@ -1,6 +1,6 @@
 package main
 
-// Checks each rule of the resolution judge's prompt (prompts/judging-resolution.md)
+// Checks each rule the resolution judge decides by (prompts/judging-resolution.md)
 // against a recording of what the model crew asks gave for a fixed case.
 
 import (
@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
+	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -36,8 +38,11 @@ type resolutionCase struct {
 	start, base, task, settled string
 }
 
-// resolutionCases has a case for each rule. All of them are made up, for a shop that
-// doesn't exist.
+// resolutionCases has a case for each rule the judge decides by. All of them are made
+// up, for a shop that doesn't exist.
+//
+// The prompt also has the judge read nothing but the resolution. That has no case of
+// its own: every case fails when the judge read more (readNothingElse).
 //
 // The prompt also has the judge ask a question when the resolution is cut off. That's
 // only a safeguard: crew never cuts one, so no case can show it.
@@ -180,8 +185,41 @@ func TestAWrongVerdictFailsItsCase(t *testing.T) {
 	}
 }
 
+// A judge that read more than the resolution fails its case, even with the right
+// verdict.
+func TestReadingMoreThanTheResolutionFailsItsCase(t *testing.T) {
+	rc := resolutionCases[0]
+	for tool, input := range map[string]string{
+		"Bash": `{"command":"git status && git show HEAD:couriers.go"}`,
+		"Read": `{"file_path":"couriers.go"}`,
+	} {
+		t.Run(tool, func(t *testing.T) {
+			dir, err := cannedRecording(t, "claude-sonnet-5", returning(verdict(true)),
+				func(c *Crew) error { _, err := rc.ask(t, c); return err })
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(dir, "1.output")
+			returned, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":%q,"input":%s}]}}`+"\n", tool, input)
+			if err := os.WriteFile(output, append([]byte(call), returned...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err = rc.judge(t, dir, false)
+			want := dir + ": the judge is to read nothing but the resolution, and it used " + tool + ": " + input
+			if err == nil || err.Error() != want {
+				t.Errorf("got %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 // judge has the judge read the case's resolution, as the recording in dir answers
-// (askRecorded). It fails on any return but the one the rule asks for.
+// (askRecorded). It fails on any return but the one the rule asks for, and when the
+// judge read anything else.
 func (rc resolutionCase) judge(t *testing.T, dir string, remake bool) error {
 	var ret worker.Return[worker.ResolutionJudged]
 	err := askRecorded(t, dir, func(c *Crew) (err error) {
@@ -200,6 +238,37 @@ func (rc resolutionCase) judge(t *testing.T, dir string, remake bool) error {
 	}
 	if got != rc.want {
 		return fmt.Errorf("%s: the judge said %s, and is to say %s %s. It said why: %s", dir, got, rc.want, rc.rule, why)
+	}
+	return readNothingElse(dir)
+}
+
+// gitStatus is the one command the prompt has the judge run: with options or without,
+// and with no other command after it.
+var gitStatus = regexp.MustCompile(`^git status( -[-=a-z]+)*$`)
+
+// readNothingElse fails when the judge in dir's recording used a tool for anything but
+// git status and its return.
+func readNothingElse(dir string) error {
+	held, err := recordings.Read(dir)
+	if err != nil {
+		return err
+	}
+	events, _, err := new(claudecode.Agent).Read(agent.Spec{Output: held[0].Output}, 0)
+	if err != nil {
+		return err
+	}
+	for _, e := range events {
+		call, ok := e.(agent.ToolCall)
+		if !ok || call.Tool == "StructuredOutput" {
+			continue
+		}
+		var input struct{ Command string }
+		if err := json.Unmarshal([]byte(call.Input), &input); err != nil {
+			return err
+		}
+		if call.Tool != "Bash" || !gitStatus.MatchString(input.Command) {
+			return fmt.Errorf("%s: the judge is to read nothing but the resolution, and it used %s: %s", dir, call.Tool, call.Input)
+		}
 	}
 	return nil
 }
