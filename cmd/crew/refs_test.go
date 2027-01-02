@@ -11,7 +11,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Other processes work in a task's worktree and clone while crew runs: the agent, the
@@ -310,5 +312,43 @@ func TestConfigOf(t *testing.T) {
 	machinesConfig = func() (string, error) { return "", errors.New("git is too old to say") }
 	if config, err := configOf(own); config != "" || err == nil {
 		t.Errorf("with the machine's config unknown, the config is %q, %v, want an error", config, err)
+	}
+}
+
+// A pipe in place of any file crew reads doesn't keep crew waiting: crew leaves it to git,
+// which has a time limit.
+func TestAPipeInPlaceOfAFileGitKeeps(t *testing.T) {
+	for _, file := range []string{".git", ".git/commondir", ".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/config", "users"} {
+		t.Run(file, func(t *testing.T) {
+			repo := stackRepo(t)
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(repo, "users"))
+			read := func() error {
+				files, err := refFilesOf(repo)
+				if err == nil {
+					_, err = files.commitAt("refs/heads/main")
+				}
+				return err
+			}
+			if err := read(); err != nil {
+				t.Fatal(err)
+			}
+			pipe := filepath.Join(repo, filepath.FromSlash(file))
+			if err := os.RemoveAll(pipe); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- read() }()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("crew took the pipe for the file")
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("crew still waits for the pipe after 10 seconds")
+			}
+		})
 	}
 }

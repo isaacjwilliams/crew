@@ -113,7 +113,7 @@ func configOf(own ...string) (string, error) {
 		}
 	}
 	for _, name := range slices.Concat([]string{machines}, usersConfigs(), own) {
-		text, err := os.ReadFile(name)
+		text, err := fileAt(name, 0)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -196,14 +196,14 @@ func (f refFiles) commitAt(ref string) (string, error) {
 // packedAt is the commit that packed-refs has ref at, or "" when it doesn't have it. It
 // fails when git may refuse the file, over whichever line.
 func (f refFiles) packedAt(ref string) (string, error) {
-	packed, err := os.ReadFile(filepath.Join(f.common, "packed-refs"))
+	packed, err := fileAt(filepath.Join(f.common, "packed-refs"), 0)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if !wholePackedRefs.Match(packed) {
+	if !wholePackedRefs.MatchString(packed) {
 		return "", errors.New("packed-refs is damaged")
 	}
-	for line := range strings.Lines(string(packed)) {
+	for line := range strings.Lines(packed) {
 		if commit, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); name == ref {
 			return commit, nil
 		}
@@ -241,13 +241,28 @@ func asCommit(text string) (string, error) {
 // textOf is what the file called name holds, without its last newline. It fails on a
 // symbolic link, since git may take one in a ref's place for the ref it points at.
 func textOf(name string) (string, error) {
-	file, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	text, err := fileAt(name, syscall.O_NOFOLLOW)
+	return strings.TrimSuffix(text, "\n"), err
+}
+
+// fileAt is what the file called name holds, opened with flags too. It fails at once on a
+// pipe or anything else that's no regular file, whose reader may wait for good: crew
+// stops a git that waits, but not a read of its own.
+func fileAt(name string, flags int) (string, error) {
+	file, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|flags, 0)
 	if err != nil {
 		return "", err
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is no regular file", name)
+	}
 	text, err := io.ReadAll(file)
-	return strings.TrimSuffix(string(text), "\n"), err
+	return string(text), err
 }
 
 // pathFrom is where name leads from dir, as in a path that one of git's files gives.
