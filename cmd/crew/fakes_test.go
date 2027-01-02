@@ -184,8 +184,8 @@ func makeStartingCrew(t *testing.T, tool string) string {
 	return dir
 }
 
-// The PATH and HOME go test ran with, before TestMain set the tests' own.
-var goTestPath, goTestHome = os.Getenv("PATH"), os.Getenv("HOME")
+// goTestPath is the PATH go test ran with, before TestMain set the tests' own.
+var goTestPath = os.Getenv("PATH")
 
 // allOnPath gives t every command that go test itself could find, for a test
 // that runs real ones besides git.

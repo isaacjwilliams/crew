@@ -187,12 +187,18 @@ func TestSideBySideRefusesALimitWithPartOfASecond(t *testing.T) {
 	}
 }
 
+// callersCache is where whoever ran go test keeps their caches, before TestMain
+// set the tests' own HOME.
+var callersCache, _ = os.UserCacheDir()
+
 // goTestSideBySide runs go test -v with flags, through side-by-side.sh, on a
 // package whose tests are testSource, and returns what it printed.
 func goTestSideBySide(t *testing.T, testSource string, flags ...string) (out string, err error) {
 	t.Helper()
 	allOnPath(t)
-	t.Setenv("HOME", goTestHome) // where go finds its caches
+	if os.Getenv("GOCACHE") == "" {
+		t.Setenv("GOCACHE", filepath.Join(callersCache, "go-build"))
+	}
 	script, err := filepath.Abs("../../tests/side-by-side.sh")
 	if err != nil {
 		t.Fatal(err)
