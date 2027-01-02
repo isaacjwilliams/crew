@@ -128,6 +128,12 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		}},
 		{"no folder for the refs", func() { try(os.Rename(gitFile("refs"), gitFile("moved"))) }},
 		{"the folder again", func() { try(os.Rename(gitFile("moved"), gitFile("refs"))) }},
+		// git leaves out the refs in a folder it can't list.
+		{"a folder of refs that can't be listed", func() {
+			clone.git("update-ref", origins, "refs/heads/main") // out of packed-refs, into the folder
+			try(os.Chmod(gitFile("refs/remotes"), 0o100))
+		}},
+		{"the folder open again", func() { try(os.Chmod(gitFile("refs/remotes"), 0o755)) }},
 		{"a config that includes another file", func() { clone.git("config", "include.path", included) }},
 		{"junk in the file it includes", func() { try(os.WriteFile(included, []byte("[core\n"), 0o644)) }},
 		{"the file it includes put right", func() { try(os.WriteFile(included, nil, 0o644)) }},
