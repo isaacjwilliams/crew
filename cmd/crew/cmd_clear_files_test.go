@@ -279,21 +279,30 @@ func TestClearFilesKeepsTheFoldersWhileAProcessMayStillUseThem(t *testing.T) {
 	}
 	t.Cleanup(func() { gone.Wait() })
 	pid := gone.Process.Pid
-	for want, listing := range map[string]func(string) ([]int, error){
-		"crew can't list the processes that use them: no listing":             func(string) ([]int, error) { return nil, errors.New("no listing") },
-		fmt.Sprintf("crew can't kill 1 process(es) that use them: [%d]", pid): func(string) ([]int, error) { return []int{pid}, nil },
+	noListing := func(string) ([]int, error) { return nil, errors.New("no listing") }
+	listsGone := func(string) ([]int, error) { return []int{pid}, nil }
+	for name, c := range map[string]struct {
+		firstLook, laterLooks func(string) ([]int, error)
+		want                  string
+	}{
+		"no look can list them":      {noListing, noListing, "crew can't list the processes that use them: no listing"},
+		"no look after the KILL can": {listsGone, noListing, "crew can't list the processes that use them: no listing"},
+		"one outlasts the KILL":      {listsGone, listsGone, fmt.Sprintf("crew can't kill 1 process(es) that use them: [%d]", pid)},
 	} {
-		t.Run(want, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			evidenceIn(t)
 			f, task := atStep(worker.Observing{})(t)
 			left := leavesFiles(t, task)
 			f.abandonForGood(t, task)
 			real := processesWithEnv
 			t.Cleanup(func() { processesWithEnv = real })
-			processesWithEnv = listing
+			processesWithEnv = func(entry string) ([]int, error) {
+				processesWithEnv = c.laterLooks
+				return c.firstLook(entry)
+			}
 
-			if why, err := f.clearFiles(task); why != want || err != nil {
-				t.Errorf("clearFiles says %q, %v, want %q", why, err, want)
+			if why, err := f.clearFiles(task); why != c.want || err != nil {
+				t.Errorf("clearFiles says %q, %v, want %q", why, err, c.want)
 			}
 			left.wantKept(t)
 

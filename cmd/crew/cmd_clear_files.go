@@ -145,7 +145,7 @@ func stopProcessesUsing(t Task, dirs []string) (why string) {
 	left, err := running()
 	if err == nil && len(left) > 0 {
 		fmt.Printf("killing %d process(es) that %s left running\n", len(left), t.ID())
-		left, err = proc.KillAll(running)
+		left, err = proc.KillAll(running, left)
 	}
 	if err != nil {
 		return fmt.Sprintf("crew can't list the processes that use them: %v", err)
