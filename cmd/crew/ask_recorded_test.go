@@ -56,7 +56,8 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 	}
 	f := newFakes(t)
 	f.claude.StreamSays = string(output)
-	err = ask(&Crew{Home: t.TempDir(), tools: tools{toolset: f}})
+	scratch := t.TempDir()
+	err = ask(crewIn(t, scratch, f))
 	if len(f.claude.Prints) != 1 {
 		t.Fatalf("crew asked %d questions, want 1: %v", len(f.claude.Prints), err)
 	}
@@ -65,7 +66,7 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 		err = fmt.Errorf("%s: %w", held.Output, wrongModel)
 	}
 	return recordings.Call{Sent: recordings.Sent{
-		Session: flagValue(args, "--session-id"), Scratch: t.TempDir(), Args: args, Stdin: []byte(f.claude.StreamHeard),
+		Session: flagValue(args, "--session-id"), Scratch: scratch, Args: args, Stdin: []byte(f.claude.StreamHeard),
 	}}, err
 }
 
@@ -76,7 +77,7 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 func recordQuestion(t *testing.T, dir string, claude toolset, ask func(c *Crew) error) error {
 	return recordings.Make(dir, func(scratch string) ([]recordings.Call, error) {
 		r := &recordingTools{toolset: claude, output: filepath.Join(scratch, "output")}
-		if err := ask(&Crew{Home: t.TempDir(), tools: tools{toolset: r}}); err != nil {
+		if err := ask(crewIn(t, scratch, r)); err != nil {
 			return nil, err
 		}
 		call := recordings.Call{Output: r.output, Sent: recordings.Sent{
@@ -84,6 +85,17 @@ func recordQuestion(t *testing.T, dir string, claude toolset, ask func(c *Crew) 
 		}}
 		return []recordings.Call{call}, ranOnItsModel(call)
 	})
+}
+
+// crewIn is a crew whose home is in the scratch directory, whose path a recording
+// sets aside: a question may name the home, or what ask puts beside it.
+func crewIn(t *testing.T, scratch string, with toolset) *Crew {
+	t.Helper()
+	home := filepath.Join(scratch, "home")
+	if err := os.Mkdir(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &Crew{Home: home, tools: tools{toolset: with}}
 }
 
 // recordingTools are the tools they're given, and keep what crew sends the one call it
@@ -131,14 +143,17 @@ func ranOnItsModel(held recordings.Call) error {
 	return nil
 }
 
-// cannedRecording records ask's question with a claude that answers SKIP on
-// model, for a test of the harness: so it doesn't depend on a case's committed
-// recording. It returns the recording's directory, and recordQuestion's error.
-func cannedRecording(t *testing.T, model string, ask func(c *Crew) error) (string, error) {
+// saysSkip is the evidence judge's answer that the evidence still holds.
+const saysSkip = `{"reason":"Nothing the check exercises changed.","decision":"SKIP"}`
+
+// cannedRecording records ask's question with a claude that gives answer on model,
+// for a test of the harness: so it doesn't depend on a case's committed recording.
+// It returns the recording's directory, and recordQuestion's error.
+func cannedRecording(t *testing.T, model, answer string, ask func(c *Crew) error) (string, error) {
 	t.Helper()
 	f := newFakes(t)
 	f.claude.StreamSays = fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,`+
-		`"structured_output":{"reason":"Nothing the check exercises changed.","decision":"SKIP"},"modelUsage":{%q:{"outputTokens":1}}}`+"\n", model)
+		`"structured_output":%s,"modelUsage":{%q:{"outputTokens":1}}}`+"\n", answer, model)
 	dir := filepath.Join(t.TempDir(), "canned")
 	return dir, recordQuestion(t, dir, f, ask)
 }
@@ -146,7 +161,7 @@ func cannedRecording(t *testing.T, model string, ask func(c *Crew) error) (strin
 // A recording answers only the question it was made with.
 func TestARecordedQuestionFailsOnceCrewAsksAnother(t *testing.T) {
 	jc := judgeCases[0]
-	dir, err := cannedRecording(t, "claude-sonnet-5", jc.ask)
+	dir, err := cannedRecording(t, "claude-sonnet-5", saysSkip, jc.ask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +192,7 @@ func TestARecordedQuestionFailsOnAnotherModelsAnswer(t *testing.T) {
 // Replay would refuse such a recording and -record would leave it as it is, so
 // it's never written.
 func TestAnotherModelsAnswerIsNotRecorded(t *testing.T) {
-	dir, err := cannedRecording(t, "claude-haiku-4-5", judgeCases[0].ask)
+	dir, err := cannedRecording(t, "claude-haiku-4-5", saysSkip, judgeCases[0].ask)
 	if want := "crew asked for the model sonnet, and the recording ran on claude-haiku-4-5"; err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}

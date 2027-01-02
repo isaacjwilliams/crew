@@ -1,0 +1,31 @@
+{
+  "session": "77390683-d467-45f5-bd94-76a6b5d0f6ae",
+  "scratch": "/tmp/crew-record-3362267748",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"properties\":{\"result\":{\"properties\":{\"conflicts\":{\"type\":\"string\"},\"settled\":{\"type\":\"string\"},\"needs_review\":{\"type\":\"boolean\"},\"why\":{\"type\":\"string\"}},\"additionalProperties\":false,\"type\":\"object\",\"required\":[\"conflicts\",\"settled\",\"needs_review\",\"why\"]},\"question\":{\"type\":\"string\"}},\"additionalProperties\":false,\"type\":\"object\"}",
+    "--session-id",
+    "77390683-d467-45f5-bd94-76a6b5d0f6ae",
+    "--model",
+    "sonnet",
+    "--add-dir",
+    "/tmp/crew-record-3362267748/home",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "auto",
+    "--settings",
+    "{\"autoMemoryEnabled\":false}"
+  ],
+  "exit": 0
+}
