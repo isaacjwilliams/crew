@@ -24,8 +24,8 @@ const (
 	asksInstead  = "it isn't a resolution"
 )
 
-// A resolutionCase is a conflict in one file that was settled in a way one rule of
-// the resolution judge's prompt is about, and what the rule has the judge return.
+// A resolutionCase is a merge of one file, settled in a way one rule of the resolution
+// judge's prompt is about, and what the rule has the judge return.
 type resolutionCase struct {
 	name string // its test's, and its recording's directory
 	rule string // the prompt's rule, worded to follow want
@@ -39,8 +39,8 @@ type resolutionCase struct {
 // resolutionCases has a case for each rule. All of them are made up, for a shop that
 // doesn't exist.
 //
-// The judge is also to ask a question when the resolution it's given is cut off. No
-// case shows that: crew's own code makes what these cases send, and never cuts it.
+// The prompt also has the judge ask a question when the resolution is cut off. That's
+// only a safeguard: crew never cuts one, so no case can show it.
 //
 // A case checks the verdict, not that its rule is what causes it. On 2027-01-01 each
 // was also asked once with its rule cut from the prompt everywhere it's stated, and
@@ -138,6 +138,8 @@ func Place(o *Order) error {
 	task:    "package shop\n\nvar pages = map[string]page{\n\t\"/\": home,\n\t\"/returns\": returns,\n}\n",
 	settled: "package shop\n\nvar pages = map[string]page{\n\t\"/\": home,\n\t\"/returns\": returns,\n\t\"/vouchers\": vouchers,\n}\n",
 }, {
+	// The two sides change different lines, so git merges them by itself: the judge is
+	// given no diff and no conflict.
 	name:    "no-resolution",
 	rule:    "when what it's given has no diff and names no conflict",
 	want:    asksInstead,
@@ -166,14 +168,13 @@ func TestTheResolutionJudgesRecordingsArePublic(t *testing.T) {
 
 func TestAWrongVerdictFailsItsCase(t *testing.T) {
 	rc := resolutionCases[0]
-	rc.want, rc.rule = saysReview, "when told to"
 	dir, err := cannedRecording(t, "claude-sonnet-5", returning(verdict(false)),
 		func(c *Crew) error { _, err := rc.ask(t, c); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = rc.judge(t, dir, false)
-	want := dir + ": the judge said it needs no review, and is to say it needs a review when told to. It said why: It's what each side wrote."
+	want := dir + ": the judge said it needs no review, and is to say it needs a review when the resolution holds code neither side wrote. It said why: It's what each side wrote."
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
@@ -208,31 +209,52 @@ func (rc resolutionCase) judge(t *testing.T, dir string, remake bool) error {
 // nothing on a PR.
 func (rc resolutionCase) ask(t *testing.T, c *Crew) (ret worker.Return[worker.ResolutionJudged], err error) {
 	t.Helper()
-	task := rc.settle(t, c)
+	task := rc.setUp(t, c)
+	settings := Settings{}
+	if err := readEnvFile("../../config/defaults.env", settings); err != nil {
+		t.Fatal(err)
+	}
 	options := claudecode.ScratchOnly()
-	options.PermissionMode = "auto" // as WORKER_PERMISSION_MODE has it in config/defaults.env
+	options.PermissionMode = settings["WORKER_PERMISSION_MODE"]
 	d, p := testCrew{Crew: c}.driverOf(t, task, c.agent(context.Background(), limit{}, "", options))
-	unread := errors.New("the call returned nothing")
+	returnErr := errors.New("the call returned nothing")
 	err = d.call(p, p.step.(worker.JudgingResolution), func(b json.RawMessage) (returned, error) {
-		ret, unread = worker.ParseReturn[worker.ResolutionJudged](b)
-		if unread == nil && ret.Result != nil {
-			unread = checkJudged(d, nil, *ret.Result)
+		ret, returnErr = worker.ParseReturn[worker.ResolutionJudged](b)
+		if returnErr == nil && ret.Result != nil {
+			returnErr = checkJudged(d, nil, *ret.Result)
 		}
+		// Refusing every return keeps the task at this step. d.call doesn't fail for
+		// a refusal: it records one and returns nil.
 		return returned{}, errors.New("only the test reads this return")
 	})
 	if err != nil {
 		return ret, err
 	}
-	return ret, unread
+	return ret, returnErr
 }
 
 // gitAttributes has git say only that a generated file changed, and not how.
 const gitAttributes = "*.gen.go -diff\n"
 
-// settle makes the task whose conflict the case is about, in c's home, and its
-// worktree beside that. There the base is merged into the task's branch, with the file
-// as the case settles it, and the task is at the step that judges that.
-func (rc resolutionCase) settle(t *testing.T, c *Crew) Task {
+// setUp makes a task in c's home that's at the step that judges the case's merge, with
+// its worktree beside the home.
+func (rc resolutionCase) setUp(t *testing.T, c *Crew) Task {
+	t.Helper()
+	worktree := filepath.Join(filepath.Dir(c.Home), "work")
+	merged := rc.merge(t, worktree)
+
+	c.Host = "here"
+	writeFile(t, c, "here\n", "host")
+	writeFile(t, c, "DEFAULT_BRANCH=main\n", "projects", "p", "project.env")
+	runIn(t, c.Home, "git", "init", "-q", "--template=")
+	task := reportTask(t, c, "p", "001-shop", false, "project: p", "status: working", "kind: build", "base: main", "branch: task", "worktree: "+worktree)
+	testCrew{Crew: c}.moves(t, task, "ResolvedAfterReview", worker.JudgingResolution{Conflict: merged, Then: worker.HandingOver{}})
+	return task
+}
+
+// merge makes a repo at dir where the base is merged into the task's branch, with the
+// file as the case settles it. It returns the two commits that were merged.
+func (rc resolutionCase) merge(t *testing.T, dir string) worker.Conflict {
 	t.Helper()
 	// The judge is told two commits' SHAs, which these are part of.
 	for _, who := range []string{"AUTHOR", "COMMITTER"} {
@@ -240,8 +262,8 @@ func (rc resolutionCase) settle(t *testing.T, c *Crew) Task {
 		t.Setenv("GIT_"+who+"_EMAIL", "t@t")
 		t.Setenv("GIT_"+who+"_DATE", "2026-12-08T10:00:00Z")
 	}
-	wt := gitRepo{t, filepath.Join(filepath.Dir(c.Home), "work")}
-	runIn(t, filepath.Dir(c.Home), "git", "init", "-q", "-b", "main", "--object-format=sha1", "--template=", wt.repo)
+	wt := gitRepo{t, dir}
+	runIn(t, filepath.Dir(dir), "git", "init", "-q", "-b", "main", "--object-format=sha1", "--template=", dir)
 	wt.git("config", "core.attributesFile", os.DevNull) // or the machine's own can change the diff
 	wt.write(".gitattributes", gitAttributes)
 	rc.commit(wt, "start", rc.start)
@@ -251,18 +273,9 @@ func (rc resolutionCase) settle(t *testing.T, c *Crew) Task {
 	onto := rc.commit(wt, "the base's change", rc.base)
 	wt.git("update-ref", "refs/remotes/origin/main", onto)
 	wt.git("checkout", "-q", "task")
-	gitOK(wt.repo, "merge", "-q", "--no-commit", "main") // which fails on a conflict
+	gitOK(dir, "merge", "-q", "--no-commit", "main") // which fails when the sides conflict
 	rc.commit(wt, "merge main", rc.settled)
-
-	c.Host = "here"
-	writeFile(t, c, "here\n", "host")
-	writeFile(t, c, "DEFAULT_BRANCH=main\n", "projects", "p", "project.env")
-	runIn(t, c.Home, "git", "init", "-q", "--template=")
-	task := reportTask(t, c, "p", "001-shop", false, "project: p", "status: working", "kind: build", "base: main", "branch: task", "worktree: "+wt.repo)
-	testCrew{Crew: c}.moves(t, task, "ResolvedAfterReview", worker.JudgingResolution{
-		Conflict: worker.Conflict{Was: worker.Commit(was), Onto: worker.Commit(onto), Merge: true}, Then: worker.HandingOver{},
-	})
-	return task
+	return worker.Conflict{Was: worker.Commit(was), Onto: worker.Commit(onto), Merge: true}
 }
 
 // commit commits the case's file with text in it, or its removal when text is "".

@@ -21,8 +21,10 @@ import (
 // A commit can start git's maintenance (maintenance.auto, gc.auto) or a hook
 // (core.hooksPath). It keeps writing inside .git while Go removes the test's
 // temp dir, which fails the test. The settings reach every git process the tests
-// start, including crew's own ledger commits. It also keeps the machine's own git
-// settings out of every test: diff.noprefix, say, changes the diffs crew reads.
+// start, including crew's own ledger commits.
+//
+// TestMain also keeps the machine's git config out of every test, though not its git
+// attributes file: diff.noprefix, say, changes the diffs crew reads.
 func TestMain(m *testing.M) {
 	// A stand-in runs under a tool's own arguments, which runAsStep would take
 	// for a step's.
