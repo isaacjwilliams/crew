@@ -208,6 +208,7 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 // Which checks failed in a gathering is what its call returned, wherever the
 // evidence records sit in the task's file. The last gathering's are to be fixed.
 func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
+	t.Parallel()
 	f, task, _ := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)

@@ -269,6 +269,7 @@ func TestTheEvidenceJudgesRecordingsArePublic(t *testing.T) {
 }
 
 func TestAWrongDecisionFailsItsCase(t *testing.T) {
+	t.Parallel()
 	jc := judgeCases[0]
 	dir, err := cannedRecording(t, "claude-sonnet-5", jc.ask) // which answers SKIP
 	if err != nil {

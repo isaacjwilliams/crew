@@ -149,6 +149,7 @@ func cannedRecording(t *testing.T, model string, ask func(c *Crew) error) (strin
 
 // A recording answers only the question it was made with.
 func TestARecordedQuestionFailsOnceCrewAsksAnother(t *testing.T) {
+	t.Parallel()
 	jc := judgeCases[0]
 	dir, err := cannedRecording(t, "claude-sonnet-5", jc.ask)
 	if err != nil {
