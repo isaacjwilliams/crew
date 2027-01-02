@@ -418,6 +418,7 @@ func TestTakingThePiecesRecordsWhatTheRoundDecides(t *testing.T) {
 // Whatever changed on the branch since the pieces were proposed, each piece's commits
 // are found on the branch as it is now, and each of its own is in a piece or in none.
 func TestCommitsNow(t *testing.T) {
+	t.Parallel()
 	const parse, both, style = "Parse dates", "Parse and show zones", "Style the page"
 	rebase := func(f testCrew, wt gitRepo) {
 		f.pushFromElsewhere(wt.t, "main", "theirs.go", "package a\n")
@@ -535,7 +536,6 @@ func TestAStopWhileThePiecesAreTakenAsksTheLeadOnce(t *testing.T) {
 	}
 	for stop, at := range stops {
 		t.Run(stop, func(t *testing.T) {
-			nothingLeftRunning(t)
 			f, task, _, _ := splitProposed(t, "yes")
 			f.comments(t, task, 6, "Take them.", inAMinute())
 			a := takingTurns(t, func() string {

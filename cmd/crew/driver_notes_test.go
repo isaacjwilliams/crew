@@ -100,7 +100,7 @@ func TestANoteSentIntoACall(t *testing.T) {
 			first, taken := agenttest.Holds(), 0
 			ended, next := callDied, told(step, cutShortTold)
 			if c.takesIn {
-				first, taken = agenttest.ReturnsThenAgain(asks, `{"result":{}}`, groupEnds()), 1
+				first, taken = agenttest.ReturnsThenAgain(asks, `{"result":{}}`, groupEnds(t)), 1
 				ended, next = callRefused, refusalTold(noResult)
 			}
 			a := watched(t, first, agenttest.Returns(asks))
@@ -168,7 +168,6 @@ func TestACallTakesInOneOfTwoNotes(t *testing.T) {
 func TestATakenNoteThatCantGoOnRecord(t *testing.T) {
 	step := worker.AddressingObserver{}
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
 	f.steerNow(task, a, doNote, testNote)
@@ -200,6 +199,7 @@ func TestATakenNoteThatCantGoOnRecord(t *testing.T) {
 // whether the call took it in. The next call is told it once more, whatever the dead
 // call's output shows.
 func TestANoteInThePromptOfACallLeftByItsDriver(t *testing.T) {
+	t.Parallel()
 	step := worker.AddressingObserver{}
 	for name, c := range map[string]struct {
 		first agenttest.Outcome
@@ -211,7 +211,6 @@ func TestANoteInThePromptOfACallLeftByItsDriver(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.first, agenttest.Returns(asks))
 			f.steerNow(task, a, doNote, testNote)
@@ -293,7 +292,7 @@ func TestAReleaseAfterACallThatTookANoteIn(t *testing.T) {
 			allowGroups(t)
 			recordSteps(t)
 			task := f.taskAt(t, step)
-			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)))
 			a.during = func() {
 				runInGroup(t, a.started[0].Group)
 				f.orders(t, task, doNote, testNote)
@@ -375,6 +374,7 @@ func TestANoteThatComesAsTheCallReturns(t *testing.T) {
 // While a side call runs, no note reaches it, nor stops it: it returns as it would have.
 // No side call after it is told the note either, and the worker's next call is, once.
 func TestANoteWhileASideCallRuns(t *testing.T) {
+	t.Parallel()
 	// Each gives a task at a side call's step, and what its calls return up to the worker's.
 	sideCalls := map[string]func(t *testing.T) (f testCrew, task Task, at string, returns []string){
 		"a reviewer's": func(t *testing.T) (testCrew, Task, string, []string) {
@@ -382,17 +382,16 @@ func TestANoteWhileASideCallRuns(t *testing.T) {
 			return f, task, "reviewing", []string{claudeReports(claudeFound)}
 		},
 		"one that settles a restack's conflict, then its judge's": func(t *testing.T) (testCrew, Task, string, []string) {
+			f := newTestCrew(t, "git")
 			// What each call leads to doesn't matter here, only that it returns.
-			swapReading(t, func(s worker.ResolvingRestack) reading {
+			swapReading(f, func(s worker.ResolvingRestack) reading {
 				return readAs(func(r worker.Resolved) stepMove {
 					return stepMove{"ResolvedAfterReview", s.ResolvedAfterReview(r)}
 				})
 			})
-			swapReading(t, func(s worker.JudgingResolution) reading {
+			swapReading(f, func(s worker.JudgingResolution) reading {
 				return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{moveNeedsReview, s.NeedsReview(r)} })
 			})
-			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.task(t)
 			head := worker.Commit(gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD"))
 			f.enter(t, task, worker.ResolvingRestack{Conflict: worker.Conflict{Was: head}})
@@ -533,7 +532,6 @@ func TestANoteWhileOnlyCodexRuns(t *testing.T) {
 func TestANoteNowKeepsTheReturnADeadDriverLeft(t *testing.T) {
 	step := worker.AddressingObserver{}
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	recordSteps(t)
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.GivesUp(""), agenttest.Returns(asks))
@@ -565,7 +563,7 @@ func TestANoteNowStopsTheWorkersCall(t *testing.T) {
 			steps := recordSteps(t)
 			task := f.taskAt(t, step)
 			// A driver waits for a call another left only once that has returned.
-			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()), agenttest.Returns(asks))
+			a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)), agenttest.Returns(asks))
 			if c.left {
 				f.leaveAReturnedCall(t, task, a, true)
 				runInGroup(t, a.started[0].Group)
@@ -638,7 +636,6 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			recordSteps(t)
 			task, a := f.taskAt(t, c.at), watched(t)
 			drive := func(returns string) {
@@ -675,6 +672,7 @@ func TestANoteToATaskThatWaits(t *testing.T) {
 
 // A note that no call has taken in by the hand-over starts a round after it, once.
 func TestANoteThatWaitsAtTheHandOverStartsARound(t *testing.T) {
+	t.Parallel()
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	f.enter(t, task, worker.HandingOver{})
@@ -729,7 +727,7 @@ func TestANoteThatsRefused(t *testing.T) {
 			task := f.taskAt(t, c.at)
 			a := watched(t)
 			if c.open {
-				a.Then(agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
+				a.Then(agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)))
 				f.leaveAReturnedCall(t, task, a, true)
 				runInGroup(t, a.started[0].Group)
 			}

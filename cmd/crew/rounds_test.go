@@ -207,6 +207,7 @@ func (h *roundsHistory) synced(t *testing.T, key, value string) {
 // made.
 func (h *roundsHistory) stopWhen(t *testing.T, stops func(write int, path string) bool, args ...string) (error, int) {
 	t.Helper()
+	notParallel(t)
 	writes, stopped := 0, false
 	rename = func(old, new string) error {
 		writes++

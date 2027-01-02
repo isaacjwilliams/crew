@@ -328,7 +328,7 @@ func (d driver) workOn(p taskPlace) error {
 // callOf is step as one that makes a call, and how crew reads what it returns.
 func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 	caller, calls := step.(worker.Caller)
-	read := readingOf(step)
+	read := d.readingFor(step)
 	if !calls || read == nil {
 		return nil, nil, fail("crew can't run %s's step %s yet", d.task.ID(), step.Name())
 	}
@@ -336,9 +336,9 @@ func (d driver) callOf(step worker.Step) (worker.Caller, reading, error) {
 }
 
 // driverLock takes t's driver lock, without waiting: one driver runs a task at
-// a time. It fails with errLocked while another holds it. Close the file to let
-// it go.
-func (c *Crew) driverLock(t Task) (*os.File, error) {
+// a time. It fails with errLocked while another holds it. Close it to let it
+// go.
+func (c *Crew) driverLock(t Task) (*heldLock, error) {
 	return flock(c.driverLockPath(t), 0, time.Sleep)
 }
 

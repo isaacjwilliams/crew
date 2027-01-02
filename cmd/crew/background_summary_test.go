@@ -55,6 +55,7 @@ func TestTheSummaryCallCanOnlyWordTheCommand(t *testing.T) {
 // The summary is nothing when claude fails, answers nothing or isn't
 // installed, so the strip goes by the command.
 func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		says string
@@ -70,7 +71,6 @@ func TestTheSummaryIsNothingWhenNoneCanBeHad(t *testing.T) {
 			t.Errorf("when %s, summary = %q, want nothing", tc.name, got)
 		}
 	}
-	onlyOnPath(t, "git")
 	c := &Crew{Home: t.TempDir()}
 	if got := c.commandSummary(context.Background(), "bin/rails server"); got != "" {
 		t.Errorf("without claude installed, summary = %q, want nothing", got)
@@ -124,6 +124,7 @@ func TestStoppingTheSummarizerEndsItsCalls(t *testing.T) {
 // nothing deferred run.
 func TestTheLiveViewEndedMidSummaryLeavesNothingBehind(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	for _, tc := range []struct {
 		name string
 		end  func(keys io.Writer, crew *os.Process)

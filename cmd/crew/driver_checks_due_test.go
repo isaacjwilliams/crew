@@ -57,6 +57,7 @@ var skipped = judgement("SKIP", "It only rewords the guide.")
 // which those are and why, and one crew refuses doesn't have them judged again.
 // The hand-over takes the evidence crew kept with the new.
 func TestOnlyTheChecksAChangeCouldAffectRunAgain(t *testing.T) {
+	t.Parallel()
 	f, task, then, now := changedSinceEvidence(t, checked)
 	f.judging(map[string]string{"It pages.": skipped})
 	before := len(recordsAfter(t, task, 0))
@@ -98,6 +99,7 @@ func TestOnlyTheChecksAChangeCouldAffectRunAgain(t *testing.T) {
 // The check runs when the judge gives no judgement, and the PR's readers aren't
 // shown what went wrong.
 func TestACheckRunsWhenItsEvidenceCantBeJudged(t *testing.T) {
+	t.Parallel()
 	f, task, _, now := changedSinceEvidence(t, evidenceOn)
 	f.judging(map[string]string{"It pages.": turnEnds("I can't tell."), "It sorts.": skipped, "User check: it looks right.": skipped})
 	before := recordedEvidence(recordsAfter(t, task, 0))
@@ -136,6 +138,7 @@ func withNoCheckDue(t *testing.T) (testCrew, Task, gitRepo) {
 // Edits in the worktree come to the lead before the task goes on, even when all its
 // evidence is current. So they come to a call, whose return crew refuses for them.
 func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
+	t.Parallel()
 	f, task, wt := withNoCheckDue(t)
 	wt.write("b.go", "package a // someone's edit\n")
 
@@ -152,6 +155,7 @@ func TestEditsAreAskedAboutWhenNoCheckIsDue(t *testing.T) {
 // A call that leaves the worktree on another branch is followed by one that puts it
 // back, even when no check is due. The task doesn't go on from another branch.
 func TestTheWorktreeGoesBackToItsBranchWhenNoCheckIsDue(t *testing.T) {
+	t.Parallel()
 	f, task, wt := withNoCheckDue(t)
 	wt.write("b.go", "package a // someone's edit\n")
 
@@ -172,6 +176,7 @@ func TestTheWorktreeGoesBackToItsBranchWhenNoCheckIsDue(t *testing.T) {
 // The answer to a question the step asked reaches a call, which may have a check
 // to run for it, even when no check is due.
 func TestAnAnswerReachesACallWhenNoCheckIsDue(t *testing.T) {
+	t.Parallel()
 	f, task, _ := withNoCheckDue(t)
 	f.asksAndIsAnswered(t, task, worker.GatheringEvidence{}, "Is the list slow enough to time?", "Yes, time it.")
 	f.unlock()
@@ -185,6 +190,7 @@ func TestAnAnswerReachesACallWhenNoCheckIsDue(t *testing.T) {
 
 // A stop, or the task's end, ends the judging that runs, with nothing recorded of it.
 func TestAStopEndsTheJudging(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		while func(t *testing.T, f testCrew, task Task) (reply func() string)
 		reply func(Task) string
@@ -221,6 +227,7 @@ func TestAStopEndsTheJudging(t *testing.T) {
 
 // Which checks are due, and which of those the judge can't be asked about.
 func TestChecksDue(t *testing.T) {
+	t.Parallel()
 	const judge = "" // the judge can say
 	evidenceWith := func(change func(e *CriterionEvidence)) func(*testing.T, testCrew, Task) {
 		return func(t *testing.T, f testCrew, task Task) {
@@ -288,6 +295,7 @@ func TestNoCheckIsAskedForWhenNoneIsDue(t *testing.T) {
 // The user can have a kept check run again with a comment on the PR. It runs
 // before the next hand-over, and its new evidence takes the kept one's place.
 func TestAUsersCommentHasAKeptCheckRunAgain(t *testing.T) {
+	t.Parallel()
 	f, task, then, now := changedSinceEvidence(t, evidenceOn)
 	f.set(t, task, "auto_review", "no")
 	f.judging(map[string]string{"It pages.": skipped, "It sorts.": skipped, "User check: it looks right.": skipped})

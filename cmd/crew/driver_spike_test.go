@@ -32,6 +32,7 @@ func conclusionsOf(t *testing.T, task Task) (conclusions []string) {
 // A spike's conclusion goes on record with the move to the step where its report
 // waits, which names its reader, and the lead hears that it's handed over.
 func TestDriverTakesASpikesConclusion(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		spike  func(t *testing.T, f testCrew) Task
 		reader string
@@ -91,6 +92,7 @@ func TestCheckConcluded(t *testing.T) {
 
 // A conclusion that fails its check isn't recorded, and the call runs again.
 func TestDriverRefusesASpikesReturn(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.spikeAt(t)
 	f.wantRefused(t, task, worker.Trying{}, agenttest.Returns(`{"result":{"conclusion":" \n"}}`), "it gives no conclusion (conclusion)")
@@ -102,8 +104,8 @@ func TestDriverRefusesASpikesReturn(t *testing.T) {
 // crew sets a spike's call no limit. One that started hours ago, and works on in
 // the background after its turn, goes on until it returns for the last time.
 func TestDriverLetsASpikesCallRunPastItsTimeBox(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.spikeAt(t)
 	if err := task.AppendToSection("## Plan", "Page through the API. Time box: one hour."); err != nil {
 		t.Fatal(err)

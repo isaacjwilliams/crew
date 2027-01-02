@@ -28,15 +28,15 @@ type watchedAgent struct {
 	*agenttest.Fake
 	t         *testing.T
 	started   []agent.Spec
-	starting  func(agent.Spec) error // before each call starts; its error is Start's
-	during    func()                 // once, while a call runs, before a read
-	exited    chan struct{}          // closed once the newest call has exited
-	call      agent.Call             // the newest call
-	readAs    agent.Spec             // what the newest read was given
-	reads     atomic.Int64           // how many reads there have been
-	readErr   error                  // why crew can't read any call
-	exit      func(error) error      // what each call's Wait gives, from what the fake's gave
-	interrupt func() error           // in place of each call's Interrupt
+	starting  func(agent.Spec) error     // before each call starts; its error is Start's
+	during    func()                     // once, while a call runs, before a read
+	exited    chan struct{}              // closed once the newest call has exited
+	call      agent.Call                 // the newest call
+	readAs    atomic.Pointer[agent.Spec] // what the newest read was given
+	reads     atomic.Int64               // how many reads there have been
+	readErr   error                      // why crew can't read any call
+	exit      func(error) error          // what each call's Wait gives, from what the fake's gave
+	interrupt func() error               // in place of each call's Interrupt
 	running   bool
 	left      bool // the newest call's driver died while it ran (leavesNextCall)
 	sent      int  // how many messages crew has sent into the newest call
@@ -86,7 +86,7 @@ func (a *watchedAgent) Read(spec agent.Spec, offset int64) ([]agent.Event, int64
 		a.during = nil
 		during()
 	}
-	a.readAs = spec
+	a.readAs.Store(&spec)
 	a.reads.Add(1)
 	events, next, err := a.Fake.Read(spec, offset)
 	if a.readErr != nil {
@@ -228,6 +228,7 @@ const (
 // One start takes the task through three steps, to a question, and a second
 // finds it waiting.
 func TestDriverRunsATaskUntilItWaits(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "risk: high") // so security-reviewing makes its call
 	from, _ := git(f.Home, "rev-parse", "HEAD")
@@ -270,6 +271,7 @@ func TestDriverRunsATaskUntilItWaits(t *testing.T) {
 // A question a call returns is asked as crew ask would ask it, and the task
 // waits on it. Who it's for in each case is TestAskedOnWorksOutWhoAsksAndWhoItWaitsOn's.
 func TestDriverAsksACallsQuestion(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	_, task := f.goalTask(t)
 	f.enter(t, task, worker.Observing{})
@@ -302,6 +304,7 @@ func TestDriverAsksACallsQuestion(t *testing.T) {
 
 // Each call is on record, committed, before it starts, as its step asks.
 func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
@@ -359,6 +362,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 // The fake agent's Cold is Claude Code's rule: idle over an hour with a context
 // of 100,000 tokens or more.
 func TestDriverChoosesEachCallsSession(t *testing.T) {
+	t.Parallel()
 	const worked, large, small = "the-worker-session", 150_000, 2_000
 	type past struct {
 		call    Called
@@ -493,7 +497,7 @@ func hold(t *testing.T, a *agenttest.Fake, session string) {
 // refused, cut short, or ask, each in turn: each later one resumes the session,
 // told only why crew refused the one before, or all of it after one cut short.
 func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
-	nothingLeftRunning(t)
+	t.Parallel()
 	first := len(testPrompt(worker.AddressingObserver{}.Name()))
 	refused := len(refusalTold(noResult))
 	again := len(told(worker.AddressingObserver{}, refusalTold(noResult), cutShortTold))
@@ -557,6 +561,7 @@ func TestDriverRecordsWhatEachCallSpent(t *testing.T) {
 // A fresh worker session counts none of the session it replaced: nothing of
 // that is taken off what its first call spent.
 func TestDriverTakesNothingOfAReplacedSessionOffItsSuccessor(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.AddressingObserver{}, "risk: high", "model: opus", "effort: high") // high, so security-reviewing makes its call
 	a := watched(t, agenttest.Returns(addressed), agenttest.Returns(asks), agenttest.Returns(asks))
@@ -609,6 +614,7 @@ func sameSpends(got, want []map[string]agent.Spend) bool {
 // A move is made from the last of a call's returns, and the next call waits for
 // that call to exit, which watchedAgent checks.
 func TestDriverMovesFromACallsLastReturn(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	done := make(chan struct{})
@@ -628,6 +634,7 @@ func TestDriverMovesFromACallsLastReturn(t *testing.T) {
 
 // Which returns are malformed is ParseReturn's to say, and its tests'.
 func TestDriverRefusesAReturn(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
 		why     string
@@ -655,7 +662,6 @@ func (f testCrew) wantRefused(t *testing.T, task Task, step worker.Step, outcome
 	t.Helper()
 	from, _ := git(f.Home, "rev-parse", "HEAD")
 	before := len(recordsAfter(t, task, 0))
-	nothingLeftRunning(t)
 	a := watched(t, outcome)
 	a.starting = onlyOneStarts(a)
 	f.driveWith(task, a)
@@ -692,9 +698,8 @@ func splitNaming(commits ...string) string {
 
 // uncheckedSplits has the driver take any split plan, asking nothing, so a test
 // sees only what it does with every return that names commits.
-func uncheckedSplits(t *testing.T) {
-	t.Helper()
-	swapReading(t, func(s worker.ProposingSplit) reading {
+func (f testCrew) uncheckedSplits() {
+	swapReading(f, func(s worker.ProposingSplit) reading {
 		return readAs(func(r worker.SplitPlan) stepMove { return stepMove{"Proposed", s.Proposed(r, "unasked")} })
 	})
 }
@@ -728,6 +733,7 @@ func cutOff(wt gitRepo) {
 // names only commits that branch holds. Each case readies the worktree, and
 // gives the call's return and the reasons crew refuses it for.
 func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
+	t.Parallel()
 	const dirty = "the worktree has uncommitted changes"
 	const namesHEAD = `it names "HEAD" as a commit, which isn't a full SHA`
 	const notOnBranch = "the worktree isn't on the task's branch, " + testBranch
@@ -788,8 +794,8 @@ func TestDriverRefusesWorkItCouldLoseOrCantFind(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
+			f.uncheckedSplits()
 			task := f.taskAt(t, c.step)
 			ret, why := c.ready(gitRepo{t, task.Worktree()})
 			f.wantRefused(t, task, c.step, agenttest.Returns(ret), strings.Join(why, "\n"))
@@ -829,6 +835,7 @@ func TestDriverStartsNoFreshWorkerCallWhenItCantTellWhatItPicksUp(t *testing.T) 
 // uncommitted. git can read the worktree until the call runs: crew starts no
 // fresh worker call in one it can't read.
 func TestDriverRefusesAReturnFromAWorktreeItCantCheck(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.ProposingSplit{})
 	wt := gitRepo{t, task.Worktree()}
@@ -858,13 +865,14 @@ func breakIndex(wt gitRepo) {
 // commits only the branch here holds makes its move, even with origin out of
 // reach.
 func TestDriverTakesWorkOriginLacks(t *testing.T) {
+	t.Parallel()
 	for name, ready := range map[string]func(gitRepo){
 		"origin lacks its commits": func(gitRepo) {},
 		"origin out of reach":      cutOff,
 	} {
 		t.Run(name, func(t *testing.T) {
-			uncheckedSplits(t)
 			f := newTestCrew(t, "git")
+			f.uncheckedSplits()
 			task := f.taskAt(t, worker.ProposingSplit{})
 			wt := gitRepo{t, task.Worktree()}
 			unpushed := wt.commit("unpushed")
@@ -905,6 +913,7 @@ func TestDriverRecordsTheHeadOnceAllACallStartedHasEnded(t *testing.T) {
 // TestAReadingSaysHowACallEnded's; here, each ending as the driver records and
 // says it.
 func TestDriverStopsWhenACallIsLimited(t *testing.T) {
+	t.Parallel()
 	until := time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		outcome agenttest.Outcome
@@ -920,7 +929,6 @@ func TestDriverStopsWhenACallIsLimited(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			task := f.taskAt(t, worker.Observing{})
 			a := watched(t, c.outcome)
 			a.exit = c.exit
@@ -1029,12 +1037,20 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 	}
 }
 
-// nothingLeftRunning has the driver find nothing running in a call's group,
-// with no systemd to ask.
-func nothingLeftRunning(t *testing.T) {
-	ends, running := endCallGroup, callGroupRunning
+// nothingLeftRunning has every driver find nothing running in a call's group, with no
+// systemd to ask. TestMain calls it, so that's what a test's driver finds unless the
+// test sets something else (restoreGroupCalls, allowGroups).
+func nothingLeftRunning() {
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
 	callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil }
+}
+
+// restoreGroupCalls puts endCallGroup and callGroupRunning back once t ends, so t can
+// set them.
+func restoreGroupCalls(t *testing.T) {
+	t.Helper()
+	notParallel(t)
+	ends, running := endCallGroup, callGroupRunning
 	t.Cleanup(func() { endCallGroup, callGroupRunning = ends, running })
 }
 
@@ -1086,15 +1102,14 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 	}
 }
 
-// allowGroups lets a test with a testCrew, whose PATH holds git alone, run real
-// groups, and the fake agent's commands in them. It skips the test where they
-// can't run.
+// allowGroups lets a test, whose PATH holds git alone, run real groups, and the
+// fake agent's commands in them. It skips the test where they can't run.
 func allowGroups(t *testing.T) {
 	t.Helper()
-	t.Setenv("PATH", goTestPath)
 	requireGroups(t)
 	onlyOnPath(t, append([]string{"git", "sh", "perl", "sleep"}, groupTools...)...)
-	endCallGroup, callGroupRunning = proc.Group.End, proc.Group.Running // testCrewIn puts them back
+	restoreGroupCalls(t)
+	endCallGroup, callGroupRunning = proc.Group.End, proc.Group.Running
 }
 
 // A call's end stays off the record while crew can't be sure nothing it
@@ -1160,6 +1175,7 @@ func onlyStarted(t *testing.T, task Task) string {
 // A call crew can't read keeps its task's driver until it exits, and has no
 // end on record, so crew learns how it ended from its output.
 func TestDriverWaitsForACallItCantRead(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	working := make(chan struct{})
@@ -1218,6 +1234,7 @@ var driverWriteFailures = map[string]func(*testing.T, testCrew, Task) (why strin
 
 // failWrite has the nth ledger write to path fail, with "the write didn't land".
 func failWrite(t *testing.T, path string, n int) {
+	notParallel(t)
 	t.Cleanup(func() { rename = os.Rename })
 	writes := 0
 	rename = func(old, new string) error {
@@ -1351,10 +1368,10 @@ func TestDriverCarriesOnWhenItCantPutTheRecordsBack(t *testing.T) {
 
 // The driver records no move its step doesn't have, though another step does.
 func TestDriverRefusesAnotherStepsMove(t *testing.T) {
-	swapReading(t, func(worker.Observing) reading {
+	f := newTestCrew(t, "git")
+	swapReading(f, func(worker.Observing) reading {
 		return readAs(func(worker.Observed) stepMove { return stepMove{"Clean", worker.HandingOver{}} })
 	})
-	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	err := f.driveWith(task, watched(t, agenttest.Returns(foundNone)))
 	if want := `couldn't record the move from observing: step observing has no move named "Clean"`; err == nil || !strings.HasSuffix(err.Error(), want) {
@@ -1394,7 +1411,7 @@ func TestDriverListsAQuestionUnderItsMovesLock(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
-	var moved, listed *os.File
+	var moved, listed *heldLock
 	a.during = func() {
 		t.Cleanup(func() { rename = os.Rename })
 		rename = func(old, new string) error {
@@ -1461,6 +1478,7 @@ func TestDriverPutsBackRecordsGitDoesntTrack(t *testing.T) {
 // crew status holds the driver's lock for a moment to see whether a driver runs. A
 // driver that starts then waits for it, rather than leave the task to the next tick.
 func TestDriverStartsWhileCrewLooksForOne(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	look, err := f.driverLock(task)
@@ -1475,6 +1493,7 @@ func TestDriverStartsWhileCrewLooksForOne(t *testing.T) {
 }
 
 func TestOneDriverRunsATask(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
@@ -1495,6 +1514,7 @@ func TestOneDriverRunsATask(t *testing.T) {
 }
 
 func TestLedgerIsFreeWhileACallRuns(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t, agenttest.Returns(asks))
@@ -1523,8 +1543,9 @@ func TestReadingOfASecurityReview(t *testing.T) {
 }
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
-	swapReading(t, func(worker.Observing) reading { return nil })
+	t.Parallel()
 	f := newTestCrew(t, "git")
+	swapReading(f, func(worker.Observing) reading { return nil })
 	task := f.taskAt(t, worker.Observing{})
 	a := watched(t)
 	err := f.driveWith(task, a)

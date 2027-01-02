@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -32,8 +33,9 @@ import (
 // testCrew is a home that runs the crew, with a git repo of its own, and
 // project p cloned at repo: its origin is a bare repo holding main and the
 // task's branch, agent/task, and its worktrees go under work. Fakes stand in
-// for claude, gh and wt, and PATH holds git alone, so a command crew runs
-// without the fakes fails the test.
+// for claude, gh and wt. PATH holds git alone (cutOffFromTheMachine), so a
+// command crew runs without the fakes fails the test. A testCrew sets nothing
+// that other tests share, so a test that has one can run in parallel.
 type testCrew struct {
 	*Crew
 	origin, repo, work string
@@ -54,30 +56,22 @@ func newTestCrew(t *testing.T, tool string) testCrew {
 // newTestCrewIn makes a testCrew's home, repos and worktrees under dir.
 func newTestCrewIn(t *testing.T, dir, tool string) testCrew {
 	t.Helper()
-	f := testCrewIn(t, dir)
-	copyStartingFiles(t, f, tool)
-	f.readSettings(t)
-	return f
+	return testCrewFrom(t, startingCrew(t, tool), dir)
 }
 
-// testCrewIn is the testCrew whose files are under dir, or will be, with fakes
-// and an environment of its own.
-func testCrewIn(t *testing.T, dir string) testCrew {
+// testCrewFrom is the testCrew that starts with a copy of files in dir, and with
+// fakes of its own.
+func testCrewFrom(t *testing.T, files startingFiles, dir string) testCrew {
 	t.Helper()
-	onlyOnPath(t, "git")
-	nothingLeftRunning(t) // git alone can't say what a call left
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("CREW_TEST_DIR", dir)
-	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
-		t.Setenv(k, "t")
-	}
-	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
-		t.Setenv(k, "t@t")
+	files.copyTo(t, dir)
+	home := filepath.Join(dir, "home")
+	settings, err := sharedSettings(home)
+	if err != nil {
+		t.Fatal(err)
 	}
 	fakes := newFakes(t)
 	return testCrew{
-		Crew:   &Crew{Home: filepath.Join(dir, "home"), Host: "here", tools: tools{toolset: fakes}},
+		Crew:   &Crew{Home: home, Host: "here", Settings: settings, tools: tools{toolset: fakes}},
 		origin: filepath.Join(dir, "origin"),
 		repo:   filepath.Join(dir, "repo"),
 		work:   filepath.Join(dir, "work"),
@@ -85,46 +79,78 @@ func testCrewIn(t *testing.T, dir string) testCrew {
 	}
 }
 
-func (f testCrew) readSettings(t *testing.T) {
-	t.Helper()
-	var err error
-	if f.Settings, err = sharedSettings(f.Home); err != nil {
-		t.Fatal(err)
-	}
+// startingFiles is files made once, in dir, that many tests start with a copy of.
+type startingFiles struct {
+	dir       string
+	toRewrite []string // those that hold dir's path, relative to it: a copy names its own
 }
 
-// startingFiles holds the home, origin and the clone of it that every testCrew
-// starts with, in a directory for each worktree tool, made by the first test
-// that needs them. TestMain removes them.
-var startingFiles = map[string]string{}
-
-// copyStartingFiles copies the startingFiles for tool to f's own. Making them
-// takes a dozen git processes, and starting processes is what's slow on a Mac.
-func copyStartingFiles(t *testing.T, f testCrew, tool string) {
+// startingFilesIn is the startingFiles that were made in dir.
+func startingFilesIn(t *testing.T, dir string) startingFiles {
 	t.Helper()
-	if startingFiles[tool] == "" {
-		startingFiles[tool] = makeStartingFiles(t, tool)
-	}
-	from, to := startingFiles[tool], filepath.Dir(f.Home)
-	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
-		t.Fatal(err)
-	}
-	// The clone names its origin by path.
-	config := filepath.Join(f.repo, ".git", "config")
-	b, err := os.ReadFile(config)
+	s := startingFiles{dir: dir}
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if bytes.Contains(b, []byte(dir)) {
+			s.toRewrite = append(s.toRewrite, strings.TrimPrefix(path, dir))
+		}
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config, bytes.ReplaceAll(b, []byte(from), []byte(to)), 0o644); err != nil {
+	return s
+}
+
+// copyTo copies the files to a test's own directory, to. They name each other by
+// their full paths, so the copies name to.
+func (s startingFiles) copyTo(t *testing.T, to string) {
+	t.Helper()
+	if err := os.CopyFS(to, os.DirFS(s.dir)); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range s.toRewrite {
+		path := filepath.Join(to, name)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, bytes.ReplaceAll(b, []byte(s.dir), []byte(to)), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// makeStartingFiles makes the startingFiles for tool, and returns the directory
-// they're in.
-func makeStartingFiles(t *testing.T, tool string) string {
+// startingCrews holds what every testCrew starts with, for each worktree tool,
+// made by the first test that needs it.
+var startingCrews = struct {
+	sync.Mutex
+	files map[string]startingFiles
+}{files: map[string]startingFiles{}}
+
+// startingCrew is the home, origin and the clone of it that a testCrew whose
+// worktrees tool makes starts with. Making them takes a dozen git processes, and
+// starting processes is what's slow on a Mac.
+func startingCrew(t *testing.T, tool string) startingFiles {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "crew-starting-files")
+	startingCrews.Lock()
+	defer startingCrews.Unlock()
+	files, made := startingCrews.files[tool]
+	if !made {
+		files = startingFilesIn(t, makeStartingCrew(t, tool))
+		startingCrews.files[tool] = files
+	}
+	return files
+}
+
+// makeStartingCrew makes startingCrew's files for tool, and returns the directory
+// they're in.
+func makeStartingCrew(t *testing.T, tool string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(sharedDir, "starting-crew")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,35 +162,66 @@ func makeStartingFiles(t *testing.T, tool string) string {
 	writeFile(t, c, string(defaults), "config", "defaults.env")
 	writeFile(t, c, "{}\n", "config", "worker-settings.json")
 	writeFile(t, c, "here\n", "host")
-	// testCrewIn sets CREW_TEST_DIR to each test's own directory.
-	writeFile(t, c, "REPO=$CREW_TEST_DIR/repo\nWORK_ROOT=$CREW_TEST_DIR/work\nDEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
+	// Each copy's paths are its own, so they're in a file the ledger doesn't commit.
+	writeFile(t, c, "projects/*/local.env\n", ".gitignore")
+	writeFile(t, c, "DEFAULT_BRANCH=main\nWORKTREE_TOOL="+tool+"\n", "projects", "p", "project.env")
 	// With no template there are no sample hooks to copy.
 	runIn(t, c.Home, "git", "init", "-q", "--template=")
 	runIn(t, c.Home, "git", "add", "-A")
 	runIn(t, c.Home, "git", "commit", "-qm", "home")
 
-	origin, repo := filepath.Join(dir, "origin"), filepath.Join(dir, "repo")
+	origin, repo, work := filepath.Join(dir, "origin"), filepath.Join(dir, "repo"), filepath.Join(dir, "work")
+	writeFile(t, c, "REPO="+repo+"\nWORK_ROOT="+work+"\n", "projects", "p", "local.env")
 	runIn(t, dir, "git", "init", "-q", "--bare", "-b", "main", "--template=", origin)
 	runIn(t, dir, "git", "clone", "-q", "--template=", origin, repo)
 	g := gitRepo{t, repo}
 	g.git("commit", "-q", "--allow-empty", "-m", "init")
 	g.git("push", "-q", "origin", "HEAD:main", "HEAD:"+testBranch)
 	g.git("fetch", "-q", "origin")
-	if err := os.Mkdir(filepath.Join(dir, "work"), 0o755); err != nil {
+	if err := os.Mkdir(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
 
-// goTestPath is the PATH go test ran with.
-var goTestPath = os.Getenv("PATH")
+// notParallel fails t if it runs in parallel, now or later. A helper that swaps
+// something the whole process shares, a package variable or its output, calls it.
+// Go itself refuses t.Setenv in a parallel test, and this sets a variable that
+// nothing reads.
+func notParallel(t *testing.T) {
+	t.Helper()
+	t.Setenv("CREW_TEST_NOT_PARALLEL", "1")
+}
+
+// goTestPath, goTestHome and goTestClaudeDir are the PATH, HOME and CLAUDE_CONFIG_DIR
+// go test ran with, before TestMain set the tests' own.
+var goTestPath, goTestHome, goTestClaudeDir = os.Getenv("PATH"), os.Getenv("HOME"), os.Getenv("CLAUDE_CONFIG_DIR")
+
+// allOnPath gives t every command that go test itself could find, for a test
+// that runs real ones besides git.
+func allOnPath(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", goTestPath)
+}
+
+// onTheMachine gives t the tools, home and Claude Code account that go test ran
+// with, for a recording of real Claude Code.
+func onTheMachine(t *testing.T) {
+	t.Helper()
+	allOnPath(t)
+	t.Setenv("HOME", goTestHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", goTestClaudeDir)
+	if goTestClaudeDir == "" {
+		os.Unsetenv("CLAUDE_CONFIG_DIR") // t.Setenv puts it back once t ends
+	}
+}
 
 // onlyOnPath leaves cmds the only commands on PATH, so crew finds no claude,
 // gh or wt but the fakes. It finds them on the PATH go test ran with, so a
 // test may keep more commands than a helper it calls did.
 func onlyOnPath(t *testing.T, cmds ...string) {
 	t.Helper()
-	t.Setenv("PATH", goTestPath)
+	allOnPath(t)
 	bin := t.TempDir()
 	for _, cmd := range cmds {
 		path, err := exec.LookPath(cmd)
@@ -176,6 +233,14 @@ func onlyOnPath(t *testing.T, cmds ...string) {
 		}
 	}
 	t.Setenv("PATH", bin)
+}
+
+// ownHome gives t a HOME and a directory of Claude Code's of its own, which it
+// can write in: those every other test shares stay empty.
+func ownHome(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 }
 
 // callLog is the command lines run in a test, by crew or by the test itself:
@@ -316,10 +381,11 @@ func (f testCrew) whileRuns(args []string, do func()) {
 	})
 }
 
-// fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools
-// that read the service that runs crew tick and turn crew's services off: the toolset a test gives
-// crew's tools. crew reads GitHub from several goroutines at once
-// (readPRs), so each command is answered under a lock.
+// fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools that
+// run crew's services: the toolset a test gives crew's tools. It answers what
+// reads the services and turns them off, and refuses what starts, turns on or
+// reloads one. crew reads GitHub from several goroutines at once (readPRs), so each
+// command is answered under a lock.
 type fakes struct {
 	mu       sync.Mutex
 	claude   fakeClaude
@@ -460,12 +526,14 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
-// fakedTools are the tools the fakes stand in for, those that read and turn off
-// crew's services among them (fakeServices). Every other tool is the real one, even in
-// tests: need looks it up for real, and run runs it for real, so crew doctor
-// reads the installed git's version. start answers only what crew starts and
-// watches, codex exec and the agent's claude -p: any other command is a miss.
-var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl"}
+// fakedTools are the tools the fakes stand in for, those that run crew's
+// services among them (fakeServices). /bin/sh, which reloads a service on a
+// Mac, is here only to be refused: no fake answers it, so it's a miss and
+// never runs. Every other tool is the real one, even in tests: need looks it
+// up for real, and run runs it for real, so crew doctor reads the installed
+// git's version. start answers only what crew starts and watches, codex exec
+// and the agent's claude -p: any other command is a miss.
+var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl", "/bin/sh"}
 
 func (f *fakes) need(tool string) error {
 	if !slices.Contains(fakedTools, tool) {
@@ -525,8 +593,8 @@ func (f *fakes) run(cmd *exec.Cmd, l limit) error {
 	return err
 }
 
-// runAtTerminal answers cmd as run does, with no limit.
-func (f *fakes) runAtTerminal(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
+// runUnwatched answers cmd as run does, with no limit.
+func (f *fakes) runUnwatched(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
 
 // execClaude answers cmd as run does, with no limit, and crew carries on.
 func (f *fakes) execClaude(cmd *exec.Cmd) error { return f.run(cmd, limit{}) }
@@ -1697,6 +1765,7 @@ func (f testCrew) lastPrompt(t *testing.T) string {
 // function it returns is called, which gives back what was written to either.
 func watchTerminal(t *testing.T) func() string {
 	t.Helper()
+	notParallel(t)
 	stdout, stderr := os.Stdout, os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {

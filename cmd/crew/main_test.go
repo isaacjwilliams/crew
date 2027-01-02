@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +22,11 @@ import (
 // A commit can start git's maintenance (maintenance.auto, gc.auto) or a hook
 // (core.hooksPath). It keeps writing inside .git while Go removes the test's
 // temp dir, which fails the test. The settings reach every git process the tests
-// start, including crew's own ledger commits.
+// start, including crew's own ledger commits. They don't reach the git that
+// takes a push in a local origin, because git clears them for it: that one reads
+// cutOffFromTheMachine's settings file. TestMain also gives every test one
+// environment, cut off from the machine, so that no test has to set its own and
+// they can run in parallel.
 func TestMain(m *testing.M) {
 	// A stand-in runs under a tool's own arguments, which runAsStep would take
 	// for a step's.
@@ -64,12 +69,55 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
 	testrun.Start()
-	code := m.Run()
-	for _, dir := range startingFiles {
-		os.RemoveAll(dir)
+	nothingLeftRunning()
+	if err := cutOffFromTheMachine(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-	os.RemoveAll(startingStack.dir)
+	code := m.Run()
+	os.RemoveAll(sharedDir)
 	os.Exit(code)
+}
+
+// sharedDir holds what the tests share: their PATH and HOME, and the files that
+// each copies to start with. TestMain removes it.
+var sharedDir string
+
+// cutOffFromTheMachine makes sharedDir, and has every test run with git alone on
+// PATH, an empty HOME and Claude Code directory that none can write in, and
+// nothing that a crew session, or git's settings elsewhere, would give it. Git
+// reads a file in sharedDir as the system's settings: it stops a push from starting
+// maintenance in the origin.
+func cutOffFromTheMachine() error {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return err
+	}
+	if sharedDir, err = os.MkdirTemp("", "crew-tests"); err != nil {
+		return err
+	}
+	bin, home, claude := filepath.Join(sharedDir, "bin"), filepath.Join(sharedDir, "home"), filepath.Join(sharedDir, "claude")
+	gitSettings := filepath.Join(sharedDir, "gitconfig")
+	if err := errors.Join(os.Mkdir(bin, 0o755), os.Symlink(git, filepath.Join(bin, "git")), os.Mkdir(home, 0o555), os.Mkdir(claude, 0o555),
+		os.WriteFile(gitSettings, []byte("[receive]\n\tautogc = false\n"), 0o644)); err != nil {
+		return err
+	}
+	for _, e := range os.Environ() {
+		name, _, _ := strings.Cut(e, "=")
+		if strings.HasPrefix(name, "CREW_") && !strings.HasPrefix(name, "CREW_TEST_") {
+			os.Unsetenv(name)
+		}
+	}
+	for _, name := range []string{"CLAUDE_PROJECT_DIR", "CLAUDE_JOB_DIR", "XDG_CONFIG_HOME"} {
+		os.Unsetenv(name)
+	}
+	for name, value := range map[string]string{
+		"PATH": bin, "HOME": home, "CLAUDE_CONFIG_DIR": claude, "GIT_CONFIG_SYSTEM": gitSettings,
+		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+	} {
+		os.Setenv(name, value)
+	}
+	return nil
 }
 
 // standIn is what this binary does in place of a claude, gh or wt that never
@@ -176,6 +224,70 @@ func recordSteps(t *testing.T) func() []string {
 			return nil
 		}
 		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+}
+
+// A test on the fakes finds none of the tools they stand in for, a home and a Claude
+// Code directory with nothing of the user's in them, and nothing that says which home or
+// project crew is run for.
+func TestATestOnTheFakesIsCutOffFromTheMachine(t *testing.T) {
+	newTestCrew(t, "git")
+	for _, tool := range fakedTools {
+		if filepath.IsAbs(tool) {
+			continue // crew runs it by its path, so PATH can't hide it
+		}
+		if path, err := exec.LookPath(tool); err == nil {
+			t.Errorf("%s is on PATH, at %s", tool, path)
+		}
+	}
+	for _, name := range []string{"HOME", "CLAUDE_CONFIG_DIR"} {
+		files, err := os.ReadDir(os.Getenv(name))
+		if err != nil || len(files) > 0 {
+			t.Errorf("%s holds %v (%v), want an empty directory", name, files, err)
+		}
+	}
+	for _, name := range callersOwn {
+		if value, set := os.LookupEnv(name); set {
+			t.Errorf("%s is %q, want it unset", name, value)
+		}
+	}
+}
+
+// A push starts no maintenance in the origin: it would go on in the background while
+// a test copies the origin, or while Go removes it.
+func TestAPushStartsNoMaintenanceInTheOrigin(t *testing.T) {
+	c := newTestCrew(t, "git")
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	push := exec.Command("git", "push", "-q", "origin", "origin/main:refs/heads/new")
+	push.Dir = c.repo
+	push.Env = append(os.Environ(), "GIT_TRACE2_EVENT="+trace)
+	if out, err := push.CombinedOutput(); err != nil {
+		t.Fatalf("git push: %v\n%s", err, out)
+	}
+	ran, err := os.ReadFile(trace)
+	if err != nil || !bytes.Contains(ran, []byte("receive-pack")) || bytes.Contains(ran, []byte(`"maintenance"`)) {
+		t.Errorf("want the push traced in the origin, with no maintenance; err %v, and git ran:\n%s", err, ran)
+	}
+}
+
+// callersOwn are variables that a crew session, or its user, may have set where the
+// tests are run.
+var callersOwn = []string{"CREW_HOME", "CREW_PROJECT", "CLAUDE_PROJECT_DIR", "CLAUDE_JOB_DIR", "XDG_CONFIG_HOME"}
+
+// The tests are as cut off wherever they're run: here with every faked tool on PATH, a
+// home with files in it, and all of callersOwn set.
+func TestTheTestsAreCutOffFromWhereTheyAreRun(t *testing.T) {
+	dir := t.TempDir()
+	for _, tool := range fakedTools {
+		writeScript(t, filepath.Join(dir, filepath.Base(tool)), "")
+	}
+	run := exec.Command(os.Args[0], "-test.run=^TestATestOnTheFakesIsCutOffFromTheMachine$", "-test.v")
+	run.Env = append(os.Environ(), "PATH="+dir+":"+goTestPath, "HOME="+dir, "CLAUDE_CONFIG_DIR="+dir)
+	for _, name := range callersOwn {
+		run.Env = append(run.Env, name+"="+dir)
+	}
+	if out, err := run.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS") {
+		t.Errorf("run from there, the test that checks it ended with %v:\n%s", err, out)
 	}
 }
 

@@ -51,6 +51,7 @@ func TestTheJudgeOnlyReadsWhatItsGiven(t *testing.T) {
 
 // Only a decision with its reason counts as a judgement.
 func TestAJudgementNeedsItsReason(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ says, want string }{
 		"no reason": {judgement("SKIP", "placeholder"), `the judge gave no reason, only "placeholder"`},
 		"no answer": {turnEnds("I can't tell."), agent.ErrNoResult.Error()},

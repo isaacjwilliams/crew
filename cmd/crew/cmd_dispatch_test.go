@@ -526,6 +526,7 @@ func TestTheNextDispatchCountsTheCallOfTheOneBefore(t *testing.T) {
 // Dispatch doesn't wait for the call of a driver that has exited, and says when it
 // gives up on one that takes too long.
 func TestDispatchGivesUpOnAFirstCallThatDoesntStart(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Implementing{})
 	gone := make(chan struct{})

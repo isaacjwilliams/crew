@@ -36,11 +36,25 @@ import (
 
 var errLocked = errors.New("locked")
 
+// heldLock is a lock flock took, held until Close.
+type heldLock struct{ file *os.File }
+
+// Close lets go of the lock.
+func (l *heldLock) Close() error { return unlockAndClose(l.file) }
+
+// unlockAndClose lets go of any lock f holds, and closes it. Closing it alone
+// wouldn't let go: a process another goroutine is starting has a copy of f until it
+// execs, and the lock lasts as long as any copy.
+func unlockAndClose(f *os.File) error {
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return f.Close()
+}
+
 // flock opens path and takes an exclusive lock on it, trying for up to wait (or
 // once, when wait is 0) with sleep between tries. It returns errLocked when
 // another process holds it. It adds up the time it slept rather than reading
 // the clock, so a test's sleep that only counts the wait counts all of it.
-func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File, error) {
+func flock(path string, wait time.Duration, sleep func(time.Duration)) (*heldLock, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
@@ -49,7 +63,7 @@ func flock(path string, wait time.Duration, sleep func(time.Duration)) (*os.File
 	for waited := time.Duration(0); ; waited += step {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return f, nil
+			return &heldLock{f}, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || waited >= wait {
 			f.Close()
@@ -72,7 +86,7 @@ func flocked(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer f.Close()
+	defer unlockAndClose(f)
 	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return true, nil

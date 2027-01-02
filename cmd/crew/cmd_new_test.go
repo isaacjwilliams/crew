@@ -292,6 +292,7 @@ func handOverReady(t *testing.T) (testCrew, Task) {
 // While the evidence repo lacks a file crew published, crew hand-over leaves the PR and the
 // task as they are. The next one, once the repo is back, sends it and hands over.
 func TestHandOverWaitsForTheEvidenceRepo(t *testing.T) {
+	t.Parallel()
 	f, task := handOverReady(t)
 	remote, clone := f.evidenceRepo(t)
 	f.setting(t, "EVIDENCE_REPO="+remote)
@@ -339,6 +340,7 @@ func TestNoCrewCommandWaitsOnTheHandOversPRBody(t *testing.T) {
 // whose PR or body changed since crew wrote it, which the next hand-over writes
 // again.
 func TestHandOverChecksAgainOnceThePRBodyIsWritten(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name      string
 		meanwhile func(t *testing.T, f testCrew, task Task)

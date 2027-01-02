@@ -98,6 +98,7 @@ func TestDismissDeliversASpikeWhoseReportWaits(t *testing.T) {
 // A spike's goal lead is sent its report while it waits, with the line a done
 // spike's gets, and isn't sent it again once it's dismissed.
 func TestGoalFollowupSendsAReportThatWaitsOnce(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	g, spike := f.goalTask(t)
 	f.set(t, spike, "kind", "spike")

@@ -9,6 +9,7 @@ import (
 // A fresh worker call is told of the task's own work, committed or not. A
 // branch that holds only its parent's commits has none.
 func TestAFreshWorkerCallIsToldOfTheTasksOwnWork(t *testing.T) {
+	t.Parallel()
 	commit := func(wt gitRepo) { wt.commit("paging") }
 	leave := func(wt gitRepo) { wt.write("left.txt", "") }
 	for name, c := range map[string]struct {
@@ -68,6 +69,7 @@ func (f testCrew) freshCallsPrompt(t *testing.T, task Task, step worker.Caller, 
 // Only a fresh call in the worker's session is told what it picks up. The
 // session of a warm one holds it, and a side call works apart from the task's.
 func TestOnlyAFreshWorkerCallPicksUpTheWork(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	step := worker.AddressingObserver{}
 	task := f.taskAt(t, step)

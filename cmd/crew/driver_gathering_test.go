@@ -82,6 +82,7 @@ func recorded(evidence []worker.Evidence) (records []CriterionEvidence) {
 // showed, on the branch's own work as it is now. crew refuses one that doesn't,
 // with every reason.
 func TestCheckGathered(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		returns func(wt gitRepo, good []worker.Evidence) []worker.Evidence
 		whys    []string // OLD and BASE stand for the commits before the branch's head and its base
@@ -154,6 +155,7 @@ func TestCheckGatheredRefusesABriefWithNoCriteria(t *testing.T) {
 // A return crew refuses (TestCheckGathered has the reasons) records none of its
 // evidence, and the next call is told why. What that one returns is recorded.
 func TestRefusedEvidence(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	head := wt.git("rev-parse", "HEAD")
 	before := len(recordsAfter(t, task, 0))
@@ -187,6 +189,7 @@ func (g gitRepo) mergeNewBase() {
 // decides the move: any that failed to be fixed, and all held to what's next. A
 // user check that wasn't run counts as held.
 func TestEvidenceDecidesTheMove(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		readies func(t *testing.T, f testCrew, task Task)
 		returns func([]worker.Evidence) []worker.Evidence
@@ -246,6 +249,7 @@ func TestEvidenceDecidesTheMove(t *testing.T) {
 // however it ends. The evidence is gathered again on the new work, which then
 // gets a review.
 func TestACommitWhileGatheringIsGatheredAgainAndReviewed(t *testing.T) {
+	t.Parallel()
 	for name, outcome := range map[string]func(result string) agenttest.Outcome{
 		"and returns evidence": agenttest.Returns,
 		"and dies":             func(string) agenttest.Outcome { return agenttest.Exits() },
@@ -279,6 +283,7 @@ func TestACommitWhileGatheringIsGatheredAgainAndReviewed(t *testing.T) {
 // as having committed when origin's branch isn't where that call started,
 // wherever the branch here was, and when crew can't bring the two level.
 func TestAGatheringCallOnAnotherHostIsJudgedByOriginsBranch(t *testing.T) {
+	t.Parallel()
 	const pushed = "refs/remotes/origin/" + testBranch
 	for name, c := range map[string]struct {
 		behind  bool   // origin has a commit the branch here lacks
@@ -330,6 +335,7 @@ func TestAGatheringCallOnAnotherHostIsJudgedByOriginsBranch(t *testing.T) {
 // Calls that keep committing run out of tries like any others that crew
 // refuses, and the step is entered again once.
 func TestCallsThatKeepCommittingRunOutOfTries(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	turn := func() string { return gathers(checked(wt.commit("again", "b.go", "package a\n")))() }
 	calls := f.driveTurns(t, task, takingTurns(t, slices.Repeat([]func() string{turn}, maxTries+1)...))
@@ -346,6 +352,7 @@ func TestCallsThatKeepCommittingRunOutOfTries(t *testing.T) {
 // has committed them, as it's told to, they're gathered on and reviewed like any
 // commit.
 func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	before := len(recordsAfter(t, task, 0))
 	head := ""
@@ -390,6 +397,7 @@ func TestEditsLeftWhileGatheringWaitForTheLead(t *testing.T) {
 // A call that failed or died may have been partway through its edits, so the
 // next call carries on from them, and the lead isn't asked.
 func TestEditsLeftByACallThatDidNotReturnStayForTheNext(t *testing.T) {
+	t.Parallel()
 	const edit = "package a // half a fix\n"
 	for name, outcome := range map[string]agenttest.Outcome{
 		"it failed": agenttest.EndsWith(agent.Failed{Why: overloaded}),
@@ -422,6 +430,7 @@ func TestEditsLeftByACallThatDidNotReturnStayForTheNext(t *testing.T) {
 // a review, whoever committed it. A commit reverted since, or a clean merge
 // of the base, owes none.
 func TestCommitsAroundTheEditsQuestionAreReviewed(t *testing.T) {
+	t.Parallel()
 	fix := func(wt gitRepo) { wt.commit("a fix", "b.go", "package a\n") }
 	drop := []string{"reset", "-q", "--hard"}
 	for name, c := range map[string]struct {
@@ -464,6 +473,7 @@ func TestCommitsAroundTheEditsQuestionAreReviewed(t *testing.T) {
 // A commit made while crew waits for an answer before the step's first call owes
 // a review too.
 func TestACommitBeforeTheFirstGatheringCallIsReviewed(t *testing.T) {
+	t.Parallel()
 	f, task, _ := prTask(t)
 	brief := strings.ReplaceAll(contents(t, task.Doc), "\n- ", "\n")
 	if err := os.WriteFile(task.Path, []byte(brief), 0o644); err != nil {
@@ -481,6 +491,7 @@ func TestACommitBeforeTheFirstGatheringCallIsReviewed(t *testing.T) {
 // A commit made while a hand-over waited to hear the task's base owes a review once the
 // hand-over refuses the evidence for it.
 func TestACommitWhileAHandOverAskedForItsBaseIsReviewed(t *testing.T) {
+	t.Parallel()
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	f.enter(t, task, worker.HandingOver{})
@@ -494,6 +505,7 @@ func TestACommitWhileAHandOverAskedForItsBaseIsReviewed(t *testing.T) {
 // A commit made once crew has decided to move the task on, before the move is on
 // record, is new to the next step, and owes a review there.
 func TestACommitMadeAsCrewMovesTheTaskIsReviewed(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"a"}}}) // so the next move is SecurityOwed
 	d := driver{Crew: f.Crew, task: task}
@@ -522,6 +534,7 @@ func TestACommitMadeAsCrewMovesTheTaskIsReviewed(t *testing.T) {
 // A commit made while the reviewers read isn't one they read, so it owes a review
 // though they found nothing.
 func TestACommitMadeDuringACleanReviewIsReviewed(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	f.enter(t, task, worker.Reviewing{Review: 1})
 	f.advanceOnce(t, task, takingTurns(t, func() string {
@@ -535,8 +548,8 @@ func TestACommitMadeDuringACleanReviewIsReviewed(t *testing.T) {
 // What a call committed before the user stopped its task owes a review once
 // they release it.
 func TestACommitIsReviewedAfterAStop(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
-	nothingLeftRunning(t)
 	task := f.taskAt(t, worker.GatheringEvidence{})
 	a := watched(t, agenttest.Exits(), agenttest.EndsWith(limitOver))
 	f.leaveACall(t, task, a, func() { gitRepo{t, task.Worktree()}.commit("a fix", "b.go", "package a\n") })
@@ -553,6 +566,7 @@ func TestACommitIsReviewedAfterAStop(t *testing.T) {
 // released, though the commit has the step entered again: the refusal still
 // counts, and the branch stays off its parent's new commit.
 func TestAReleasedStepKeepsItsTriesAndItsBaseAfterACommit(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.enter(t, task, worker.GatheringEvidence{})
 	refused := agenttest.GivesUp("")

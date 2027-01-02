@@ -219,9 +219,8 @@ func TestADrivenTaskHasItsStepsStatusFromItsFirstStepToItsMerge(t *testing.T) {
 	f, task, sha := evidenceCrew(t)
 	f.recordAll(t, task, sha) // its user check, and the body of its PR
 	f.set(t, task, "risk", "medium", "pr_mode", "ready", "pre_pr_review", "no")
-	nothingLeftRunning(t)
 	wt := gitRepo{t, f.worktree()}
-	swapReading(t, func(s worker.Answering) reading {
+	swapReading(f, func(s worker.Answering) reading {
 		return readAs(func(r worker.Answered) stepMove { return stepMove{"Answered", s.Answered(r)} })
 	})
 	drive := func(turns ...func() string) {

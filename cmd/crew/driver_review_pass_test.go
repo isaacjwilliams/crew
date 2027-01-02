@@ -44,7 +44,6 @@ func ranReviews(t *testing.T, task Task, wt gitRepo, ran int) {
 // up to limit reviews, by Claude alone.
 func unreviewedTask(t *testing.T, limit string) (testCrew, Task, gitRepo) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
 	f.fakes.gh.Comments = []fakeComment{{ID: 5, Login: "isaac"}, {ID: 8, Login: "isaac"}, {ID: 9, Login: "isaac"}}
 	f.recordAll(t, task, sha)
@@ -165,6 +164,7 @@ func wantReviews(t *testing.T, task Task, wt gitRepo, want ...string) {
 // are spent, not counting those of the pass before. Either way it's handed over,
 // once the evidence is gathered again.
 func TestEachEndOfAPassIsHandedOver(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		second func(wt gitRepo) []func() string // the turns of the pass's second review
 		calls  []string
@@ -203,6 +203,7 @@ func TestEachEndOfAPassIsHandedOver(t *testing.T) {
 // A must fix fixed in tests alone ends the pass with a review left to it. It goes to
 // another review when the Claude reviewer didn't report.
 func TestAFixInTestsAloneEndsThePassIfClaudeReported(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		failed []string
 		found  Finding
@@ -239,6 +240,7 @@ func TestAFixInTestsAloneEndsThePassIfClaudeReported(t *testing.T) {
 // still fixing. What the pass fixed leaves the evidence stale, so the hand-over is
 // refused once and the evidence gathered again.
 func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		limit string
 		turns func(wt gitRepo) []func() string // after the PR's text
@@ -274,6 +276,7 @@ func TestEachEndOfAFirstRunsPassIsHandedOver(t *testing.T) {
 // When a check fails on what a clean pass changed, its fix is reviewed while the
 // pass has a review left.
 func TestAFailedChecksFixIsReviewedAfterACleanPass(t *testing.T) {
+	t.Parallel()
 	f, task, wt := handedOverTask(t, "2", 0)
 	asked(t, task, 1, "crew review")
 	f.drivesToTheUser(t, task,
@@ -285,6 +288,7 @@ func TestAFailedChecksFixIsReviewedAfterACleanPass(t *testing.T) {
 // The comments that wait beside a request, in its round or in one of their own,
 // are answered and handed over first. The review reads what they changed.
 func TestCommentsAreAnsweredBeforeTheReviewAskedForWithThem(t *testing.T) {
+	t.Parallel()
 	comments, requests := []UserComment{convo("5", "Rename it.")}, []string{"comment 8", "crew review"}
 	for name, c := range map[string]struct {
 		rounds              []Round
@@ -309,6 +313,7 @@ func TestCommentsAreAnsweredBeforeTheReviewAskedForWithThem(t *testing.T) {
 // Another request has a pass of its own, though it comes from where the last did.
 // One made during a pass waits for that pass to end.
 func TestAnotherRequestHasAPassOfItsOwn(t *testing.T) {
+	t.Parallel()
 	twice := []string{"reviewing 1", "handing-over", "with-user", "reviewing 2", "handing-over", "with-user"}
 	for name, requests := range map[string][2]string{
 		"crew review twice": {"crew review", "crew review"},
@@ -339,6 +344,7 @@ func TestAnotherRequestHasAPassOfItsOwn(t *testing.T) {
 // A driver that dies during the review leaves the next one to finish that pass,
 // not to start another.
 func TestARequestIsTakenUpOnceThoughItsDriverDied(t *testing.T) {
+	t.Parallel()
 	f, task, wt := handedOverTask(t, "3", 0)
 	asked(t, task, 1, "crew review")
 	a := watched(t, agenttest.EndsWith(agent.Failed{Why: overloaded}), agenttest.Returns(claudeReports()))
@@ -351,6 +357,7 @@ func TestARequestIsTakenUpOnceThoughItsDriverDied(t *testing.T) {
 // Rounds of other kinds before, between and during the requests a pass takes up
 // are each taken up once.
 func TestRoundsAroundARequestAreEachTakenUpOnce(t *testing.T) {
+	t.Parallel()
 	f, task, wt := handedOverTask(t, "3", 1)
 	// The section crew ci-fix writes goesRed's round under.
 	if err := task.AppendToSection("## Review rounds", ""); err != nil {

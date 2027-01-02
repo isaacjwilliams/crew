@@ -217,7 +217,7 @@ func (d driver) claudeReport(step worker.Reviewing, given reviewerBrief) (report
 		if err := given.freshCopy(); err != nil {
 			return nil, false, err
 		}
-		if err := d.call(p, step, readingOf(step)); err != nil {
+		if err := d.call(p, step, d.readingFor(step)); err != nil {
 			return nil, false, err
 		}
 	}

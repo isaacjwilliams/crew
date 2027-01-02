@@ -22,6 +22,7 @@ func commitFile(t *testing.T, repo, path string) {
 // folder of the test's own.
 func evidenceIn(t *testing.T) {
 	t.Helper()
+	notParallel(t)
 	temp := evidenceTemp
 	t.Cleanup(func() { evidenceTemp = temp })
 	evidenceTemp = t.TempDir()

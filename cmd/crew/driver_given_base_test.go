@@ -59,6 +59,7 @@ func (f testCrew) restackedByACall(t *testing.T, task Task, base string) {
 // old parent's work that the base lacks: crew follows the base as it follows any
 // parent. TestWhenABranchHasNothingToLeave has the rule.
 func TestAGivenBaseTakesNoCall(t *testing.T) {
+	t.Parallel()
 	holdsTheParent := func(t *testing.T, f testCrew) Task {
 		gitRepo{t, f.origin}.git("branch", otherBranch, parentBranch)
 		return reportTask(t, f.Crew, "p", "002-other", false, "project: p", "status: pr-open", "base: main", "branch: "+otherBranch)
@@ -98,6 +99,7 @@ func TestAGivenBaseTakesNoCall(t *testing.T) {
 // Once crew's own rebase has put the branch on a given base, the branch has followed it
 // for good: a call that later moves it to that base's new commits is the last.
 func TestAGivenBaseCrewReachedItselfIsFollowedForGood(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	parentSquashMerged(t, f)
 	f.otherTask(t, otherBranch)
@@ -112,6 +114,7 @@ func TestAGivenBaseCrewReachedItselfIsFollowedForGood(t *testing.T) {
 // crew can be stopped once its rebase has moved the branch to a given base. The next
 // driver takes the PR there too, with no call.
 func TestAGivenBaseAStoppedRebaseReachedIsFollowed(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	parentSquashMerged(t, f)
 	f.otherTask(t, otherBranch)
@@ -124,6 +127,7 @@ func TestAGivenBaseAStoppedRebaseReachedIsFollowed(t *testing.T) {
 // crew set can be stopped once it has recorded a base, before it sets it. The task can
 // still get to that base with its parent's merge, and takes no other call there.
 func TestABaseRecordedAndNeverSetTakesNoCallOnceItsParentMerges(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	f.giveBase(t, task, "main")
 	f.set(t, task, "base", parentBranch) // as it was before crew set wrote it
@@ -168,6 +172,7 @@ func TestADriverStoppedAsItSettlesAGivenBaseTakesNoSecondCall(t *testing.T) {
 // A task whose base was cleared has none to follow. The base it's given next still goes
 // to a call: the branch holds its old parent's commits, whatever a driver found between.
 func TestABaseGivenAfterOneWasClearedGoesToACall(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	f.giveBase(t, task, "")
 	f.followed(t, task, worker.WithUser{})
@@ -178,6 +183,7 @@ func TestABaseGivenAfterOneWasClearedGoesToACall(t *testing.T) {
 // Someone can move the branch to the default branch by hand before they give the
 // task that base. Its PR follows, with no call.
 func TestAPRFollowsABranchMovedToMainByHand(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	f.set(t, f.parent(), "status", string(Abandoned))
 	f.moveBranch(t, task, "origin/main")
@@ -224,6 +230,7 @@ func TestAPRStaysWhileItsBranchHoldsCommitsTheGivenBaseLacks(t *testing.T) {
 // Someone can give the task a base once it's at a retarget to another. The PR doesn't go
 // there while the branch isn't on it, whenever the branch got the commits that base lacks.
 func TestARetargetLeavesThePRWhenItsBranchIsNotOnTheGivenBase(t *testing.T) {
+	t.Parallel()
 	give := func(t *testing.T, f testCrew, task Task) { f.giveBase(t, task, "release") }
 	merge := func(t *testing.T, f testCrew, _ Task) { f.mainMergedIn(t) }
 	for name, steps := range map[string][]func(*testing.T, testCrew, Task){
@@ -260,6 +267,7 @@ func (f testCrew) wantOwnCommitsOn(t *testing.T, task Task, base string) {
 // PR is, and crew leaves the branch and the PR as they were for it. TestWhenCrewCanRebase has
 // when crew tries the move itself.
 func TestAGivenBaseGoesToACall(t *testing.T) {
+	t.Parallel()
 	give := func(base string) func(t *testing.T, f testCrew, task Task) {
 		return func(t *testing.T, f testCrew, task Task) { f.giveBase(t, task, base) }
 	}
@@ -323,6 +331,7 @@ func TestAGivenBaseGoesToACall(t *testing.T) {
 // where they left it, wherever that is: crew can't tell which commits are the task's
 // own, and the call is told so.
 func TestABranchMovedSinceItsBaseWasGivenGoesToACall(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		move func(t *testing.T, f testCrew, task Task)
 		onto string // the branch the task belongs on then
@@ -363,6 +372,7 @@ func TestABranchMovedSinceItsBaseWasGivenGoesToACall(t *testing.T) {
 // points the PR at the new base, and the task is back with the user. It stays there,
 // even once its old parent takes in its branch.
 func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	f.set(t, f.parent(), "status", string(Abandoned))
 	f.giveBase(t, task, "main")
@@ -382,6 +392,7 @@ func TestATaskWhoseCallReachedItsGivenBaseIsBackWithTheUser(t *testing.T) {
 // follow keep what it left, call nobody else, and hand nothing over: drive.log
 // says who the task waits for.
 func TestABranchACallLeftOffItsGivenBaseWaits(t *testing.T) {
+	t.Parallel()
 	commitsMore := func(wt gitRepo) { wt.commit("more", "more.go", "package a // more\n") }
 	for left, c := range map[string]struct {
 		base   string
@@ -439,6 +450,7 @@ func TestABranchACallLeftOffItsGivenBaseWaits(t *testing.T) {
 // A branch a call left off its given base moves there once crew can do that itself:
 // the old parent has merged, and the base has its work.
 func TestABranchACallLeftOffFollowsItsMergedParentsWork(t *testing.T) {
+	t.Parallel()
 	for at, moves := range map[worker.Step][]string{
 		worker.WithUser{}:    {"ParentMoved", "Clean", moveHandedOver},
 		worker.HandingOver{}: {moveHandedOver},
@@ -460,6 +472,7 @@ func TestABranchACallLeftOffFollowsItsMergedParentsWork(t *testing.T) {
 // Given yet another base, a task whose branch a call left off the last one goes
 // to a call for that one.
 func TestATaskLeftOffAGivenBaseGoesToACallForTheNext(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	f.otherTask(t, otherBranch)
 	f.giveBase(t, task, "main")
@@ -471,6 +484,7 @@ func TestATaskLeftOffAGivenBaseGoesToACallForTheNext(t *testing.T) {
 
 // crew split gives a task stacked on the split one its last piece as its base.
 func TestABaseGivenByASplit(t *testing.T) {
+	t.Parallel()
 	onPiece := func(start string) func(t *testing.T, f testCrew) {
 		return func(t *testing.T, f testCrew) {
 			gitRepo{t, f.origin}.git("branch", "agent/004-b", start)
@@ -515,6 +529,7 @@ func TestABaseGivenByASplit(t *testing.T) {
 // A hand-over waits for the branch of a base the task was given to reach origin:
 // until then the task isn't on its base, and crew can't tell what the move takes.
 func TestAHandOverWaitsForAGivenBaseToReachOrigin(t *testing.T) {
+	t.Parallel()
 	for _, builtOn := range []string{parentBranch, "main"} {
 		t.Run("built on "+builtOn, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)

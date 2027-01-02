@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
 // The ledger: what crew and the agents write in the home. The rest of the home is
@@ -51,15 +53,17 @@ type Crew struct {
 	// Without one, crew reads each file afresh.
 	snapshot *ledgerSnapshot
 
-	ledgerLock *os.File // held from lock until unlock or the end of the process
-	login      string   // the GitHub login crew acts for, once looked up
-	hasOrigin  *bool    // whether the home has an origin, once pushSoon asked
+	ledgerLock *heldLock // held from lock until unlock or the end of the process
+	login      string    // the GitHub login crew acts for, once looked up
+	hasOrigin  *bool     // whether the home has an origin, once pushSoon asked
 
 	// inProcess is set on the Crew an operation runs on inside a long-lived
 	// crew process (runInProcess): it writes nothing to the terminal, and keeps
 	// its warnings for the caller.
 	inProcess bool
 	warnings  []string
+
+	swappedReading func(worker.Step) reading // in place of readingOf, in a test (readingFor)
 }
 
 func newCrew() (*Crew, error) {

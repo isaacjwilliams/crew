@@ -255,8 +255,8 @@ func TestTheLiveViewReadsACallAgainstItsStepsSchema(t *testing.T) {
 	f.startCall(t, task, "s", time.Now())
 	a := watched(t)
 	newAttachView(f.Crew, task, a)
-	if want := (worker.Implementing{}).Call().Schema; !bytes.Equal(a.readAs.Schema, want) {
-		t.Errorf("the call's output was read against the schema %q, want implementing's", a.readAs.Schema)
+	if want := (worker.Implementing{}).Call().Schema; !bytes.Equal(a.readAs.Load().Schema, want) {
+		t.Errorf("the call's output was read against the schema %q, want implementing's", a.readAs.Load().Schema)
 	}
 }
 
@@ -337,6 +337,7 @@ func TestTheLiveViewsTopLine(t *testing.T) {
 // With no call running, the view ends with how the last one ended and what the
 // task waits on.
 func TestTheLiveViewSaysWhatTheTaskWaitsOn(t *testing.T) {
+	t.Parallel()
 	returned := &CallEnded{Outcome: callReturned, Result: theReturn}
 	lifts := inAnHour()
 	for name, c := range map[string]struct {

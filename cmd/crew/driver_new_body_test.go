@@ -65,7 +65,6 @@ var returningBodies = map[string]func(t *testing.T) returnsBody{
 		}}
 	},
 	"a settled merge of the base": func(t *testing.T) returnsBody {
-		nothingLeftRunning(t)
 		f, task, _ := withUserTask(t)
 		conflictingBase(t, f)
 		conflictRound(t, task, 1, "main")
@@ -100,6 +99,7 @@ func (f testCrew) keepsItsEvidence(t *testing.T, task Task) {
 // The new body a call returns is on the PR once the task is handed over, also when all
 // its evidence is kept, so that no call gathers it on the way.
 func TestTheNextHandOverWritesTheNewBody(t *testing.T) {
+	t.Parallel()
 	for way, comesToIt := range returningBodies {
 		t.Run(way, func(t *testing.T) {
 			s := comesToIt(t)
@@ -113,6 +113,7 @@ func TestTheNextHandOverWritesTheNewBody(t *testing.T) {
 
 // An evidence run on the way to the hand-over leaves the new body as it was returned.
 func TestAnEvidenceRunKeepsTheNewBody(t *testing.T) {
+	t.Parallel()
 	s := returningBodies["a comment's change"](t)
 	s.handsOverNewBody(t, takingTurns(t, func() string { return s.turn(newBody) }, gathersHere(gitRepo{t, s.f.worktree()})))
 }
@@ -147,6 +148,7 @@ func (s returnsBody) refusedFor(t *testing.T, body string) string {
 // Every step that can return a new body has it checked. TestCheckNewBody has each reason
 // to refuse one.
 func TestANewBodyIsCheckedWhicheverStepReturnsIt(t *testing.T) {
+	t.Parallel()
 	for way, comesToIt := range returningBodies {
 		t.Run(way, func(t *testing.T) {
 			if got, want := comesToIt(t).refusedFor(t, " \n"), "the PR's new body (pr_body) is blank: give the whole body, or leave it out"; got != want {
@@ -158,6 +160,7 @@ func TestANewBodyIsCheckedWhicheverStepReturnsIt(t *testing.T) {
 
 // A PR that isn't open yet has no body to replace.
 func TestAnEvidenceRunGivesNoNewBodyBeforeThePR(t *testing.T) {
+	t.Parallel()
 	s := returningBodies["an evidence run"](t)
 	s.f.set(t, s.task, "pr", "")
 	if got, want := s.refusedFor(t, newBody), "it gives the PR a new body (pr_body), but the PR isn't open yet: the step that opens it writes one"; got != want {

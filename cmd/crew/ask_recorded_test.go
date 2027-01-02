@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -36,7 +37,10 @@ func askRecorded(t *testing.T, dir string, ask func(c *Crew) error, remake bool)
 			return askErr
 		}
 	}
-	record := func() error { return recordQuestion(t, dir, realTools{}, ask) }
+	record := func() error {
+		onTheMachine(t)
+		return recordQuestion(t, dir, realTools{}, ask)
+	}
 	held, err := recordings.Current(t, "./cmd/crew", dir, stale, record, remake)
 	if err != nil {
 		return err
@@ -145,6 +149,7 @@ func cannedRecording(t *testing.T, model string, ask func(c *Crew) error) (strin
 
 // A recording answers only the question it was made with.
 func TestARecordedQuestionFailsOnceCrewAsksAnother(t *testing.T) {
+	t.Parallel()
 	jc := judgeCases[0]
 	dir, err := cannedRecording(t, "claude-sonnet-5", jc.ask)
 	if err != nil {
@@ -160,6 +165,23 @@ func TestARecordedQuestionFailsOnceCrewAsksAnother(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want an error with %q", err, want)
 		}
+	}
+}
+
+// Recording finds the claude, the home and the account that go test ran with, which
+// TestMain hides from every other test. ask stands in for the question, so no claude starts.
+func TestAQuestionIsRecordedOnTheMachine(t *testing.T) {
+	asked := errors.New("asked")
+	err := askRecorded(t, filepath.Join(t.TempDir(), "none"), func(*Crew) error {
+		for name, want := range map[string]string{"PATH": goTestPath, "HOME": goTestHome, "CLAUDE_CONFIG_DIR": goTestClaudeDir} {
+			if got, set := os.LookupEnv(name); got != want || set != (want != "") {
+				t.Errorf("%s is %q (set: %v), want go test's own, %q", name, got, set, want)
+			}
+		}
+		return asked
+	}, true)
+	if !errors.Is(err, asked) {
+		t.Errorf("got %v, want the question asked to record it", err)
 	}
 }
 

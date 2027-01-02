@@ -10,7 +10,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
@@ -75,7 +74,7 @@ func (d driver) checkBase(place taskPlace, step worker.BaseChecked) (leftStep bo
 // or the PR, and settles any restack crew was stopped in there (settleRestack):
 // one may have opened, and been left, since advance looked for it. Close held to
 // let the lock go.
-func (d driver) holdWorktree() (p *Project, held *os.File, err error) {
+func (d driver) holdWorktree() (p *Project, held *heldLock, err error) {
 	p, err = d.loadProject(d.task.Project())
 	if err != nil {
 		return nil, nil, err

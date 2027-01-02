@@ -39,6 +39,7 @@ func tickHome(t *testing.T) *Crew {
 // logs/crew-tick.log, under a line naming the run, and none of it to crew's own
 // stdout or stderr, which the view's terminal shows.
 func TestRunTickToLogRunsTheTimersTickOffTheScreen(t *testing.T) {
+	allOnPath(t)
 	c := tickHome(t)
 	steps := recordSteps(t)
 	stepDoes(t, `echo "001-task: dispatched"; echo "crew: couldn't push the ledger to origin; the next tick tries again" >&2; ps -o pid= -o pgid= -p $PPID >`+c.path("group"))
@@ -99,6 +100,7 @@ func TestWhyTickFailed(t *testing.T) {
 // ended: its exit, or the signal that killed it. When someone empties the log
 // while the tick runs, how it ended is all there is to give.
 func TestRunTickToLogSaysWhyTheTickFailed(t *testing.T) {
+	allOnPath(t)
 	c := tickHome(t)
 	recordSteps(t)
 	why := "crew runs on tower; this machine can only read"

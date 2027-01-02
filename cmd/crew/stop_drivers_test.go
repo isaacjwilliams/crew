@@ -250,7 +250,8 @@ func TestPauseAndUpgradeFailWhileACallWontEnd(t *testing.T) {
 			task := f.taskAt(t, step)
 			a := watched(t, agenttest.Exits())
 			f.leaveACall(t, task, a, func() { <-a.exited })
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+			restoreGroupCalls(t)
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			want := task.ID() + " stays at " + step.Name() + ", with no end on record for its call " + firstCall(t, task) +
 				", since crew couldn't end all it started: processes [42] still run"
 			if err := c.command(f.Crew); err == nil || err.Error() != want {
@@ -334,6 +335,7 @@ func stepsDown(c *Crew) error { return c.hostDown(true) }
 
 // A goal lead that another command is starting as the lease goes is stopped too.
 func TestAStandDownStopsASessionThatWasStarting(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	losesLease(t, f.homeOrigin(t))
 	other := f.another()
@@ -360,6 +362,7 @@ func TestAStandDownStopsASessionThatWasStarting(t *testing.T) {
 // Another machine runs the crew now, so a stand-down stops the sessions even when it can't
 // have the ledger lock. It still fails, so the next tick tries again.
 func TestAStandDownStopsTheSessionsWhileTheLedgerIsLocked(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	f.fakes.services.enabled = slices.Clone(crewServices)
 	losesLease(t, f.homeOrigin(t))
@@ -475,7 +478,8 @@ func TestAMachineKeepsRunningTheCrewWhileACallWontEnd(t *testing.T) {
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			f.fakes.claude.Jobs = []fakeJob{{ID: "g1", Name: "crew-p-goal-001", State: "working", Status: "idle", Open: true, SessionID: "g1-session"}}
 			ends := endCallGroup
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+			restoreGroupCalls(t)
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 
 			said := watchTerminal(t)
 			err := c.command(f.Crew)

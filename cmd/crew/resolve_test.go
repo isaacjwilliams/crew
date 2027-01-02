@@ -165,6 +165,7 @@ func sharedNumbers(t *testing.T) testCrew {
 		t.Fatal(err)
 	}
 	writeFile(t, f.Crew, string(env), "projects", "q", "project.env")
+	writeFile(t, f.Crew, contents(t, Doc{Path: f.path("projects", "p", "local.env")}), "projects", "q", "local.env")
 	for _, file := range []struct{ project, id string }{{"p", "001-here"}, {"q", "001-there"}, {"p", "002-only"}} {
 		reportTask(t, f.Crew, file.project, file.id, false, "project: "+file.project, "status: draft")
 		writeFile(t, f.Crew, "---\nid: "+file.id+"\nproject: "+file.project+"\nstatus: draft\n---\n## Decisions\n\n## Log\n",

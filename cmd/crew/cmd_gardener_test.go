@@ -162,6 +162,7 @@ func TestSortMissesNamesCrewsInstructions(t *testing.T) {
 // The gardener's prompt gives it the most lines a PR may change, which it
 // can't read itself, so it keeps each cleanup proposal to one PR's worth.
 func TestRunGardenerTellsItTheMostLinesAPRMayChange(t *testing.T) {
+	t.Parallel()
 	for setting, want := range map[string]string{"": "1000", "MAX_PR_LINES=400": "400", "MAX_PR_LINES=0": "no limit"} {
 		f := newTestCrew(t, "git")
 		writeFile(t, f.Crew, "{}\n", "config", "gardener-settings.json")

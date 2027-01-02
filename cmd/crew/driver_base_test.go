@@ -16,7 +16,6 @@ import (
 // baseCheckedTask is handedOverOnAParent's task, with its PR open or none opened yet.
 func baseCheckedTask(t *testing.T, withPR bool) (testCrew, Task) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f, task, _ := handedOverOnAParent(t)
 	if !withPR {
 		f.fakes.gh.PRs = nil
@@ -217,6 +216,7 @@ func (f testCrew) wantUntouched(t *testing.T, task Task, before string) {
 // origin answers. Origin gets the rebase, and the PR its base, once they
 // answer, with no second rebase.
 func TestBaseCheckRebasesTheBranch(t *testing.T) {
+	t.Parallel()
 	for _, m := range parentMoves {
 		ways := []baseCheckWay{prOriginAway}
 		if m.name == parentMoves[1].name { // it merged, which gives the PR another base
@@ -250,6 +250,7 @@ func TestBaseCheckRebasesTheBranch(t *testing.T) {
 // its rebase conflicts, which is settled for that step. The steps before a task
 // opens its PR need nothing of GitHub for that, which can't be reached.
 func TestEveryBaseCheckedStepChecksItsBaseOnEachEntry(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		step   worker.BaseChecked
 		withPR bool
@@ -295,6 +296,7 @@ func (f testCrew) resolving(t *testing.T, task Task) worker.Resolving {
 // A step checks its base only until its first call: the next one carries on
 // from what that left, uncommitted changes and all.
 func TestBaseCheckRunsOnlyAsAStepStarts(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.wantStarts(t, task, worker.Observing{})
 	parentMoves[0].move(t, f)
@@ -309,6 +311,7 @@ func TestBaseCheckRunsOnlyAsAStepStarts(t *testing.T) {
 // A call's own commit enters its step again, but the next call still carries on
 // from what the last one left, so the base isn't checked before it either.
 func TestBaseCheckDoesNotRunAgainAfterACallsCommit(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.enter(t, task, worker.GatheringEvidence{})
 	wt := gitRepo{t, f.worktree()}
@@ -336,6 +339,7 @@ func TestBaseCheckDoesNotRunAgainAfterACallsCommit(t *testing.T) {
 // Nor is it checked over edits the lead has just answered about: the step's next
 // call acts on the answer first.
 func TestBaseCheckLeavesEditsToTheCallToldTheAnswer(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.enter(t, task, worker.GatheringEvidence{})
 	wt := gitRepo{t, f.worktree()}
@@ -357,6 +361,7 @@ func TestBaseCheckLeavesEditsToTheCallToldTheAnswer(t *testing.T) {
 
 // The answer starts no call on a worktree off the task's branch.
 func TestAnAnswerAboutEditsStartsNothingOffTheBranch(t *testing.T) {
+	t.Parallel()
 	for how, off := range offTheBranch {
 		t.Run(how, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -376,6 +381,7 @@ func TestAnAnswerAboutEditsStartsNothingOffTheBranch(t *testing.T) {
 // The user stopping a step and releasing it changes nothing about when its base
 // is checked: before the step's first call, and not again after one.
 func TestBaseCheckRunsOnceForAStepStoppedAndReleased(t *testing.T) {
+	t.Parallel()
 	observing, gathering := worker.Observing{}, worker.GatheringEvidence{}
 	t.Run("after a call", func(t *testing.T) {
 		f, task := baseCheckedTask(t, true)
@@ -438,6 +444,7 @@ func TestBaseCheckRunsOnceForAStepStoppedAndReleased(t *testing.T) {
 // the user left off the task's branch, even when what the stopped call committed
 // has the step entered again.
 func TestAReleaseStartsNothingOffTheBranch(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		step    worker.Step
 		commits bool // whether the stopped call committed
@@ -468,6 +475,7 @@ func TestAReleaseStartsNothingOffTheBranch(t *testing.T) {
 // A step that settles a conflict makes its call after a release wherever the
 // worktree is, since that can be what the call has to put right.
 func TestAReleasedConflictIsSettledOffTheBranch(t *testing.T) {
+	t.Parallel()
 	for name, step := range map[string]worker.Step{
 		"a merge":   worker.Resolving{Then: worker.Observing{}},
 		"a restack": worker.ResolvingRestack{},
@@ -495,6 +503,7 @@ func TestAReleasedConflictIsSettledOffTheBranch(t *testing.T) {
 // no second rebase, and the PR stays where it is: retargeted now, it would show
 // commits that aren't the task's. Once origin takes the push, the PR moves.
 func TestBaseCheckGoesOnWhileOriginRefusesTheRebase(t *testing.T) {
+	t.Parallel()
 	for _, m := range parentMoves {
 		t.Run(m.name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -523,6 +532,7 @@ func TestBaseCheckGoesOnWhileOriginRefusesTheRebase(t *testing.T) {
 // A step whose branch and PR are on its base starts on them as they are. A
 // branch that isn't stacked is on its base even when that base has moved on.
 func TestBaseCheckLeavesABranchOnItsBase(t *testing.T) {
+	t.Parallel()
 	for name, unstacked := range map[string]bool{"on its parent": false, "on a base that moved on": true} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, everyWay, func(t *testing.T, withPR, answering bool) {
@@ -598,6 +608,7 @@ func (f testCrew) wantStopsOffBranch(t *testing.T, task Task, step worker.Step, 
 // checks its base starts, however often the task is driven, until the worktree
 // is back on it. Origin gets the task's own commits meanwhile.
 func TestNoBaseCheckedStepStartsOnAWorktreeOffItsBranch(t *testing.T) {
+	t.Parallel()
 	// Each moves one side of the branch, and returns what origin's is to hold: every
 	// commit made here, or what was pushed from elsewhere.
 	origins := map[string]func(t *testing.T, f testCrew, wt gitRepo) string{
@@ -709,6 +720,7 @@ func TestBaseCheckStopsAtAWorktreeMovedMeanwhile(t *testing.T) {
 // A hand-over fails on every fault on this machine whether or not origin and
 // GitHub answer.
 func TestHandingOverFailsOnALocalFaultWhileOriginIsAway(t *testing.T) {
+	t.Parallel()
 	for name, fault := range map[string]func(t *testing.T, f testCrew, wt gitRepo){
 		"a worktree off its branch": func(_ *testing.T, _ testCrew, wt gitRepo) { wt.git("switch", "-q", "-c", "elsewhere") },
 		"a worktree off its branch, with origin ahead": func(t *testing.T, f testCrew, wt gitRepo) {
@@ -753,6 +765,7 @@ func TestHandingOverFailsOnALocalFaultWhileOriginIsAway(t *testing.T) {
 // changed. While GitHub is away, a step starts all the same, but a hand-over,
 // which puts the PR before the user, waits for it.
 func TestBaseCheckRetargetsThePR(t *testing.T) {
+	t.Parallel()
 	for _, step := range []worker.Step{worker.Observing{}, worker.HandingOver{}} {
 		for name, answering := range map[string]bool{"GitHub answers": true, "GitHub is away": false} {
 			t.Run(step.Name()+", "+name, func(t *testing.T) {
@@ -892,6 +905,7 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 // failWrites fails each write that leaves text in a ledger file, at the rename that
 // puts the file in place.
 func failWrites(t *testing.T, text string) {
+	notParallel(t)
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {
 		if b, err := os.ReadFile(old); err == nil && strings.Contains(string(b), text) {
@@ -1167,6 +1181,7 @@ func (f testCrew) settleByCall(t *testing.T, task Task) {
 // left: its base check records where the branch starts, and origin gets the branch, with
 // no rebase of crew's own. A hand-over is then refused the evidence from before it.
 func TestAStepGoesOnOnceItsRebaseIsSettled(t *testing.T) {
+	t.Parallel()
 	for name, move := range map[string]func(t *testing.T, f testCrew) (onto, base string){
 		"on a parent that moved": func(t *testing.T, f testCrew) (string, string) {
 			conflictingParent(t, f)
@@ -1205,6 +1220,7 @@ func TestAStepGoesOnOnceItsRebaseIsSettled(t *testing.T) {
 // own commits alone; then the step starts, with nothing more asked or called,
 // even on the commit the parent itself started from.
 func TestAStepLeavesAnAbandonedParent(t *testing.T) {
+	t.Parallel()
 	const other = "agent/other"
 	for name, c := range map[string]struct {
 		base    string
@@ -1336,6 +1352,7 @@ var commitsOnOneSide = map[string]func(t *testing.T, f testCrew){
 // A rebase loses no commit: one that only origin's branch has, as it is now,
 // comes here first, and one that only the branch here has reaches origin.
 func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
+	t.Parallel()
 	for name, unsettle := range commitsOnOneSide {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -1354,6 +1371,7 @@ func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
 // branch here has its own, crew rebases here, and leaves origin's branch and
 // the PR alone.
 func TestBaseCheckNeverPushesOverSomeoneElsesCommits(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.pushFromElsewhere(t, testBranch, "theirs.go", "package a // theirs\n")
 	gitRepo{t, f.worktree()}.commit("ours", "ours.go", "package a // ours\n")
@@ -1373,6 +1391,7 @@ func TestBaseCheckNeverPushesOverSomeoneElsesCommits(t *testing.T) {
 // onto it. Origin has deleted the parent's branch by the time a driver runs,
 // and the rebase onto the merge still takes no commit of the parent's with it.
 func TestBaseCheckFollowsAParentThatMergedSinceTheLastFetch(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	wt, old := gitRepo{t, f.worktree()}, task.Get("base_sha")
 	parentTip, _ := parentMoves[2].move(t, f) // rebased
@@ -1388,6 +1407,7 @@ func TestBaseCheckFollowsAParentThatMergedSinceTheLastFetch(t *testing.T) {
 // stays on the parent, whose work a rebase onto the base as it was would drop,
 // until crew has the merge. A step starts meanwhile, but a hand-over waits.
 func TestBaseCheckLeavesAMergeItCantFetch(t *testing.T) {
+	t.Parallel()
 	const parentPR = "https://github.com/o/r/pull/11"
 	for name, recorded := range map[string]bool{"a merge the ledger has": true, "a merge GitHub reports": false} {
 		for _, step := range []worker.Step{worker.Observing{}, worker.HandingOver{}} {
@@ -1487,6 +1507,7 @@ func (f testCrew) branchState(t *testing.T) string {
 // While GitHub retargets a PR, another crew command takes the ledger lock at
 // once, and what it writes stays.
 func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	var landed func()
 	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() { landed = f.logMeanwhile(t, task) })
@@ -1507,6 +1528,7 @@ func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
 // target recorded and a retarget to its new base still due, and a task that
 // left pr-open, or has another PR, gets nothing recorded of it.
 func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name      string
 		meanwhile func(t *testing.T, f testCrew, task Task)
@@ -1561,6 +1583,7 @@ func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
 // A retarget is recorded in whatever status the task has, as long as it's the
 // same once GitHub has answered.
 func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 		t.Fatal(err)
@@ -1579,6 +1602,7 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 
 // A retarget GitHub refuses records nothing, so it's still due.
 func TestARetargetGitHubRefusesRecordsNothing(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	before := contents(t, task.Doc)
 	f.fakes.gh.NoEdits = true
@@ -1594,6 +1618,7 @@ func TestARetargetGitHubRefusesRecordsNothing(t *testing.T) {
 // A retarget whose crew command can't take the ledger lock back once GitHub has answered
 // records nothing, so it's still due.
 func TestARetargetThatCantTakeTheLockBackRecordsNothing(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	before := contents(t, task.Doc)
 	other := f.another()
@@ -1615,6 +1640,7 @@ func TestARetargetThatCantTakeTheLockBackRecordsNothing(t *testing.T) {
 // A retarget leaves what the task recorded for its PR, so the next hand-over,
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
+	t.Parallel()
 	f, task, body := handedOverForRetarget(t, "agent/old")
 	if recorded, refused, err := f.retargetToMain(t, task); !recorded || refused != nil || err != nil {
 		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)

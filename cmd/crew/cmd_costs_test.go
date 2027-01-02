@@ -392,6 +392,7 @@ func dollarsLine(id string, at time.Time, dollars float64, block string) string 
 // task spent, before the range too, over the tasks that merged in the range and
 // ran the step.
 func TestCostsReportWhatEachStepsCallsSpent(t *testing.T) {
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
 	at := func(s string) time.Time { return costsDay(t, s) }
@@ -574,7 +575,7 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			nothingLeftRunning(t)
+			ownHome(t)
 			f := newTestCrew(t, "git")
 			task := f.taskAt(t, c.step, "risk: high", "model: "+opus)
 			var outcomes []agenttest.Outcome
@@ -683,7 +684,8 @@ func (a *watchedAgent) returnsAsCrewEndsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rewriteOutput(t, output, func(lines []string) []string { return lines[:len(lines)-1] })
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, os.WriteFile(output, whole, 0o644) } // nothingLeftRunning puts it back
+	restoreGroupCalls(t)
+	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, os.WriteFile(output, whole, 0o644) }
 }
 
 // runByAPerson has the agent take a prompt in the next call's session before that
@@ -780,6 +782,7 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 		"one within a range": {called("2026-11-22 23:45", worker.Implementing{}, "s", twenty), [2]float64{20, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			ownHome(t)
 			f := newTestCrew(t, "git")
 			task := f.task(t)
 			f.movedAt(t, task, costsDay(t, "2026-11-20 09:00"), "dispatch", worker.Implementing{})
@@ -999,6 +1002,7 @@ func TestTranscriptFolderCutsAndHashesWhatPassesTwoHundredCharacters(t *testing.
 // crew costs.
 func costsFixture(t *testing.T) (testCrew, []string) {
 	t.Helper()
+	ownHome(t)
 	f := newTestCrew(t, "git")
 	writeFile(t, f.Crew, "REPO="+f.repo+"\nWORK_ROOT="+f.work+"\nDEFAULT_BRANCH=main\nWORKTREE_TOOL=git\n", "projects", "q", "project.env")
 	at := func(s string) time.Time { return costsDay(t, s) }

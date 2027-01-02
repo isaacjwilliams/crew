@@ -6,6 +6,7 @@ import "testing"
 // it for. Its check has to run again only when crew's newest judging of it was for
 // the work the branch has now.
 func TestTheWorkEvidenceCountsFor(t *testing.T) {
+	t.Parallel()
 	const ranOn, later, latest = 0, 1, 2 // the branch's commits, each with other work
 	type judging struct {
 		on   int

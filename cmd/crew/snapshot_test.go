@@ -57,6 +57,7 @@ func settled(t *testing.T, c *Crew) {
 
 // Whatever another process changes, the next report of a view that's open shows.
 func TestAnOpenViewShowsWhatChanged(t *testing.T) {
+	t.Parallel()
 	next := []string{"projects", "p", "tasks", "002-next.md"}
 	for name, tc := range map[string]struct {
 		change func(t *testing.T, f testCrew, waiting Task)

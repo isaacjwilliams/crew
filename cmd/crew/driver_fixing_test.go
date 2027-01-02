@@ -89,6 +89,7 @@ func stepsSince(t *testing.T, task Task, n int) (steps []string) {
 // changed the branch's own work, whatever the review budget says; otherwise it
 // has to say what was done instead, and what was owed stays as it was.
 func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
+	t.Parallel()
 	const (
 		owed        = "gathering-evidence {\"review_owed\":true}"
 		nothingOwed = "gathering-evidence"
@@ -136,6 +137,7 @@ func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
 // Checks that failed on a commit this clone lacks leave crew nothing to compare
 // the fix with, so it counts as a change to the code.
 func TestAFixCrewCantCompareIsOwedAReview(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	f.gatheringFails(t, task, worker.FixingEvidence{}, failedOn(checked(strings.Repeat("a", 40)), 2))
 	before := len(recordsAfter(t, task, 0))
@@ -178,6 +180,7 @@ func TestAFixLeadsToItsMoveWithoutItsCheck(t *testing.T) {
 // what failed, as crew recorded it, and the evidence is gathered again on its fix
 // before the review it's owed.
 func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	head := wt.git("rev-parse", "HEAD")
 	before := len(recordsAfter(t, task, 0))
@@ -205,6 +208,7 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 // Which checks failed in a gathering is what its call returned, wherever the
 // evidence records sit in the task's file. The last gathering's are to be fixed.
 func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
+	t.Parallel()
 	f, task, _ := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
@@ -243,6 +247,7 @@ func withEvidenceLast(records []Record) []Record {
 // on that, even when the task's parent has moved since. The base check waits for
 // the next gathering.
 func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	wt := gitRepo{t, f.worktree()}
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
@@ -260,8 +265,8 @@ func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 // A fixing call that died is made again for the same failed checks. The next one
 // finds the first's commits on the branch, and may return them as the fix.
 func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
+	t.Parallel()
 	f, task, wt := fixingTask(t, false)
-	nothingLeftRunning(t)
 	before := len(recordsAfter(t, task, 0))
 	a := watched(t, agenttest.Exits())
 	f.leaveACall(t, task, a, func() {
@@ -307,6 +312,7 @@ func failsAndIsFixed(wt gitRepo, criteria ...int) []func() string {
 // The third gathering to show a failed check asks the lead, whichever criteria
 // failed. The question lists what failed each time.
 func TestTheThirdFailedGatheringAsksTheLead(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		failed [3][]int
 		says   string
@@ -338,6 +344,7 @@ func TestTheThirdFailedGatheringAsksTheLead(t *testing.T) {
 // The lead's answer resumes the step and starts the count again. A review owed
 // when crew asked is still owed after a fix that changed no code.
 func TestAnAnswerRestartsTheCountOfFailedGatherings(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	for range 3 {
 		f.failsChecks(t, task, worker.FixingEvidence{ReviewOwed: true}, 2)
@@ -363,6 +370,7 @@ func TestAnAnswerRestartsTheCountOfFailedGatherings(t *testing.T) {
 
 // Failures in an earlier round don't count in this one.
 func TestAHandOverRestartsTheCountOfFailedGatherings(t *testing.T) {
+	t.Parallel()
 	f, task, wt := gatheringTask(t)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
 	f.failsChecks(t, task, worker.FixingEvidence{}, 2)

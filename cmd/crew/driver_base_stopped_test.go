@@ -30,6 +30,7 @@ func (f testCrew) killAt(t *testing.T, text string, landed bool) *kill {
 
 // killWhen is killAt for the first write that due is true of, given what's written.
 func (f testCrew) killWhen(t *testing.T, due func(write string) bool, landed bool) *kill {
+	notParallel(t)
 	k := &kill{f: f, t: t}
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {
@@ -369,6 +370,7 @@ func wantOneMove(t *testing.T, task Task, name string) {
 // A restack stopped before a step's call runs again is settled first, since
 // the call works in the worktree the restack left.
 func TestDriverSettlesARestackBeforeACallRunsAgain(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	f.wantStarts(t, task, worker.Observing{})
 	onto, base := parentMoves[0].move(t, f)
@@ -445,6 +447,7 @@ func TestDriverSettlesNoRestackOnAMachineThatOnlyReads(t *testing.T) {
 // A branch that merged its new base in holds the commit it's to be rebased onto
 // before any rebase: one crew was stopped before is still made.
 func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	old := task.Get("base_sha")
 	onto, base := parentMoves[1].move(t, f)
@@ -462,6 +465,7 @@ func TestBaseCheckMakesTheRebaseOfABranchThatMergedItsNewBase(t *testing.T) {
 // file names another, no step starts and nothing changes in either: a rebase in
 // the other isn't crew's to abort.
 func TestDriverSettlesNoRestackWhileTheTaskNamesAnotherWorktree(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	old := task.Get("base_sha")
 	onto, base := parentMoves[0].move(t, f)
@@ -540,6 +544,7 @@ var awayFromItsBranch = map[string]func(t *testing.T, f testCrew){
 // back: both branches end at the commit it made when either had it, and the restack is
 // made again when neither did.
 func TestDriverFinishesAStoppedRestackByItsRecord(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		stop  func(t *testing.T, wt gitRepo, onto, cut string) (rebased string)
 		again bool // no branch had the rebase, so it's made again

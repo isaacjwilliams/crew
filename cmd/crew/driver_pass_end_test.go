@@ -178,6 +178,7 @@ func TestAPassHasTheReviewsOfBothClones(t *testing.T) {
 
 // Whoever asked for a pass learns once that it ended, where they look.
 func TestARequestIsAnsweredWhereItsRequesterLooks(t *testing.T) {
+	t.Parallel()
 	heard := []string{endedClean("review 1")}
 	summary := []string{"review 1: 1 automated review ran on this PR."}
 	for name, c := range map[string]struct {
@@ -206,6 +207,7 @@ func TestARequestIsAnsweredWhereItsRequesterLooks(t *testing.T) {
 
 // A request made while a pass runs is answered by the pass that takes it up.
 func TestARequestMadeDuringAPassIsAnsweredByTheNext(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverTask(t, "3", 0)
 	f.tells(t, repliesOnly)
 	asked(t, task, 1, "comment 8")
@@ -225,6 +227,7 @@ func TestARequestMadeDuringAPassIsAnsweredByTheNext(t *testing.T) {
 // review in that pass, of a gate's fix, brings what was said of it up to date, and
 // a hand-over with no new review says nothing more.
 func TestWhatWasSaidOfAPassStaysTrueOfIt(t *testing.T) {
+	t.Parallel()
 	const first = "review 1: 1 automated review ran before this PR was ready for you."
 	for name, c := range map[string]struct {
 		settings                      []string
@@ -280,6 +283,7 @@ func TestWhatWasSaidOfAPassStaysTrueOfIt(t *testing.T) {
 // handed over. Each pass that ran a review is told of, and the user is answered,
 // by the judge's pass when the one they asked for never ran a review.
 func TestAPassAJudgeFollowsIsStillToldOf(t *testing.T) {
+	t.Parallel()
 	const second = "review 2: 1 more automated review of this PR ran since the last summary."
 	answer := []string{"comment 8: 1 automated review ran on this PR."}
 	for name, c := range map[string]struct {
@@ -311,6 +315,7 @@ func TestAPassAJudgeFollowsIsStillToldOf(t *testing.T) {
 // The reply to a request says how the judge's pass that followed ended, so it's kept
 // true when that one runs another review. The lead hears only of the pass that did.
 func TestAReplyStaysTrueOfTheJudgesPassToo(t *testing.T) {
+	t.Parallel()
 	f, task, wt := handedOverTask(t, "3", 0)
 	f.tells(t, repliesOnly)
 	askedReviewTakenUp(t, task)
@@ -339,6 +344,7 @@ func TestAReplyStaysTrueOfTheJudgesPassToo(t *testing.T) {
 
 // A hand-over with no review by the driver's own passes has nothing to tell.
 func TestAHandOverWithNoPassTellsOfNone(t *testing.T) {
+	t.Parallel()
 	for name, ran := range map[string]int{"no review at all": 0, "reviews from before the driver": 2} {
 		for _, settings := range [][]string{summaryOn, repliesOnly} {
 			t.Run(name+", "+settings[0], func(t *testing.T) {
@@ -357,6 +363,7 @@ func TestAHandOverWithNoPassTellsOfNone(t *testing.T) {
 // A reply quotes the comment that asked, then says what came of the pass, under the
 // tags crew finds it by.
 func TestAReplyQuotesTheRequestItAnswers(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverTask(t, "3", 0)
 	f.tells(t, repliesOnly)
 	f.fakes.gh.Comments[1].Body = "Review it again, please."
@@ -435,6 +442,7 @@ func TestAStopWhileTellingOfAPassLeavesOneComment(t *testing.T) {
 // A pass GitHub will never take word of holds up no hand-over, and the lead hears
 // how it ended and why the PR doesn't say.
 func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
+	t.Parallel()
 	locked := func(f testCrew) {
 		f.fakes.gh.Refuses = func(string) string { return "gh: Unable to create comment because issue is locked. (HTTP 403)" }
 	}
@@ -451,7 +459,9 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 		"a summary, its text too long":       {summaryOn, tooLong, strings.Repeat("界", 65536), "characters long, and GitHub takes 65536."},
 		"a reply, its text too long":         {repliesOnly, tooLong, strings.Repeat("界", 65536), "characters long, and GitHub takes 65536."},
 		"a reply, its comment deleted": {repliesOnly, func(f testCrew) {
-			f.fakes.gh.Comments = slices.Delete(f.fakes.gh.Comments, 1, 2)
+			f.fakes.change(func() { // crew may still be reacting to the comments
+				f.fakes.gh.Comments = slices.Delete(f.fakes.gh.Comments, 1, 2)
+			})
 		}, "A typo", "crew gave up on replying to comment 8: the comment is no longer on the PR."},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -482,6 +492,7 @@ func TestAPassGitHubNeverTakesWordOfReachesTheLead(t *testing.T) {
 // A finding's outcome may be on record in words alone, with no verdict. crew can't
 // write that finding's line, which holds up no hand-over.
 func TestAPassWithAnOutcomeInWordsReachesTheLead(t *testing.T) {
+	t.Parallel()
 	for what, settings := range map[string][]string{"summary": summaryOn, "reply": repliesOnly} {
 		t.Run(what, func(t *testing.T) {
 			f, task, wt := handedOverTask(t, "3", 0)
@@ -503,6 +514,7 @@ func TestAPassWithAnOutcomeInWordsReachesTheLead(t *testing.T) {
 // Someone can record another review of the pass while GitHub takes word of it. What
 // was said of the pass is then brought up to date before the task is handed over.
 func TestAReviewRecordedWhileTellingOfItsPassIsToldOfToo(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		settings []string
 		want     toldOf
@@ -530,6 +542,7 @@ func TestAReviewRecordedWhileTellingOfItsPassIsToldOfToo(t *testing.T) {
 // The user can delete what crew said of a pass. A later review of the pass posts
 // it no second time, whether the comment went before crew read the PR or since.
 func TestADeletedWordOfAPassIsNotPostedAgain(t *testing.T) {
+	t.Parallel()
 	deletes := func(f testCrew) {
 		f.fakes.gh.Comments = slices.DeleteFunc(f.fakes.gh.Comments, func(cm fakeComment) bool { return strings.Contains(cm.Body, "automated review") })
 	}
@@ -567,6 +580,7 @@ func TestADeletedWordOfAPassIsNotPostedAgain(t *testing.T) {
 
 // While GitHub can't take word of a pass, the hand-over waits for it.
 func TestAHandOverWaitsToTellOfItsPass(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		settings []string
 		want     toldOf

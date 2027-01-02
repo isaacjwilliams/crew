@@ -128,7 +128,7 @@ func TestTheLiveViewsNoteReachesTheCallThatRuns(t *testing.T) {
 	allowGroups(t)
 	watchSoon(t)
 	task := f.taskAt(t, worker.AddressingObserver{})
-	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()))
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)))
 	m := f.steeringView(task, a)
 	var answer func()
 	a.during = func() {
@@ -162,7 +162,7 @@ func TestTheLiveViewsNoteNowStopsTheWorkersCall(t *testing.T) {
 	allowGroups(t)
 	watchSoon(t)
 	task := f.taskAt(t, step)
-	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds()), agenttest.Returns(asks))
+	a := watched(t, agenttest.ReturnsThenAgain(asks, asks, groupEnds(t)), agenttest.Returns(asks))
 	m := f.steeringView(task, a)
 	var answer func()
 	a.during = func() {
@@ -184,6 +184,7 @@ func TestTheLiveViewsNoteNowStopsTheWorkersCall(t *testing.T) {
 }
 
 func TestTheLiveViewSaysThatANoteWaitsForASideCall(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"n", "N"} {
 		t.Run(key, func(t *testing.T) {
 			f, task := taskToReview(t, "no")
@@ -285,7 +286,6 @@ func TestTheLiveViewSaysWhatCameOfACommand(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			nothingLeftRunning(t)
 			if c.step == nil {
 				c.step = worker.AddressingObserver{}
 			}

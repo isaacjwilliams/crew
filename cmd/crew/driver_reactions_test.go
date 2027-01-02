@@ -11,6 +11,7 @@ import (
 // returns waits until all of it is done, then checks that the reactions crew has
 // added so far are want, and no others.
 func (f testCrew) watchReactions(t *testing.T) func(want ...string) {
+	notParallel(t)
 	run := besideTheCall
 	t.Cleanup(func() { besideTheCall = run })
 	var working sync.WaitGroup
@@ -84,6 +85,7 @@ func TestARoundRecordedWhileAQuestionWaitsGetsEyesFromItsOwnCall(t *testing.T) {
 // to its hand-over. A gh that never answers isn't waited out: each request would
 // take a minute (ghLimit).
 func TestACallDoesNotWaitForItsReactions(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		out   func(f testCrew)
 		asked func(f testCrew) bool // whether crew has asked GitHub to no avail

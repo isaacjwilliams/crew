@@ -60,7 +60,6 @@ func withARound(t *testing.T) (testCrew, Task) {
 
 // withALeftCall is a task whose driver died after its call returned.
 func withALeftCall(t *testing.T) (testCrew, Task) {
-	nothingLeftRunning(t)
 	f, task := atStep(worker.Observing{})(t)
 	f.leaveAReturnedCall(t, task, watched(t, agenttest.Returns(foundNone)), false)
 	return f, task
@@ -161,6 +160,7 @@ func (f testCrew) holdAtALimit(t *testing.T) {
 // A driver is due for a task it has something to do for, unless a pause or a usage limit
 // holds that back.
 func TestADriverIsDue(t *testing.T) {
+	t.Parallel()
 	type due struct{ free, paused, limited bool }
 	always, unlessPaused, unlessHeld, never := due{true, true, true}, due{true, false, true}, due{true, false, false}, due{}
 	stopped := atStep(worker.Stop(worker.Observing{}))

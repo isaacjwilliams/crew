@@ -94,6 +94,7 @@ func TestOwnCommitsLeaveOutAMergeThatOnlyBringsInTheBase(t *testing.T) {
 // Each case changes a plan crew takes into one it refuses, and gives the
 // reasons.
 func TestDriverRefusesASplitPlan(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]func(p *worker.SplitPlan, made []worker.Commit, base worker.Commit) []string{
 		"one piece": func(p *worker.SplitPlan, made []worker.Commit, _ worker.Commit) []string {
 			p.Pieces = p.Pieces[:1]
@@ -186,6 +187,7 @@ func proposed(t *testing.T, fields ...string) (testCrew, Task, Item) {
 // commit's subject. It waits on whoever leads the task's goal, or on the user,
 // and until it's answered no call starts.
 func TestDriverAsksWhetherToSplit(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		fields    []string
 		waitsOn   string
@@ -316,7 +318,6 @@ func TestDriverStartedAgainAsksAboutASplitOnce(t *testing.T) {
 	} {
 		for stop, s := range splitStops {
 			t.Run(asking+", stopped "+stop, func(t *testing.T) {
-				nothingLeftRunning(t)
 				f, task, a := c.ready(t)
 				if c.inCall {
 					a.during = func() { s.at(t, f, task) }
@@ -433,6 +434,7 @@ func TestDriverTellsTheWorkerWhatWasSaidWithTheChoiceToReview(t *testing.T) {
 // A conflict with the base, found on entering Observing, is settled in the
 // worker's session, so that call is the first told.
 func TestDriverTellsTheCallThatSettlesAConflictWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, false)
 	conflictingParent(t, f)
 	f.choseReview(t, task, inThePR)
@@ -444,6 +446,7 @@ func TestDriverTellsTheCallThatSettlesAConflictWhatWasSaidWithTheChoiceToReview(
 // A worker session gone cold after a told call returned gives way to a fresh
 // one, whose first call is told too.
 func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.choseReview(t, f.task(t, "risk: medium"), inThePR)
 	f.moves(t, task, moveReviewAnyway, worker.AddressingObserver{})
@@ -464,6 +467,7 @@ func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testi
 // Two clones may each answer the question. The task moves by the last answer, so
 // the words told are that one's.
 func TestDriverTellsTheWorkerTheWordsOfTheAnswerItMovedBy(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.choseReview(t, f.task(t, "risk: medium", "pre_pr_review: no"), "")
 	question := items(recordsAfter(t, task, 0), kindQuestion)[0].ID

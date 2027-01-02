@@ -134,6 +134,7 @@ func (f testCrew) fitsOnThePR(t *testing.T) string {
 // the most room run again. Each criterion still says whether its check ran, what ran and
 // its result, what's left to try, its link and its commit.
 func TestAPROpensWithEvidenceThatWasTooLongForIt(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	pieces := f.recordLong(t, task, 3112, 4381, 5028, 8290, 13093, 7411, 3920, 6553, 15786, 19265, 8514)
 	a := takingTurns(t, f.gathersShorter(t, task, pieces), replies(prText))
@@ -168,6 +169,7 @@ func TestAPROpensWithEvidenceThatWasTooLongForIt(t *testing.T) {
 // Whatever could make an open PR's body too long, its next hand-over writes one that
 // GitHub takes.
 func TestAHandOverWritesABodyThatGitHubTakes(t *testing.T) {
+	t.Parallel()
 	longBody := "Adds paging.\n\n" + strings.Repeat("It pages.\n", 1500) + "That's all."
 	first := pieceOf(1, 24000)
 	for name, c := range map[string]struct {
@@ -222,6 +224,7 @@ func TestAHandOverWritesABodyThatGitHubTakes(t *testing.T) {
 // Calls that never return evidence that fits end in one question to the lead, which says
 // what is too long and by how much. The next call acts on the answer.
 func TestTheLeadSettlesEvidenceThatCantFit(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	f.recordLong(t, task, 60000, 5000, 5000)
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
@@ -262,6 +265,7 @@ func TestTheLeadSettlesEvidenceThatCantFit(t *testing.T) {
 // Evidence can grow while the PR's text waits for GitHub. Its checks run again, and the
 // PR opens with a text written after that.
 func TestEvidenceThatGrowsWhileThePRWaitsIsGatheredAgain(t *testing.T) {
+	t.Parallel()
 	f, task := openingTask(t)
 	var pieces []longPiece
 	a := takingTurns(t, replies(prText), func() string { return f.gathersShorter(t, task, pieces)() }, replies(prText))
@@ -278,6 +282,7 @@ func TestEvidenceThatGrowsWhileThePRWaitsIsGatheredAgain(t *testing.T) {
 
 // With no Evidence list on a PR, no evidence is too long.
 func TestEvidenceIsNeverTooLongWithNoListForIt(t *testing.T) {
+	t.Parallel()
 	t.Run("a PR that follows the repo's own conventions", func(t *testing.T) {
 		f, task := openingTask(t)
 		f.setting(t, "PR_CONVENTIONS=repo")

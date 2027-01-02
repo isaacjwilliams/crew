@@ -158,6 +158,7 @@ func everyKindAddressed(sha string) worker.ReviewAddressed {
 // A return goes on record whole, in the move's commit, and reads back as the author
 // gave it.
 func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, everyKind...)
 	before, from := len(recordsAfter(t, task, 0)), gitRepo{t, f.Home}.git("rev-parse", "HEAD")
 	var r worker.ReviewAddressed
@@ -198,6 +199,7 @@ func settledAs(n int, kind Outcome, h worker.Handling) spoiled {
 // Crew records nothing from a return that doesn't settle the findings, and tells the
 // next call why. TestCheckReviewAddressed has the rest of the reasons.
 func TestAReturnThatDoesntSettleTheFindingsIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		spoil spoiled
 		why   string
@@ -343,6 +345,7 @@ func refusedForTheDecision(t *testing.T, task Task) {
 // A decision the user takes back while the call runs counts when crew checks its
 // return.
 func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
+	t.Parallel()
 	f, task, takeBack, fix := fixingADecided(t)
 	f.advanceOnce(t, task, takingTurns(t, func() string { takeBack(); return fix() }))
 	refusedForTheDecision(t, task)
@@ -350,10 +353,9 @@ func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
 
 // afterTheCheck has happens run once, as crew has checked an AddressingReview call's
 // return and before it records the move.
-func afterTheCheck(t *testing.T, happens func()) {
-	t.Helper()
+func (f testCrew) afterTheCheck(t *testing.T, happens func()) {
 	var once sync.Once
-	swapReading(t, func(step worker.AddressingReview) reading {
+	swapReading(f, func(step worker.AddressingReview) reading {
 		return func(b json.RawMessage) (returned, error) {
 			got, err := readReviewAddressed(step)(b)
 			check, next := got.stepCheck, got.next
@@ -375,8 +377,9 @@ func afterTheCheck(t *testing.T, happens func()) {
 // One the user takes back once crew has checked the return counts too: crew records
 // nothing of the return, and the next driver refuses it.
 func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
+	t.Parallel()
 	f, task, takeBack, fix := fixingADecided(t)
-	afterTheCheck(t, takeBack)
+	f.afterTheCheck(t, takeBack)
 	a := takingTurns(t, fix)
 
 	d, p := f.driverOf(t, task, a)
@@ -394,9 +397,10 @@ func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
 // The same goes for the pass's budget: once it's the last review its pass may run, the
 // return owes a diagnosis.
 func TestABudgetCutAfterTheCheckCounts(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"})
 	f.setting(t, "AUTO_REVIEWS=2")
-	afterTheCheck(t, func() { f.setting(t, "AUTO_REVIEWS=1") })
+	f.afterTheCheck(t, func() { f.setting(t, "AUTO_REVIEWS=1") })
 	a := takingTurns(t, func() string {
 		return returning(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Fix 1", "fix-1.go", "package a\n")))))
 	})
@@ -476,6 +480,7 @@ func TestSettledApartComparesEachFieldOfHandling(t *testing.T) {
 // What's on record of the review and the reviews its pass has left decide the
 // move, and nothing else in the return does.
 func TestAnAddressedReviewsMove(t *testing.T) {
+	t.Parallel()
 	bad := Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "A crash"}
 	typo := Finding{Reviewer: reviewerCodex, Severity: SeverityNitpick, Title: "A typo"}
 	for name, c := range map[string]struct {
@@ -518,6 +523,7 @@ func TestAnAddressedReviewsMove(t *testing.T) {
 // A finding fixed only in the PR's description leaves the review clean, and the
 // hand-over that follows writes the new body to the PR, with crew's Evidence list.
 func TestTheHandOverWritesTheBodyThatFixedAFinding(t *testing.T) {
+	t.Parallel()
 	f, task, _ := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityShouldFix, Title: "The PR names no limit"})
 	before := len(recordsAfter(t, task, 0))
 	r := withOutcomes(agrees(SeverityShouldFix, OutcomeFixed, inDescription))
@@ -570,6 +576,7 @@ func addressingOnly(t *testing.T, task Task, n, want int) {
 // A call that stops partway leaves its findings on record and its commit on the
 // branch, for the next call to name.
 func TestAStoppedAddressingCallIsMadeAgainOnTheSameFindings(t *testing.T) {
+	t.Parallel()
 	for name, pushes := range map[string]bool{"its commit pushed": true, "its commit here alone": false} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := addressingTask(t, nil, everyKind[0])
@@ -603,6 +610,7 @@ func TestAStoppedAddressingCallIsMadeAgainOnTheSameFindings(t *testing.T) {
 // A return has to account for every commit made since the review, whichever of the
 // step's calls made it and however that call ended.
 func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
+	t.Parallel()
 	for name, earlierCall := range map[string]func(t *testing.T, f testCrew, task Task, a *watchedAgent, commits func()){
 		"made by a call the user stopped": func(t *testing.T, f testCrew, task Task, a *watchedAgent, commits func()) {
 			a.Then(agenttest.Exits())
@@ -624,7 +632,6 @@ func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, task, wt := addressingTask(t, nil, everyKind[0])
-			nothingLeftRunning(t)
 			before := len(recordsAfter(t, task, 0))
 			var other string
 			commits := func() { other = wt.commit("Try a lock", "lock.go", "package a\n") }
@@ -675,9 +682,9 @@ func TestAReturnAccountsForEveryCommitSinceTheReview(t *testing.T) {
 // The next driver makes the move from a return that came before the last one
 // stopped, with no call of its own.
 func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, everyKind[0])
-	nothingLeftRunning(t)
-	stopsAtReviewing(t)
+	f.stopsAtReviewing()
 	before := len(recordsAfter(t, task, 0))
 	a := takingTurns(t, func() string {
 		return returning(withOutcomes(agrees(SeverityMustFix, OutcomeFixed, inCommits(wt.commit("Expire the cache", "cache.go", "package a\n")))))
@@ -693,6 +700,7 @@ func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
 // The findings are about the commits the review read, so the call starts on those,
 // with the branch behind its base and left there.
 func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, everyKind[0])
 	head := wt.git("rev-parse", "HEAD")
 	f.pushFromElsewhere(t, "main", "main.go", "package a // main moved on\n")

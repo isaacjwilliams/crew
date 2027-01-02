@@ -69,6 +69,7 @@ func TestCheckAddressed(t *testing.T) {
 // What the observer found goes to the worker's session, numbered. A fix has to
 // be a commit made at that step, by any of its calls.
 func TestAddressingTheObserversFindings(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	wt := gitRepo{t, task.Worktree()}
@@ -105,6 +106,7 @@ func TestAddressingTheObserversFindings(t *testing.T) {
 
 // A fix has to be the call's own work, not a commit it merged in from the base.
 func TestABaseCommitTheCallMergedInFixesNothing(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.enter(t, implemented(t, f.task(t)), worker.Observing{})
 	gitRepo{t, task.Worktree()}.commit("work", "a.go", "package a\n")
@@ -180,6 +182,7 @@ func securityTask(t *testing.T) (testCrew, Task, gitRepo) {
 // A review that finds nothing needs no fixing call, and is one the hand-over
 // accepts.
 func TestACleanSecurityReviewIsEnoughToHandOver(t *testing.T) {
+	t.Parallel()
 	f, task, _ := securityTask(t)
 	before := len(recordsAfter(t, task, 0))
 	f.driveTurns(t, task, takingTurns(t, replies(foundNone)))
@@ -196,6 +199,7 @@ func TestACleanSecurityReviewIsEnoughToHandOver(t *testing.T) {
 // reviewed again. Once each finding is dealt with, the task's security review
 // says what was done about it.
 func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
+	t.Parallel()
 	f, task, wt := securityTask(t)
 	found := []string{"a.go:1: a token in a log line", "a.go:9: a path from the request. I think it's wrong: a.go:3 checks it."}
 	f.driveTurns(t, task, takingTurns(t, replies(returning(worker.SecurityReviewed{Findings: found})))) // the fixing call ends at a usage limit
@@ -225,6 +229,7 @@ func TestSecurityFindingsAreKeptUntilTheyreDealtWith(t *testing.T) {
 // How many findings the review raised, and how many the worker took, stay on
 // record with their calls.
 func TestSecurityCallsKeepTheirCounts(t *testing.T) {
+	t.Parallel()
 	f, task, wt := securityTask(t)
 	f.driveTurns(t, task, takingTurns(t, replies(foundTwo), fixing(wt)))
 	records := recordsAfter(t, task, 0)
@@ -238,6 +243,7 @@ func TestSecurityCallsKeepTheirCounts(t *testing.T) {
 // A security review recorded while the fixing call runs leaves the call's findings
 // its own to deal with: its return is taken, and says what was done about them.
 func TestASecurityReviewRecordedDuringTheFixingCall(t *testing.T) {
+	t.Parallel()
 	f, task, wt := securityTask(t)
 	fix := fixing(wt)
 	f.driveTurns(t, task, takingTurns(t, replies(foundTwo), func() string {
@@ -257,6 +263,7 @@ func TestASecurityReviewRecordedDuringTheFixingCall(t *testing.T) {
 // when its call can't run /security-review, is the task's review: once the
 // question is answered the task moves on, and reviews nothing again.
 func TestASecurityReviewRecordedDuringTheReviewsQuestion(t *testing.T) {
+	t.Parallel()
 	f, task, _ := securityTask(t)
 	f.asksAndIsAnswered(t, task, worker.SecurityReviewing{ReviewOwed: true}, "Who runs /security-review?", "I ran it, and recorded it.")
 	add(t, task, Record{Payload: &SecurityReview{Findings: "One finding, fixed."}})
@@ -270,6 +277,7 @@ func TestASecurityReviewRecordedDuringTheReviewsQuestion(t *testing.T) {
 // A review refused for a commit is asked for its return again in its own
 // session, which holds what it found.
 func TestASecurityReviewRefusedForACommitKeepsItsSession(t *testing.T) {
+	t.Parallel()
 	f, task, wt := securityTask(t)
 	calls := f.driveTurns(t, task, takingTurns(t, func() string { wt.commit("fix", "a.go", "package fixed\n"); return foundNone }, replies(foundNone)))
 	if !calls[1].Resume || calls[1].Session != calls[0].Session {
@@ -280,6 +288,7 @@ func TestASecurityReviewRefusedForACommitKeepsItsSession(t *testing.T) {
 // Once the branch's own work has changed at either security step, the change is
 // owed a review. A finding declined with no change owes none.
 func TestAChangeTheSecurityReviewLedToIsOwedAReview(t *testing.T) {
+	t.Parallel()
 	declined := returning(worker.Addressed{Taken: []worker.Taken{}, Declined: []worker.Declined{{Finding: 1, Why: "It holds."}, {Finding: 2, Why: "It holds."}}})
 	for name, c := range map[string]struct {
 		turns func(wt gitRepo) []func() string
@@ -310,6 +319,7 @@ func TestAChangeTheSecurityReviewLedToIsOwedAReview(t *testing.T) {
 // A change crew can't rule out is owed a review too, as when this clone lacks the
 // commit the step started at.
 func TestASecurityStepFromACommitThisCloneLacksIsOwedAReview(t *testing.T) {
+	t.Parallel()
 	f, task, _ := securityTask(t)
 	add(t, task, Record{Payload: &SecurityFindings{Findings: []string{"a"}}})
 	add(t, task, Record{Payload: &Stepped{Step: "addressing-security", Move: "Found", Head: strings.Repeat("a", 40)}})
@@ -323,6 +333,7 @@ func TestASecurityStepFromACommitThisCloneLacksIsOwedAReview(t *testing.T) {
 // The step that judges changes no code: a return after a commit is refused, and
 // one that leaves edits has the lead asked what to do with them.
 func TestASecurityReviewThatChangesCodeIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		change func(wt gitRepo)
 		why    string
@@ -353,6 +364,7 @@ func TestASecurityReviewThatChangesCodeIsRefused(t *testing.T) {
 // to the user, whatever its risk is now. It goes to the fixing call, and nothing
 // is reviewed again.
 func TestOpenSecurityFindingsHoldTheTaskBack(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		at    worker.Step
 		moves []string

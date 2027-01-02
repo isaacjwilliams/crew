@@ -123,6 +123,7 @@ func TestALongWaitIsToldOnce(t *testing.T) {
 // GitHub that refuses every call, and GitHub that refuses only to open a PR, hold up a
 // task alike, and gh's words say which.
 func TestALongWaitOnGitHubHoldsUp(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		refuse func(f testCrew)
 		said   string

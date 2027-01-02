@@ -157,6 +157,7 @@ func holdWorktreeHooks(t *testing.T, f testCrew) (started, release func()) {
 // While crew makes a worktree for a task that moved here, another crew command
 // takes the ledger lock at once, and what it writes stays.
 func TestNoCrewCommandWaitsWhileAWorktreeIsMade(t *testing.T) {
+	t.Parallel()
 	for _, m := range []struct {
 		name string
 		make func(f testCrew, p *Project, task Task) error

@@ -38,6 +38,7 @@ func ofReviews(records []Record) []Payload {
 // The review's record, each reviewer's findings and the move go in one commit, with
 // everything the review returned. Two reviewers' findings on one defect are two.
 func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "yes")
 	f.codexRuns(fakeCodex{Exit: 1}, codexReports(codexFound))
 	before, from := len(recordsAfter(t, task, 0)), gitRepo{t, f.Home}.git("rev-parse", "HEAD")
@@ -81,6 +82,7 @@ func TestAReviewIsRecordedWholeWithItsMove(t *testing.T) {
 // Codex may be turned off after a driver that ran it stopped. The review the next
 // driver records was made by the Claude reviewer alone, and still says what Codex cost.
 func TestAReviewKeepsCodexsRunsOnceCodexIsOff(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "yes")
 	f.codexRuns(codexReports())
 	a := watched(t, agenttest.EndsWith(limitOver), agenttest.Returns(claudeReports()))
@@ -124,6 +126,7 @@ func TestReviewMove(t *testing.T) {
 // Once a review's move is on record, the next driver goes on from there, and runs no
 // reviewer.
 func TestAReviewOnRecordIsntRunAgain(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "yes")
 	f.codexRuns(codexReports())
 	f.advanceOnce(t, task, watched(t, agenttest.Returns(claudeReports(claudeFound))))
@@ -214,6 +217,7 @@ func TestARepeatIsFlipped(t *testing.T) {
 // and is flipped by how that one was settled. A review that was never all recorded
 // doesn't count: the new review takes its place.
 func TestARepeatIsRecordedAgainstTheLatestFinding(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "no")
 	raised := func(repeats, outcome string) testFinding {
 		return testFinding{Finding: Finding{Title: "Raised before", Severity: SeverityMustFix, Repeats: repeats}, outcome: outcome}
@@ -236,6 +240,7 @@ func TestARepeatIsRecordedAgainstTheLatestFinding(t *testing.T) {
 // A review is numbered on from the newest one, whatever its number in the pass. One
 // whose findings were never all recorded has its number and its place taken.
 func TestAReviewsNumberFollowsTheNewest(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		count, number int
 		replaces      bool
@@ -260,6 +265,7 @@ func TestAReviewsNumberFollowsTheNewest(t *testing.T) {
 // A review of commits the branch no longer holds is never recorded. The task stays
 // at its step, for the next driver to review what the branch holds.
 func TestAReviewOfCommitsTheBranchDroppedIsntRecorded(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "no")
 	wt := gitRepo{t, task.Worktree()}
 	head := wt.git("rev-parse", "HEAD")
@@ -304,6 +310,7 @@ func TestBranchRangeRefusals(t *testing.T) {
 // alone: a finding the driver recorded in its reviewer's words, and an older one,
 // with no reviewer, with no more than its record holds.
 func TestTheNextReviewIsGivenTheEarlierOnes(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "yes")
 	var rs testRecords
 	rs.review(t, "2026-11-20 10:00", AutomatedReview{Number: 1, From: "f1", Head: "h1", Fork: "f1", Reviewers: reviewers},
@@ -350,6 +357,7 @@ func TestTheNextReviewIsGivenTheEarlierOnes(t *testing.T) {
 
 // The first review's reviewers are told of no earlier ones.
 func TestTheFirstReviewIsGivenNoEarlierOnes(t *testing.T) {
+	t.Parallel()
 	f, task := taskToReview(t, "no")
 	a := watched(t, agenttest.Returns(claudeReports()))
 	f.advanceOnce(t, task, a)

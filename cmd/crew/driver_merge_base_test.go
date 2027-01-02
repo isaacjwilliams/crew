@@ -16,7 +16,6 @@ import (
 // added since crew last fetched it. It gives back the task's worktree too.
 func mergingBase(t *testing.T) (testCrew, Task, gitRepo) {
 	t.Helper()
-	nothingLeftRunning(t)
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	f.pushFromElsewhere(t, "main", "base.go", "package a // the base's\n")
@@ -116,6 +115,7 @@ func TestMergingBasePushesACleanMerge(t *testing.T) {
 // What git can't merge on its own goes to a call, which is told why. crew
 // publishes nothing, and leaves the branch and the worktree as they were.
 func TestMergingBaseSendsAMergeItCantMakeToACall(t *testing.T) {
+	t.Parallel()
 	const cant = "crew couldn't bring the branch up to date with origin/main: "
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, wt gitRepo)
@@ -190,6 +190,7 @@ func TestMergingBaseLeavesADivergedBranch(t *testing.T) {
 // With origin out of reach nothing merges, and the next driver that reaches it
 // makes the move.
 func TestMergingBaseWaitsForTheBase(t *testing.T) {
+	t.Parallel()
 	f, task, wt := mergingBase(t)
 	own := wt.git("rev-parse", "HEAD")
 	before := f.branchState(t)
@@ -204,6 +205,7 @@ func TestMergingBaseWaitsForTheBase(t *testing.T) {
 // A merge whose push origin refuses isn't on the branch here either, so no later
 // driver can publish it once the task has another base.
 func TestMergingBaseDropsAMergeItCantPush(t *testing.T) {
+	t.Parallel()
 	f, task, wt := mergingBase(t)
 	own := wt.git("rev-parse", "HEAD")
 	before := f.branchState(t)
@@ -341,6 +343,7 @@ func TestMergingBaseStoppedBeforeItsMovesCommit(t *testing.T) {
 // A restack that crew was stopped in once origin had its rebase is settled
 // before the merge: until then, the branch here seems to have diverged.
 func TestMergingBaseSettlesARestackFirst(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	squashMerged, onceOriginHadIt := parentMoves[1], restackStops[2]
 	onto, base := squashMerged.move(t, f)
@@ -358,6 +361,7 @@ func TestMergingBaseSettlesARestackFirst(t *testing.T) {
 // leave the merge's changes in the worktree, staged, with the branch where it
 // was. The next one moves it.
 func TestMergingBaseFinishesAMoveGitWasStoppedIn(t *testing.T) {
+	t.Parallel()
 	f, task, wt := mergingBase(t)
 	own := wt.git("rev-parse", "HEAD")
 	f.updateBranch(t)
@@ -373,6 +377,7 @@ func TestMergingBaseFinishesAMoveGitWasStoppedIn(t *testing.T) {
 // What stops the merge commit from being made at all, and isn't a conflict, is
 // nothing a call on the branch can settle: the step fails, and says why.
 func TestMergingBaseFailsWhenItCantCommit(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, task Task, wt gitRepo)
 		why   string
@@ -403,6 +408,7 @@ func TestMergingBaseFailsWhenItCantCommit(t *testing.T) {
 // A commit someone makes on the branch while crew makes the merge stays on it:
 // crew starts over, and merges with that commit.
 func TestMergingBaseKeepsACommitMadeMeanwhile(t *testing.T) {
+	t.Parallel()
 	f, task, wt := mergingBase(t)
 	own := wt.git("rev-parse", "HEAD")
 	whileSigning(t, wt, `-c commit.gpgSign=false commit -q --allow-empty -m "Made meanwhile"`)
@@ -438,6 +444,7 @@ echo signature
 // mergeOf gives the commit crew can publish, or why it can't be, and leaves the
 // branch and the worktree as they were.
 func TestMergeOf(t *testing.T) {
+	t.Parallel()
 	onto := func(t *testing.T, wt gitRepo) { wt.git("merge", "-q", "--no-edit", "origin/main") }
 	for name, c := range map[string]struct {
 		ready   func(t *testing.T, wt gitRepo) // before crew reads where the branch is
@@ -547,6 +554,7 @@ func TestMoveToMergeLeavesAnotherBranchAlone(t *testing.T) {
 // A merge that conflicts makes no commit, and says where: the files, or what git
 // said when it names none.
 func TestMergeCommitSaysWhereItConflicts(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, wt gitRepo)
 		where string

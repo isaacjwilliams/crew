@@ -81,7 +81,6 @@ type made struct {
 // usage limit that stopped the driver is lifted. It gives back the calls made.
 func (f testCrew) driveTries(t *testing.T, task Task, tries []try, answers ...string) []made {
 	t.Helper()
-	nothingLeftRunning(t)
 	a := watched(t)
 	calls, stopped := 0, false
 	a.starting = func(agent.Spec) error {
@@ -197,6 +196,7 @@ func answerQuestion(t *testing.T, task Task, question, answer string) {
 // case the step then moves on, and the next step's call, told none of it, asks
 // a question.
 func TestDriverRunsAStepsCallAgain(t *testing.T) {
+	t.Parallel()
 	workerStep, sideStep := worker.AddressingObserver{}, worker.Observing{}
 	afterWorker, afterSide := told(worker.SecurityReviewing{}), told(worker.AddressingObserver{})
 	answered := answerTold("Keep the old flag?\nI'd drop it.", "Drop it.")
@@ -440,6 +440,7 @@ func TestDriverAsksAtTheRetryLimit(t *testing.T) {
 // observer's isn't told of the stopped one, whose copy of the branch is gone.
 // TestARefusedCallRunsAgainInItsSessionAfterAStop has a refusal with none stopped.
 func TestAReleasedCallIsToldWhatTheStepLeft(t *testing.T) {
+	t.Parallel()
 	const why = "The evidence for criterion 2 is stale."
 	for step, ofStopped := range map[worker.Caller][]string{worker.AddressingObserver{}: {stoppedTold}, worker.Observing{}: nil} {
 		isAnswered := func(t *testing.T, f testCrew, task Task) {
@@ -509,6 +510,7 @@ func TestARefusedCallRunsAgainInItsSessionAfterAStop(t *testing.T) {
 // Only a call recorded as having died counts, not one crew cut short on
 // purpose, even when both say the same why.
 func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
+	t.Parallel()
 	const answer = "Try again."
 	step := worker.Observing{}
 	f := newTestCrew(t, "git")
@@ -531,6 +533,7 @@ func TestDriverCountsNoCallCutShortOnPurpose(t *testing.T) {
 // The limit's question goes to a goal's lead, as a worker's own does. It's
 // listed for people, and a driver started again leaves it waiting.
 func TestDriverWaitsAtTheRetryLimitForAGoalsLead(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	_, task := f.goalTask(t)
 	f.enter(t, task, worker.Observing{})
@@ -563,6 +566,7 @@ func answeredQuestion(t *testing.T, task Task, question, answer string) string {
 // why. A repair, a record of a step crew has, is all it takes to go on, and the
 // step's next call is told the answer that none was told before.
 func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	id := answeredQuestion(t, task, "Keep the old flag?", "Drop it.")
@@ -588,6 +592,7 @@ func TestDriverStopsAtAStepItCantLoad(t *testing.T) {
 // A task on two questions, as crew migrate can leave one, stays there until both
 // have an answer, whichever comes first. Its call is then told both.
 func TestDriverWaitsForEveryAnswerOfAStep(t *testing.T) {
+	t.Parallel()
 	for _, first := range []int{0, 1} {
 		t.Run(fmt.Sprintf("question %d answered first", first+1), func(t *testing.T) {
 			f := newTestCrew(t, "git")
@@ -617,6 +622,7 @@ func TestDriverWaitsForEveryAnswerOfAStep(t *testing.T) {
 // Steps the task has left don't stop the driver, whatever became of them or
 // their moves. An answer given in one still reaches the next call.
 func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {
+	t.Parallel()
 	const question, answer = "Keep the old flag?", "Drop it."
 	waited := func(id, data string) Stepped {
 		return Stepped{Step: "blocked", Move: "Asked", Data: json.RawMessage(strings.ReplaceAll(data, "ID", id))}
@@ -645,6 +651,7 @@ func TestDriverGoesOnFromStepsItCantLoad(t *testing.T) {
 // A repair may say any move, and wait on the same question again: the answer
 // is told once, after any the step had before it.
 func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
@@ -660,6 +667,7 @@ func TestDriverTellsEachAnswerOnceAfterARepair(t *testing.T) {
 // An answer given at an earlier step isn't told to the one after it, even when
 // crew can't load that step, or its records come last in the file.
 func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
+	t.Parallel()
 	next := &Stepped{Step: "addressing-observer", Move: "Found"}
 	for name, leaves := range map[string]func(t *testing.T, f testCrew, task Task, answered string){
 		"one crew can't load, whose call returned": func(t *testing.T, f testCrew, task Task, answered string) {
@@ -697,11 +705,12 @@ func TestDriverTellsNoAnswerFromAnEarlierStep(t *testing.T) {
 
 // swapReading has the driver read the return of an S's call with the reading of
 // gives for it.
-func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
-	t.Helper()
-	read := readingOf
-	t.Cleanup(func() { readingOf = read })
-	readingOf = func(step worker.Step) reading {
+func swapReading[S worker.Step](f testCrew, of func(S) reading) {
+	read := f.swappedReading
+	if read == nil {
+		read = readingOf
+	}
+	f.swappedReading = func(step worker.Step) reading {
 		if s, ok := step.(S); ok {
 			return of(s)
 		}
@@ -712,10 +721,11 @@ func swapReading[S worker.Step](t *testing.T, of func(S) reading) {
 // A worker call resumes the session, but a repair that puts the task at another
 // step gives that step's own prompt: the session hasn't had it.
 func TestDriverGivesARepairedStepItsOwnPrompt(t *testing.T) {
-	swapReading(t, func(s worker.AddressingSecurity) reading { // its own reading is still to come
+	t.Parallel()
+	f := newTestCrew(t, "git")
+	swapReading(f, func(s worker.AddressingSecurity) reading { // its own reading is still to come
 		return readAs(func(r worker.SecurityAddressed) stepMove { return stepMove{"Addressed", s.Addressed(r)} })
 	})
-	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.AddressingObserver{})
 	a := watched(t, agenttest.Returns(asks), agenttest.Returns(asks))
 	if err := f.driveWith(task, a); err != nil {
@@ -762,7 +772,7 @@ func TestDriverWaitsOnAQuestionAboutTheBase(t *testing.T) {
 	answerOpen(t, task, "I set it.")
 	answered := len(recordsAfter(t, task, 0))
 	// The task has no PR, so its hand-over leads to a step the driver stops at here.
-	swapReading(t, func(worker.OpeningPR) reading { return nil })
+	swapReading(f, func(worker.OpeningPR) reading { return nil })
 	if err := f.driveWith(task, a); err == nil || !strings.Contains(err.Error(), "can't run "+testTask+"'s step opening-pr yet") {
 		t.Errorf("once it's answered, the driver says %v, want it to hand over, and stop at opening-pr", err)
 	}
@@ -850,6 +860,7 @@ type resolution interface {
 // step's own base check found the conflict. After a fix, or another step's
 // conflict, the task comes to it anew.
 func TestAnswersToldToGatheringEvidence(t *testing.T) {
+	t.Parallel()
 	step := worker.GatheringEvidence{}
 	flag, rename := answerTold("Keep the flag?", "Drop it."), answerTold("Rename it?", "Yes.")
 	asksOfTheFlag := func(t *testing.T, f testCrew, task Task) {
@@ -990,6 +1001,7 @@ func TestACallIsToldWhyTheTaskCameToItsStep(t *testing.T) {
 // A step's next call is told the answer the step got before its base check found
 // a conflict.
 func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{})
 	f.asksAndIsAnswered(t, task, worker.Observing{}, "Keep the old flag?", "Drop it.")
@@ -1004,21 +1016,22 @@ func TestDriverTellsACallItsAnswerFromBeforeAConflict(t *testing.T) {
 // the worker session, where Resolving's call was the last one, so it's told its
 // whole prompt.
 func TestDriverTellsACallItsAnswerAfterAResolutionThatNeedsNoReview(t *testing.T) {
+	t.Parallel()
 	gathering := worker.GatheringEvidence{}
+	f := newTestCrew(t, "git")
 	// The steps' own readings need a conflict on the branch, a review of it, and a brief
 	// with criteria and evidence.
-	swapReading(t, func(s worker.Resolving) reading {
+	swapReading(f, func(s worker.Resolving) reading {
 		return readAs(func(r worker.Resolved) stepMove {
 			return stepMove{moveResolvedAfterReview, s.ResolvedAfterReview(r)}
 		})
 	})
-	swapReading(t, func(s worker.JudgingResolution) reading {
+	swapReading(f, func(s worker.JudgingResolution) reading {
 		return readAs(func(r worker.ResolutionJudged) stepMove { return stepMove{moveNoReview, s.NoReview(r)} })
 	})
-	swapReading(t, func(s worker.GatheringEvidence) reading {
+	swapReading(f, func(s worker.GatheringEvidence) reading {
 		return readAs(func(r worker.Gathered) stepMove { return stepMove{"AllHeld", s.AllHeld(r)} })
 	})
-	f := newTestCrew(t, "git")
 	task := f.taskAt(t, gathering)
 	f.asksAndIsAnswered(t, task, gathering, "Keep the flag?", "Drop it.")
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
@@ -1102,6 +1115,7 @@ func (f testCrew) movedAt(t *testing.T, task Task, at time.Time, move string, st
 // printedBy is what do prints on stdout.
 func printedBy(t *testing.T, do func()) string {
 	t.Helper()
+	notParallel(t)
 	file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
 	if err != nil {
 		t.Fatal(err)

@@ -177,6 +177,7 @@ func splitParent(t *testing.T, f testCrew) {
 // Before its first hand-over, a task stacked on a split task is told to move
 // onto the last piece, and once it has, nothing is left to move.
 func TestCheckBaseMovesATaskStackedOnASplitTaskOntoTheLastPiece(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	g := gitRepo{t, f.repo}
 	g.git("push", "-q", "origin", "main:refs/heads/"+parentBranch)

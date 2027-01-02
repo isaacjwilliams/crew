@@ -461,6 +461,7 @@ func (h *roundsHistory) nothingToDo(t *testing.T, command, want string) {
 // round isn't written.
 func (h *roundsHistory) failToWrite(t *testing.T, args ...string) {
 	t.Helper()
+	notParallel(t)
 	rename = func(_, _ string) error { return errors.New("the write didn't land") }
 	defer func() { rename = os.Rename }()
 	if said, err := h.run(t, args...); err == nil {

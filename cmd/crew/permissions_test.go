@@ -20,8 +20,7 @@ import (
 // crew builds them from the shipped files.
 func launchPermissions(t *testing.T) map[string]*object {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	ownHome(t)
 	home, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)

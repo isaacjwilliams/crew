@@ -164,6 +164,7 @@ func TestCheckSizeMoves(t *testing.T) {
 // The driver makes the size check's move with no call, and commits it before
 // it goes on to the next step's call.
 func TestDriverCommitsTheSizeChecksMoveFirst(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.CheckingSize{})
 	at := recordsAfter(t, task, 0)
@@ -260,6 +261,7 @@ var parentMerges = map[string][]func(t *testing.T, f testCrew){
 // the tasks share. The driver leaves the size check by the move that size calls
 // for: counted with the parent's lines it would be past the limit of 2.
 func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
+	t.Parallel()
 	for name, merge := range parentMerges {
 		for fetcher, fetch := range map[string]func(t *testing.T, f testCrew){
 			"its own driver's fetch": func(*testing.T, testCrew) {},
@@ -272,7 +274,6 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 			},
 		} {
 			t.Run(name+", "+fetcher, func(t *testing.T) {
-				nothingLeftRunning(t)
 				f, task, _ := handedOverOnAParent(t)
 				f.setting(t, "MAX_PR_LINES=2")
 				wantOwnSize(t, task)
@@ -308,7 +309,6 @@ func TestAStackedTasksSizeIsItsOwnCommits(t *testing.T) {
 // With the parent's branch gone and no base_sha, nothing says where the task's
 // own work starts.
 func TestDriverCountsNoSizeWithNothingToSayWhereTheWorkStarts(t *testing.T) {
-	nothingLeftRunning(t)
 	f, task, _ := handedOverOnAParent(t)
 	parentSquashMerged(t, f)
 	gitRepo{t, f.repo}.git("fetch", "-q", "--prune", "origin")

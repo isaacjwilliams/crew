@@ -483,6 +483,7 @@ exec git upload-pack "$@"
 // commits those commands make meanwhile are in the ledger the push ends with,
 // along with origin's and this machine's own.
 func TestNoCrewCommandWaitsOnTheLedgerPushsFetches(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.task(t)
 	f.ledgerOrigin(t)

@@ -108,6 +108,7 @@ func TestAConflictSettledAfterAReviewIsJudged(t *testing.T) {
 // A resolution that needs a review gets one once every check holds, whatever the task's
 // budget has left.
 func TestAResolutionIsReviewedWithNoReviewsLeft(t *testing.T) {
+	t.Parallel()
 	for name, reviews := range map[string]string{"automated review is off": "no", "the budget is spent": "1"} {
 		t.Run(name, func(t *testing.T) {
 			s := judgedSettling(t, settlings["a round"])
@@ -129,6 +130,7 @@ func TestAResolutionIsReviewedWithNoReviewsLeft(t *testing.T) {
 // Which resolutions are judged is read from the branch and the records, whatever crew
 // said stopped it.
 func TestWhichResolutionsAreJudged(t *testing.T) {
+	t.Parallel()
 	noConflict := func(t *testing.T, f testCrew) {
 		f.pushFromElsewhere(t, parentBranch, "other.go", "package a // the parent's third\n")
 		gitRepo{t, f.worktree()}.write("sort.go", "package a // sorts both ways\n")
@@ -169,6 +171,7 @@ func TestWhichResolutionsAreJudged(t *testing.T) {
 // took, and nothing else of the branch. SINCE is the base's commit, WAS the
 // branch's before, and START the one the task's own work started from.
 func TestResolutionToldHoldsAllThatSettlingChanged(t *testing.T) {
+	t.Parallel()
 	aMerge := func(t *testing.T) (testCrew, Task) {
 		f, task, _, _ := roundsConflict(t)
 		return f, task
@@ -264,6 +267,7 @@ deleted file mode 100644
 // The judge's call is given the resolution, with what each of the calls that settled it
 // changed.
 func TestTheJudgeIsGivenWhatEveryCallSettled(t *testing.T) {
+	t.Parallel()
 	f, task, wt, settles := roundsConflict(t)
 	recordReviews(t, task, aReview)
 	a := watched(t)
@@ -310,6 +314,7 @@ func TestCheckJudged(t *testing.T) {
 // A refused verdict says nothing on the PR. The next call is told why, and its own
 // verdict stands.
 func TestARefusedVerdictIsJudgedAgain(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a round"])
 	incomplete := verdict(false)
 	incomplete.Why = ""
@@ -360,6 +365,7 @@ func TestAVerdictIsPostedOnceAfterAStop(t *testing.T) {
 // While crew can't put a verdict on the PR, the task waits, with the reason in
 // drive.log. Once it can, the verdict is there with no second call.
 func TestAVerdictWaitsForThePR(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		// stops keeps crew from posting, from before the conflict is settled or while the
 		// judge reads.
@@ -435,6 +441,7 @@ func (f testCrew) forgets(t *testing.T, commit string) {
 // Once a rebase is on origin, a machine the task moves to can't get the branch as it was
 // before, which a judge would need. The task is then reviewed with no verdict.
 func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
+	t.Parallel()
 	for name, pushedByHand := range map[string]bool{
 		"moved at the judging step":                                   false,
 		"moved at the settling step, after a push crew couldn't make": true,
@@ -462,6 +469,7 @@ func TestAResolutionIsReviewedWhereItCantBeJudged(t *testing.T) {
 // When the settled branch was rewritten on origin before the task moved here, nothing can
 // bring the commit it was settled at. The task is reviewed rather than left waiting.
 func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready    func(t *testing.T) settling
 		rewrites func(t *testing.T, s settling)
@@ -500,6 +508,7 @@ func TestAResolutionRewrittenOnOriginIsReviewed(t *testing.T) {
 // branch looks settled, since it was updated from the base on GitHub, but it lacks what
 // the call made of an edit in the worktree.
 func TestAResolutionLostWithItsMachineIsAskedAbout(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
 	wt.git("fetch", "-q", "origin")
@@ -537,6 +546,7 @@ func TestAResolutionLostWithItsMachineIsAskedAbout(t *testing.T) {
 // A verdict that waits for GitHub is posted, and crew goes by it, on a machine that
 // couldn't have judged the resolution itself.
 func TestAKeptVerdictIsPostedWhereItCantBeJudged(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a restack"])
 	was := gitRepo{t, s.f.worktree()}.git("rev-parse", "HEAD")
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), func() string {
@@ -556,6 +566,7 @@ func TestAKeptVerdictIsPostedWhereItCantBeJudged(t *testing.T) {
 // can't tell yet whether it can judge the resolution. It waits, and the resolution is
 // judged once origin is back.
 func TestAResolutionWaitsForOriginToBeJudged(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))
@@ -578,6 +589,7 @@ func TestAResolutionWaitsForOriginToBeJudged(t *testing.T) {
 
 // crew feedback, reading the whole PR again, finds nothing new in a verdict.
 func TestFeedbackReadsNoVerdict(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a round"])
 	s.f.fakes.gh.Login = "me"
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task), replies(returning(verdict(true)))))
@@ -598,6 +610,7 @@ func TestFeedbackReadsNoVerdict(t *testing.T) {
 // though the resolution needs no review, however the call ended. The commit stays on
 // the branch, here and on origin. A call that changed nothing owes no review.
 func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
+	t.Parallel()
 	commits := func(_ *testing.T, wt gitRepo) { wt.commit("a fix", "b.go", "package a\n") }
 	edits := func(_ *testing.T, wt gitRepo) { wt.write("b.go", "package a\n") }
 	nothing := func(*testing.T, gitRepo) {}
@@ -683,6 +696,7 @@ func TestAChangeMadeWhileJudgingIsReviewed(t *testing.T) {
 
 // Someone may commit while GitHub takes the verdict. That's reviewed too.
 func TestAChangeMadeWhileTheVerdictIsPostedIsReviewed(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
 	s.f.fakes.gh.Posted = func() {
@@ -701,6 +715,7 @@ func TestAChangeMadeWhileTheVerdictIsPostedIsReviewed(t *testing.T) {
 // Its evidence is gathered for a review, whether that step is GatheringEvidence or a
 // hand-over, which refuses the evidence as it was.
 func TestAChangeMadeAsTheMoveIsDecidedIsReviewed(t *testing.T) {
+	t.Parallel()
 	for name, moves := range map[string][]string{
 		"a round":   {moveNoReview, moveCommitted},
 		"a restack": {moveNoReview, moveRefusedEvidence, moveCommitted},
@@ -734,6 +749,7 @@ func TestAChangeMadeAsTheMoveIsDecidedIsReviewed(t *testing.T) {
 // A judging call on another host may have pushed a commit that no record here tells of.
 // What origin's branch gained is reviewed.
 func TestAChangeFromAJudgeOnAnotherHostIsReviewed(t *testing.T) {
+	t.Parallel()
 	s := judgedSettling(t, settlings["a round"])
 	wt := gitRepo{t, s.f.worktree()}
 	s.f.driveTurns(t, s.task, takingTurns(t, s.f.settles(t, s.task)))

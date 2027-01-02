@@ -16,6 +16,7 @@ import (
 // withoutEyes runs the test's calls without crew's 👀, which would read the PR in the
 // background as the test changes it.
 func withoutEyes(t *testing.T) {
+	notParallel(t)
 	run := besideTheCall
 	t.Cleanup(func() { besideTheCall = run })
 	besideTheCall = func(func()) {}
@@ -135,7 +136,6 @@ func TestAStopWhilePostingPostsNoReplyTwice(t *testing.T) {
 	for stop := 1; stop <= len(allPosted); stop++ {
 		t.Run(fmt.Sprintf("after %d", stop), func(t *testing.T) {
 			f, task, _ := commentedPR(t)
-			nothingLeftRunning(t)
 			a := takingTurns(t, returningAnswers)
 			f.diesOncePosted(stop)
 			f.driveUntilDead(task, a)

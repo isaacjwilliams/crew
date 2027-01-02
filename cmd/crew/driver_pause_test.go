@@ -131,9 +131,10 @@ func TestDriverStartsNoCallWhileItsProjectIsPaused(t *testing.T) {
 // A return kept while its work waited on GitHub waits for a paused project's resume too,
 // since its work may change the PR. Then it makes its move, with no new call for its step.
 func TestAKeptReturnWaitsForItsProjectsResume(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.OpeningPR{})
-	openingPRDoes(t, listsPRs)
+	f.openingPRDoes(listsPRs)
 	a := watched(t, agenttest.Returns(prText))
 	f.fakes.gh.Down = true
 	if err := f.driveWith(task, a); err != nil {
@@ -313,6 +314,7 @@ func TestACallThatWrapsUpAfterItsDriverDiedIsCutShort(t *testing.T) {
 // Once the project is resumed, an order of the pause's that comes late neither ends the
 // call nor tells it to wrap up.
 func TestAPauseOfAResumedProjectLeavesTheCallAlone(t *testing.T) {
+	t.Parallel()
 	step := worker.AddressingObserver{}
 	for _, do := range []string{doWrapUp, doPause} {
 		t.Run(do, func(t *testing.T) {
@@ -445,7 +447,8 @@ func TestThePauseAndQuitOrdersNameWhatStillRuns(t *testing.T) {
 			a := watched(t, agenttest.Exits())
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			pause(t, f, task.Project())
-			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil } // testCrewIn puts it back
+			restoreGroupCalls(t)
+			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			wantSaid(t, f.steerNow(task, a, do), "refused: "+task.ID()+" stays at "+step.Name()+", with no end on record for its call "+
 				firstCall(t, task)+", since crew couldn't end all it started: processes [42] still run")
 		})

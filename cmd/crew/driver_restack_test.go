@@ -14,7 +14,7 @@ import (
 func (f testCrew) followed(t *testing.T, task Task, step worker.Step, moves ...string) *Stepped {
 	t.Helper()
 	// The driver stops at a step that makes a call.
-	swapReading(t, func(worker.Step) reading { return nil })
+	swapReading(f, func(worker.Step) reading { return nil })
 	f.enter(t, task, step)
 	before := len(recordsAfter(t, task, 0))
 	f.driveOn(t, task)
@@ -83,6 +83,7 @@ func TestATaskWithTheUserRetargetsItsPR(t *testing.T) {
 // user, and so does a PR whose branch doesn't start on its base. drive.log says
 // what the move waits for.
 func TestATaskWithTheUserStaysWhile(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, task Task)
 		waits string // for what, as drive.log says; empty when no move is due
@@ -154,6 +155,7 @@ func TestAMergedTaskDoesntFollowItsParent(t *testing.T) {
 // Only the task's records say what was sent: the last restack or retarget isn't
 // sent again, whatever came of it, and any other is.
 func TestATaskWithTheUserIsSentToATargetOnce(t *testing.T) {
+	t.Parallel()
 	restackDue := func(t *testing.T, f testCrew, _ Task) worker.Step {
 		parentGetsCommits(t, f)
 		return worker.Restacking{Target: gitRepo{t, f.origin}.git("rev-parse", parentBranch)}
@@ -235,6 +237,7 @@ var restackBlockers = map[string]struct {
 // A restack that needs judgment goes to a call, told what it faces, with the
 // branch, the worktree, origin and the PR as they were.
 func TestARestackThatNeedsJudgmentGoesToACall(t *testing.T) {
+	t.Parallel()
 	for name, c := range restackBlockers {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
@@ -314,7 +317,6 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 		for moved, move := range c.moves {
 			t.Run(blocker+", "+moved, func(t *testing.T) {
 				f, task, _ := handedOverOnAParent(t)
-				nothingLeftRunning(t)
 				old, wt := task.Get("base_sha"), gitRepo{t, f.worktree()}
 				_, base := move(t, f)
 				restackBlockers[blocker].stop(t, f, base)
@@ -374,6 +376,7 @@ func TestARestackACallSettledEndsWhereACleanOneDoes(t *testing.T) {
 // push goes through: once origin takes it, the branch is on where the parent is
 // then, with only the task's own commits.
 func TestARestackWhosePushIsRefusedFollowsAParentThatMovesAgain(t *testing.T) {
+	t.Parallel()
 	for _, m := range []parentMove{parentMoves[0], parentMoves[2]} { // new commits, a rebase
 		t.Run(m.name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -400,6 +403,7 @@ func TestARestackWhosePushIsRefusedFollowsAParentThatMovesAgain(t *testing.T) {
 // A restack crew made while origin refused its push may meet a conflict, with origin still
 // refusing as the next driver starts. The restack reaches origin before the call starts.
 func TestARestackWhosePushWaitedReachesOriginBeforeACall(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, true)
 	wt := gitRepo{t, f.worktree()}
 	parentGetsCommits(t, f)
@@ -492,6 +496,7 @@ func TestARetargetThatWasKilledIsFinishedOnce(t *testing.T) {
 // step, with no call and nothing counted, however many drivers try. The first
 // one they answer finishes it, with no second rebase.
 func TestARestackOrARetargetWaitsForOriginAndGitHub(t *testing.T) {
+	t.Parallel()
 	away := func(t *testing.T, f testCrew) func() {
 		wt := gitRepo{t, f.worktree()}
 		cutOff(wt)
@@ -592,6 +597,7 @@ func (f testCrew) stepAlone(t *testing.T, task Task, step worker.Step) {
 // Neither step loses a commit: one that only origin's branch has, as it is now,
 // comes here first, and one that only the branch here has reaches origin.
 func TestARestackOrARetargetKeepsCommitsFromBothSides(t *testing.T) {
+	t.Parallel()
 	for name, s := range followSteps {
 		for side, commit := range commitsOnOneSide {
 			t.Run(name+", "+side, func(t *testing.T) {
@@ -612,6 +618,7 @@ func TestARestackOrARetargetKeepsCommitsFromBothSides(t *testing.T) {
 // changes neither, nor the PR, and the task waits for a person. A rebase that
 // would conflict starts no call meanwhile.
 func TestARestackOrARetargetWaitsWhileTheBranchesDisagree(t *testing.T) {
+	t.Parallel()
 	for name, s := range followSteps {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)
