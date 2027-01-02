@@ -26,7 +26,9 @@ package main
 // the live view or the tick needs it, the same way: its path reports through
 // c.warn and c.printf, and it returns a value. Anything that can only be known by
 // trying goes in that value or in an error of its own type, which its caller
-// tells apart with errors.As, never by reading the message.
+// tells apart with errors.As, never by reading the message. What sync and mcp sync
+// return doesn't say what they changed, so the tick shows only their warnings and
+// errors.
 
 import (
 	"fmt"
@@ -63,7 +65,7 @@ func (c *Crew) warn(format string, a ...any) {
 }
 
 // out is where an operation says what it did: stdout, or nowhere in-process or
-// with noOutput, where its result says it instead.
+// with noOutput, where its caller has only what it returned.
 func (c *Crew) out() io.Writer {
 	if c.inProcess || c.noOutput {
 		return io.Discard

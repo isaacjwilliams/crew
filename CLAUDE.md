@@ -65,7 +65,7 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - A command returns its refusal as an error: `fail` (exit 1), `notYet` (exit 4, a dispatch that only has to wait; `crew cleanup` also exits 4 (`exitNotYet`) for a task it leaves, which tick reads) or `exitQuietly(code)`. `warn` is for what doesn't stop it.
 - **Operations:** a command that other crew code calls directly (`crew status`'s live view, or `crew tick`) is an operation. Follow the comment at the top of `cmd/crew/operation.go`: on its path, report through `c.warn` and `c.printf`, never `warn` or `fmt.Print`, and return what happened as a value.
 - **`crew tick`** only does what other `crew` commands do, a step at a time, so a step that refuses, fails or crashes skips itself and not the rest. Give it new duties as `crew` commands first.
-  - It calls `crew sync`, `mcp sync`, `feedback`, `ci-fix` and `catch-up` as operations (`callStep`), and says of each what the operation returned. Add a new step this way.
+  - It calls `crew sync`, `mcp sync`, `feedback`, `ci-fix` and `catch-up` as operations (`callStep`). It tells of the rounds and questions that `feedback`, `ci-fix` and `catch-up` return, and shows only the warnings and errors of `sync` and `mcp sync`. Add a new step this way.
   - `crew cleanup`, `dispatch`, `goal followup` and `goal done` still run as processes of their own (`step`).
   - It starts two it doesn't wait for: `crew drive` (`startDriver`) and `crew evidence --push` (`tickEvidence`).
 - **`crew`** has one `cmd…` function per subcommand. A new subcommand goes in a file of its own, `cmd/crew/cmd_<name>.go`, with its tests in `cmd_<name>_test.go`, so two branches that each add one change no line in common. It also needs:

@@ -61,8 +61,8 @@ type Crew struct {
 	inProcess bool
 	warnings  []string
 
-	// noOutput: an operation on this Crew doesn't print what it did, because its
-	// caller says it, from what the operation returned. Its warnings still show.
+	// noOutput: an operation on this Crew doesn't print what it did. Its caller
+	// knows only what the operation returned. Its warnings still show.
 	noOutput bool
 }
 

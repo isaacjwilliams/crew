@@ -13,10 +13,11 @@ package main
 //
 // Every step is a crew command's work, and one that refuses, fails or crashes skips
 // that step and not the rest. The steps that sync, rebuild the mcp files and record what
-// a PR's comments, CI and base say are operations the tick calls itself (callStep), and
-// what it says of each is what the operation returned. Each of the others runs as a
-// process of its own (step). A tick waits for each step but two: a driver, which can run
-// for hours, and a push of evidence, whose repo may never answer. The stand-down and the
+// a PR's comments, CI and base say are operations the tick calls itself (callStep). It
+// tells of the rounds and questions that the steps reading a PR return. Of sync and mcp
+// sync, it shows only the warnings and errors. Each of the other steps runs as a process
+// of its own (step). A tick waits for each step but two: a driver, which can run for
+// hours, and a push of evidence, whose repo may never answer. The stand-down and the
 // lease check are gates, not steps: they decide whether the tick does anything.
 
 import (
@@ -206,9 +207,9 @@ func (c *Crew) tickEvidence(scope string) {
 // callStep runs op, an operation (operation.go), as a step of the tick in the tick's
 // own process. name is the crew command whose work it is. op gets a Crew of its own, so
 // it takes the ledger lock as another crew command would, and the lock is free once it
-// returns. What it did isn't printed: the tick says it, from what op returned. Its
-// warnings are shown as they come, and its error once it ends. A panic ends only the
-// step: it's an error that says the step crashed.
+// returns. What op prints of its work is thrown away: whatever the tick is to tell of, op
+// has to return. Its warnings are shown as they come, and its error once it ends. A panic
+// ends only the step: it's an error that says the step crashed.
 func (c *Crew) callStep(name string, op func(*Crew) error) (err error) {
 	stepCalled.Store(&name)
 	defer stepCalled.Store(nil)
