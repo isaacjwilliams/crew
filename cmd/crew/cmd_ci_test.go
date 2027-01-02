@@ -79,3 +79,30 @@ func TestCIFixCountsFromTheLatestWordOnEachHead(t *testing.T) {
 		}
 	})
 }
+
+// crew ci-fix's caller learns from what it returns whether it sent the worker a round,
+// asked the user or had nothing to report.
+func TestCIFixReturnsItsRoundOrItsQuestion(t *testing.T) {
+	h := newRoundsHistory(t) // MAX_CI_FIXES=1
+	ciFix := func(wantExit int) redCIReport {
+		t.Helper()
+		reported, err := h.ciFix(h.projectOf(t, h.task), h.task)
+		h.unlock()
+		if exitCode(err) != wantExit {
+			t.Fatalf("ciFix gave %v, want exit %d", err, wantExit)
+		}
+		return reported
+	}
+
+	h.ciFails("aaaa111", "test")
+	if got := ciFix(0); got.round == nil || got.round.Number != 1 || got.round.RedCI.Head != "aaaa111" || got.question != nil || got.fixes != 0 {
+		t.Errorf("for the first red head ciFix returned %+v, want round 1 on aaaa111, after no fixes", got)
+	}
+	if got := ciFix(3); got != (redCIReport{}) {
+		t.Errorf("for a head reported already ciFix returned %+v, want nothing", got)
+	}
+	h.ciFails("bbbb222", "test")
+	if got := ciFix(0); got.round != nil || got.question == nil || got.question.Head != "bbbb222" || got.fixes != 1 {
+		t.Errorf("past MAX_CI_FIXES ciFix returned %+v, want a question on bbbb222, after 1 fix", got)
+	}
+}

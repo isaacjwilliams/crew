@@ -24,6 +24,17 @@ func TestAnOperationInProcessWritesNothingToTheTerminal(t *testing.T) {
 	}
 }
 
+// With noOutput, what an operation did isn't printed, and its warnings still are.
+func TestAnOperationWithNoOutputPrintsOnlyItsWarnings(t *testing.T) {
+	c := Crew{noOutput: true}
+	said := watchStreams(t)
+	c.printf("done\n")
+	c.warn("mind the %s", "gap")
+	if stdout, stderr := said(); stdout != "" || stderr != "crew: mind the gap\n" {
+		t.Errorf("the operation printed %q, and %q on stderr; want only its warning, on stderr", stdout, stderr)
+	}
+}
+
 // A call that an operation in-process makes past its limit is the operation's to report:
 // crew's own report of it doesn't reach the terminal.
 func TestAnOperationInProcessKeepsAStoppedCallOffTheTerminal(t *testing.T) {

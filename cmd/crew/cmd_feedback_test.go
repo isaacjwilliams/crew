@@ -376,6 +376,51 @@ func TestFeedbackFinishesALaggedCommentsQuestion(t *testing.T) {
 	}
 }
 
+// crew feedback's caller learns from what it returns which rounds and questions it
+// wrote, those that a stopped run had only recorded included.
+func TestFeedbackReturnsTheRoundsAndQuestionsItWrote(t *testing.T) {
+	mine := userComment(1, "Not this way.")
+	theirs := fakeComment{ID: 2, Login: "them", Collaborator: true, Body: "Why?", At: time.Now()}
+	for name, c := range map[string]struct {
+		comments  []fakeComment
+		stopped   bool // an earlier run recorded it, and stopped before writing it into the task
+		rounds    []int
+		questions []string // the comments they ask about
+		exit      int
+	}{
+		"nothing new":              {exit: 3},
+		"a round and a question":   {comments: []fakeComment{mine, theirs}, rounds: []int{1}, questions: []string{"comment 2"}},
+		"a stopped run's round":    {comments: []fakeComment{mine}, stopped: true, rounds: []int{1}},
+		"a stopped run's question": {comments: []fakeComment{theirs}, stopped: true, questions: []string{"comment 2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRoundsHistory(t)
+			h.fakes.gh.Comments = c.comments
+			if c.stopped {
+				h.stopAfterRecord(t, "feedback", testTask)
+			}
+
+			found, err := h.feedback(h.projectOf(t, h.task), h.task, "", "crew feedback", "")
+			h.unlock()
+
+			if exitCode(err) != c.exit {
+				t.Fatalf("feedback gave %v, want exit %d", err, c.exit)
+			}
+			var rounds []int
+			for _, r := range found.rounds {
+				rounds = append(rounds, r.Round().Number)
+			}
+			var questions []string
+			for _, r := range found.questions {
+				questions = append(questions, r.Question().Comment)
+			}
+			if !slices.Equal(rounds, c.rounds) || !slices.Equal(questions, c.questions) {
+				t.Errorf("feedback returned the rounds %v and questions about %q, want %v and %q", rounds, questions, c.rounds, c.questions)
+			}
+		})
+	}
+}
+
 // openCount is how many questions on the task are open.
 func openCount(t Task) int {
 	open, _ := t.OpenQuestions()
