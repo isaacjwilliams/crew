@@ -14,8 +14,8 @@ var termGrace = 10 * time.Second
 
 // stopProcessesIn ends the background processes still running in the
 // directories, such as a dev server a worker started in a background shell,
-// and says what it's doing, with one wait for all the directories
-// (stopProcesses).
+// and says what it's doing. It sends TERM, then KILL to any still running after
+// 10 seconds: one wait for all the directories.
 func stopProcessesIn(dirs ...string) {
 	in, err := proc.WorkingIn(dirs...)
 	if err != nil {
@@ -29,12 +29,6 @@ func stopProcessesIn(dirs ...string) {
 			pids = append(pids, in[dir]...)
 		}
 	}
-	stopProcesses(pids)
-}
-
-// stopProcesses sends pids TERM, then KILL to any still running after termGrace, which it
-// warns of.
-func stopProcesses(pids []int) {
 	if len(pids) == 0 {
 		return
 	}

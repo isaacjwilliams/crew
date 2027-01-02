@@ -49,13 +49,18 @@ func (g Group) Running() ([]int, error) {
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
 func (g Group) End(grace time.Duration) ([]int, error) {
-	return thisMachine.end(g.members(), grace)
+	return End(g.members(), grace)
 }
 
-// end sends TERM to the processes running lists, then KILL to those still
+// End sends TERM to the processes running lists, then KILL to those still
 // running after grace (killAll), and returns those still running after that.
 // running is asked afresh each time, so a process started after the TERM gets
-// the KILL. When running fails, end returns its error.
+// the KILL. When running fails, End returns its error.
+func End(running func() ([]int, error), grace time.Duration) ([]int, error) {
+	return thisMachine.end(running, grace)
+}
+
+// end is End on m.
 func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
 	left, err := running()
 	if err != nil || len(left) == 0 {

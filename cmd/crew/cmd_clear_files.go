@@ -68,9 +68,10 @@ func (c *Crew) clearFiles(t Task) (why string, err error) {
 	if err != nil {
 		return "", err
 	}
-	// First, so that nothing writes there again once it's gone.
-	if err := stopProcessesUsing(t, dirs); err != nil {
-		warn("couldn't list the processes that use %s's folders, so they're left running: %v", t.ID(), err)
+	// First, so that nothing writes there again once it's gone. While a process may still
+	// run, the folders stay: they're what has a later tick try again.
+	if why := stopProcessesUsing(t, dirs); why != "" {
+		return why, nil
 	}
 	var stay []string
 	for _, dir := range dirs {
@@ -127,35 +128,60 @@ func foldersLeft(t Task) ([]string, error) {
 	return left, nil
 }
 
-// stopProcessesUsing ends the processes that t's calls left running with its temp
-// folder as theirs, wherever they work, and those that work in dirs. A call's own group
-// ends with it, but what a driver that was killed had started may still run. It finds the
-// first kind by the TMPDIR that env (agent/claude) and waitForCodex give a call, which is
-// tempDir's path exactly. When something replaced the temp folder with a symlink, what works
-// where that leads isn't the task's.
-func stopProcessesUsing(t Task, dirs []string) error {
+// stopProcessesUsing ends the processes that t's calls left running (processesUsing), and
+// what those start meanwhile. It says why when one may still run. A call's own group ends
+// with it, but what a driver that was killed had started may still run.
+func stopProcessesUsing(t Task, dirs []string) (why string) {
+	running := func() ([]int, error) {
+		pids, err := processesUsing(t, dirs)
+		if err != nil || len(pids) > 0 {
+			return pids, err
+		}
+		// One that exits while crew looks may have started another, which that look missed.
+		return processesUsing(t, dirs)
+	}
+	left, err := running()
+	if err == nil && len(left) > 0 {
+		fmt.Printf("stopping %d process(es) that %s left running\n", len(left), t.ID())
+		left, err = proc.End(running, termGrace)
+	}
+	if err != nil {
+		return fmt.Sprintf("crew can't list the processes that use them: %v", err)
+	}
+	if len(left) > 0 {
+		return fmt.Sprintf("crew can't end %d process(es) that use them: %v", len(left), left)
+	}
+	return ""
+}
+
+// processesUsing lists the processes that have t's temp folder as theirs, wherever they
+// work, and those that work in dirs. It finds the first kind by the TMPDIR that env
+// (agent/claude) and waitForCodex give a call, which is tempDir's path exactly. When
+// something replaced the temp folder with a symlink, what works where that leads isn't the
+// task's.
+func processesUsing(t Task, dirs []string) ([]int, error) {
 	temp, err := tempDir(t)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	pids, err := proc.WithEnv("TMPDIR=" + temp)
+	pids, err := processesWithEnv("TMPDIR=" + temp)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	in, err := proc.WorkingIn(slices.DeleteFunc(slices.Clone(dirs), isSymlink)...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, working := range in {
 		pids = append(pids, working...)
 	}
 	slices.Sort(pids)
-	if pids = slices.Compact(pids); len(pids) > 0 {
-		fmt.Printf("stopping %d process(es) that %s left running\n", len(pids), t.ID())
-		stopProcesses(pids)
-	}
-	return nil
+	return slices.Compact(pids), nil
 }
+
+// processesWithEnv is a variable so a test can have the listing fail, or name a process that
+// never goes.
+var processesWithEnv = proc.WithEnv
 
 // removeTree deletes dir and everything in it, but nothing that a symlink in it leads to.
 // Folders made read-only, as Go's module cache makes its own, it makes writable first.

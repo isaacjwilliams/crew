@@ -14,9 +14,7 @@ import (
 // processes are selected, and the timing of TERM and KILL, are tested in package
 // proc and in the e2e suite.
 func TestStopProcessesInSaysWhatItStopsAndKills(t *testing.T) {
-	defaultGrace := termGrace
-	termGrace = 300 * time.Millisecond
-	t.Cleanup(func() { termGrace = defaultGrace })
+	shortGrace(t)
 	worktree, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -56,4 +54,12 @@ func TestStopProcessesInSaysWhatItStopsAndKills(t *testing.T) {
 			t.Errorf("output %q lacks %q", output, want)
 		}
 	}
+}
+
+// shortGrace has crew wait only a moment after a TERM before it sends KILL.
+func shortGrace(t *testing.T) {
+	t.Helper()
+	before := termGrace
+	t.Cleanup(func() { termGrace = before })
+	termGrace = 300 * time.Millisecond
 }
