@@ -57,30 +57,41 @@ func TestOwnPatches(t *testing.T) {
 	}
 }
 
-// Of the commits a task's own work comes after, crew leaves out the ones the clone lacks,
-// as when a rebased parent's old commits were never fetched here. It still takes the
-// others, even when it reads them after one that's damaged.
+// The commits a task's own work comes after can include one the clone lacks, as when a
+// rebased parent's old commits were never fetched here. The others still count.
 func TestOwnPatchesPastABaseTheCloneLacks(t *testing.T) {
 	g := gitRepo{t, stackRepo(t)}
 	g.git("checkout", "-q", "-b", testBranch)
 	start := g.commit("The parent's", "parent.go", "package a\n")
 	own := g.commit("Own", "a.go", "package a\n")
+	task := stackTask(t, t.TempDir(), testTask, "base: gone", "base_sha: "+strings.Repeat("2", 40), "earlier_base_shas: "+start,
+		"branch: "+testBranch, "worktree: "+g.repo)
+	patches, err := ownPatches(task, "HEAD")
+	if err != nil || len(patches) != 1 || patches[0].Commit != own {
+		t.Errorf("the branch's own patches are %+v, %v, want that of %s", patches, err, own)
+	}
+}
+
+// Whatever else is asked about, crew finds each commit the clone has, in the order asked.
+func TestCommitsHere(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	first, second := g.git("rev-parse", "HEAD"), g.commit("more")
+	lacked, damaged := strings.Repeat("2", 40), corruptCommit(g)
 	tree := g.git("rev-parse", "HEAD^{tree}")
-	for name, earlier := range map[string]string{
-		"nothing else":             "",
-		"a commit the clone lacks": strings.Repeat("2", 40),
-		"something else's SHA":     tree,
-		"a damaged commit":         corruptCommit(g),
+	for name, c := range map[string]struct{ asked, here []string }{
+		"none asked about":             {nil, nil},
+		"both here":                    {[]string{second, first}, []string{second, first}},
+		"by name":                      {[]string{"main"}, []string{"main"}},
+		"one the clone lacks, first":   {[]string{lacked, first, second}, []string{first, second}},
+		"one the clone lacks, between": {[]string{second, lacked, first}, []string{second, first}},
+		"something else's SHA":         {[]string{tree, first}, []string{first}},
+		"no SHA at all":                {[]string{"", first}, []string{first}},
+		"a damaged one, first":         {[]string{damaged, second, first}, []string{second, first}},
+		"a damaged one, last":          {[]string{first, lacked, damaged}, []string{first}},
+		"none of them":                 {[]string{lacked, tree}, nil},
 	} {
-		for _, bases := range [][]string{
-			{"base: main", "base_sha: " + start, "earlier_base_shas: " + earlier},
-			{"base: gone", "base_sha: " + earlier, "earlier_base_shas: " + start},
-		} {
-			task := stackTask(t, t.TempDir(), testTask, append(bases, "branch: "+testBranch, "worktree: "+g.repo)...)
-			patches, err := ownPatches(task, "HEAD")
-			if err != nil || len(patches) != 1 || patches[0].Commit != own {
-				t.Errorf("%s, %q: the branch's own patches are %+v, %v, want that of %s", name, bases, patches, err, own)
-			}
+		if here := commitsHere(g.repo, c.asked); !slices.Equal(here, c.here) {
+			t.Errorf("%s: of %q, the clone has %q, want %q", name, c.asked, here, c.here)
 		}
 	}
 }
