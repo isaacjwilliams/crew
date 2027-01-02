@@ -9,7 +9,7 @@ crew is a lead you talk to, workers that build tasks and open PRs, and a `crew` 
 - **In your repos,** workers push branches under your `BRANCH_PREFIX` after every commit, so CI that runs on every push runs on them. crew opens draft PRs, comments on them about its reviews, CI failures, conflicts and rechecked evidence, reacts 👀 and 🚀 to your review comments and, if you like, replies to them, all as your GitHub account. It also marks PRs ready if you set `PR_MODE="ready"`, edits and retargets them, force-pushes its own branches with a lease (after a rebase, say), reruns failed CI jobs, and publishes screenshots to `EVIDENCE_REPO` when you set one. It adds no labels and no files. `crew project add` adds two lines to `.git/info/exclude`.
 - **Only you merge.** Agents' instructions say so, and settings rules catch slips such as `gh pr merge`. Branch protection is the only thing that makes it impossible.
 - **On your machine,** a guard stops agents' file edits outside their place: a worker's worktree, or for the lead, the ledger. Shell commands aren't confined that way: they run in auto mode, like yours. There's no sandbox, and the network isn't restricted.
-- **On your disk,** a task's temporary files go in a folder of its own in `~/.cache/crew/`, and what it saves as evidence in `/tmp/crew-evidence`. When your home directory's path is longer than about 30 characters, the first is `/var/tmp/crew-<number>-<hash>` instead, which leaves room for the sockets tools make there. They can reach many gigabytes. Once a task is merged or abandoned, or its spike dismissed, `crew tick` ends whatever still runs from there and deletes both. It tells you about anything it can't delete.
+- **On your disk,** a task's temporary files go in a folder of its own in `~/.cache/crew/`, and what it saves as evidence in `/tmp/crew-evidence`. When your home directory's path is longer than about 30 characters, the first is `/var/tmp/crew-<number>-<hash>` instead, which leaves room for the sockets tools make there. They can reach many gigabytes. Once a task is merged or abandoned, or its spike dismissed, `crew tick` ends what its calls left running there and deletes both. It tells you about anything it can't delete.
 - **Beyond the guard and `deny` rules,** what agents do on GitHub rests on their instructions, so treat the crew like a junior teammate with your credentials.
 - **Services** run `crew tick` every 3 minutes and a weekly gardener, which reads merged work and suggests follow-ups. Both start Claude sessions, which use your plan.
 
@@ -101,6 +101,14 @@ If the old machine is unavailable, use `~/crew/bin/crew host up --take` on the n
 
 `crew host down` refuses while the old machine holds work that the next one couldn't get, and says which. `host up` clones projects the new machine lacks. Then run `crew doctor`, and `loginctl enable-linger $USER` on Linux.
 
+Once the new machine runs the crew, delete the temporary files of unfinished tasks on the old one, where `crew tick` no longer does:
+
+```sh
+chmod -R u+rwX ~/.cache/crew; rm -rf ~/.cache/crew
+```
+
+If your home directory's path there is long, they're in the `/var/tmp/crew-<number>-<hash>` folders instead.
+
 ## Uninstalling
 
 On the machine that runs the crew:
@@ -115,7 +123,7 @@ Then on each machine:
 rm ~/.claude/agents/{lead,implementer,casual-observer,brief-reviewer,reviewer,gardener,misses,goal-lead}.md
 rm ~/.local/bin/{crew,lead} ~/.config/fish/completions/{crew,lead}.fish
 rm -r ~/.config/fish/completions/crew
-rm -rf ~/.cache/crew      # the temporary files of tasks that haven't ended
+chmod -R u+rwX ~/.cache/crew; rm -rf ~/.cache/crew      # the temporary files of tasks that haven't ended
 rm ~/.config/systemd/user/crew-{gardener,tick}.{service,timer}
 rm ~/Library/LaunchAgents/crew-{tick,gardener}.plist      # on a Mac, instead
 ```
