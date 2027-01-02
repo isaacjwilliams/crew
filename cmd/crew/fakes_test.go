@@ -193,14 +193,27 @@ func notParallel(t *testing.T) {
 	t.Setenv("CREW_TEST_NOT_PARALLEL", "1")
 }
 
-// goTestPath is the PATH go test ran with, before TestMain set the tests' own.
-var goTestPath = os.Getenv("PATH")
+// goTestPath, goTestHome and goTestClaudeDir are the PATH, HOME and CLAUDE_CONFIG_DIR
+// go test ran with, before TestMain set the tests' own.
+var goTestPath, goTestHome, goTestClaudeDir = os.Getenv("PATH"), os.Getenv("HOME"), os.Getenv("CLAUDE_CONFIG_DIR")
 
 // allOnPath gives t every command that go test itself could find, for a test
 // that runs real ones besides git.
 func allOnPath(t *testing.T) {
 	t.Helper()
 	t.Setenv("PATH", goTestPath)
+}
+
+// onTheMachine gives t the tools, home and Claude Code account that go test ran
+// with, for a recording of real Claude Code.
+func onTheMachine(t *testing.T) {
+	t.Helper()
+	allOnPath(t)
+	t.Setenv("HOME", goTestHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", goTestClaudeDir)
+	if goTestClaudeDir == "" {
+		os.Unsetenv("CLAUDE_CONFIG_DIR") // t.Setenv puts it back once t ends
+	}
 }
 
 // onlyOnPath leaves cmds the only commands on PATH, so crew finds no claude,

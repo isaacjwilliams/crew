@@ -252,7 +252,8 @@ index 0e8d7c3..59a1f46 100644
 }}
 
 // The model crew asks, sent what crew sends it today, gave each case the
-// decision its rule asks for.
+// decision its rule asks for. It isn't parallel, since recording a case sets the
+// environment (askRecorded).
 func TestTheEvidenceJudgeFollowsEachRule(t *testing.T) {
 	for _, jc := range judgeCases {
 		t.Run(jc.name, func(t *testing.T) {
