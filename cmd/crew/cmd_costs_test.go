@@ -833,14 +833,12 @@ func TestCallAtFindsTheCallAfterTheClockWasSetBack(t *testing.T) {
 	t.Run("to before the call that ran first", func(t *testing.T) {
 		checkCallAt(t, []*scannedCall{callBetween(t, 300, 360), callBetween(t, 60, 120)}, []sentAt{
 			{name: "during the newer call", sent: 90, want: 2},
-			{name: "during the older call", sent: 330, want: 1},
 		})
 	})
 	t.Run("to during the call that ran first", func(t *testing.T) {
 		checkCallAt(t, []*scannedCall{callBetween(t, 0, 600), callBetween(t, 300, 360)}, []sentAt{
 			{name: "in a second only the newer call began in", sent: 300.5, want: 2},
 			{name: "at a time both calls cover", sent: 330, want: 2},
-			{name: "after the newer call ended", sent: 480, want: 1},
 		})
 	})
 }

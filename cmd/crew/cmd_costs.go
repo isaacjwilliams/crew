@@ -373,36 +373,25 @@ type scannedCall struct {
 
 // callAt is the call of the session that was under way at a time, or nil when
 // none was: a person may go on with a call's session once it has ended.
-//
-// Records cut times to the whole second, so a call lasts all of the second it
-// ended in. The next call may begin in that second too. A message sent then goes
-// to the ended call, as it's normally that call's last one.
-//
-// A call with no end on record is under way only until the next one begins. The
-// calls are in the order they ran, but their times may not be, as a clock can be
-// set back. So a newer call that had ended doesn't rule out an older one.
 func (s *costScan) callAt(session string, at time.Time) *scannedCall {
 	calls := s.calls[session]
-	newest := true // whether no newer call had begun by then
 	for i, call := range slices.Backward(calls) {
 		if at.Before(call.began) {
 			continue
 		}
-		if call.endCovers(at) || newest && call.end.ID == "" {
-			inItsFirstSecond := at.Before(call.began.Add(time.Second))
-			if i > 0 && inItsFirstSecond && calls[i-1].end.ID != "" && calls[i-1].end.At.Equal(call.began) {
-				return calls[i-1]
-			}
-			return call
+		// A record's time leaves out the part of its second.
+		if call.end.ID != "" && !at.Before(call.end.At.Add(time.Second)) {
+			return nil
 		}
-		newest = false
+		// The call before may have ended in the second this one began. A message
+		// sent then goes to it, as it's normally that call's last one.
+		inItsFirstSecond := at.Before(call.began.Add(time.Second))
+		if i > 0 && inItsFirstSecond && calls[i-1].end.ID != "" && calls[i-1].end.At.Equal(call.began) {
+			return calls[i-1]
+		}
+		return call
 	}
 	return nil
-}
-
-// endCovers is whether the call has an end on record, at a time or later.
-func (c *scannedCall) endCovers(at time.Time) bool {
-	return c.end.ID != "" && at.Before(c.end.At.Add(time.Second))
 }
 
 // usedBetweenCalls notes that the session sent a message at a time when none of
