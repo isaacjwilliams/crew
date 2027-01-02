@@ -246,6 +246,41 @@ while :; do `+sleepPath+` 0.05; done`)
 	left.wantGone(t)
 }
 
+// A process that starts once a look has listed them ends too, whatever that look found.
+func TestClearFilesEndsAProcessThatItsFirstLookMissed(t *testing.T) {
+	for name, runs := range map[string]func(t *testing.T, left filesLeft){
+		"the look found nothing": func(*testing.T, filesLeft) {},
+		"the look found another": func(t *testing.T, left filesLeft) {
+			left.running["listed by the first look"] = startWithTemp(t, left.temp)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			evidenceIn(t)
+			f, task := atStep(worker.Observing{})(t)
+			left := leavesFiles(t, task)
+			left.running = map[string]<-chan struct{}{}
+			runs(t, left)
+			f.abandonForGood(t, task)
+			list := processesWithEnv
+			t.Cleanup(func() { processesWithEnv = list })
+			processesWithEnv = func(entry string) ([]int, error) {
+				processesWithEnv = list
+				found, err := list(entry)
+				left.running["started once the first look had listed them"] = startWithTemp(t, left.temp)
+				waitUntil(t, "a look finds the process it missed", func() bool {
+					now, _ := list(entry)
+					return len(now) > len(found)
+				})
+				return found, err
+			}
+
+			f.mustClear(t, task)
+
+			left.wantGone(t)
+		})
+	}
+}
+
 // While a process that uses the folders may still run, they stay, so a later tick tries
 // again.
 func TestClearFilesKeepsTheFoldersWhileAProcessMayStillUseThem(t *testing.T) {
