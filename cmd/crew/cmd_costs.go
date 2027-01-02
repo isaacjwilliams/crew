@@ -373,16 +373,24 @@ type scannedCall struct {
 
 // callAt is the call of the session that was under way at a time, or nil when
 // none was: a person may go on with a call's session once it has ended.
+//
+// A record's time leaves out the part of its second, so a call lasts all of the
+// second it ended in. The next call may begin in that second too. What's sent
+// then is taken as the ended call's: its last message, which returns its result.
 func (s *costScan) callAt(session string, at time.Time) *scannedCall {
-	for _, call := range slices.Backward(s.calls[session]) {
+	var latest *scannedCall // the last call begun by then
+	for _, call := range s.calls[session] { // oldest first
 		if at.Before(call.began) {
-			continue
+			break
 		}
-		// A record's time leaves out the part of its second.
-		if call.end.ID != "" && !at.Before(call.end.At.Add(time.Second)) {
-			return nil
+		if call.end.ID != "" && at.Before(call.end.At.Add(time.Second)) {
+			return call
 		}
-		return call
+		latest = call
+	}
+	// With no end on record, a call is under way only until the next one begins.
+	if latest != nil && latest.end.ID == "" {
+		return latest
 	}
 	return nil
 }

@@ -809,7 +809,8 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 
 // A message is the call's that was under way when it was sent, and no call's when
 // none was. Records hold times to the second, so a call lasts all of the second it
-// ended in, and one with no end on record lasts until the next begins.
+// ended in, even once the next has begun in it, and one with no end on record
+// lasts until the next begins.
 func TestCallAtFindsTheCallUnderWay(t *testing.T) {
 	start := costsDay(t, "2026-11-18 10:00")
 	at := func(seconds float64) time.Time { return start.Add(time.Duration(seconds * float64(time.Second))) }
@@ -833,7 +834,7 @@ func TestCallAtFindsTheCallUnderWay(t *testing.T) {
 		{sent: 25, want: 2},
 		{sent: 30.5, want: 3},
 		{sent: 37},
-		{sent: 50.5, want: 5},
+		{sent: 50.5, want: 4}, // the fifth began in the second the fourth ended in
 		{sent: 51, want: 5},
 		{sent: 61},
 		{sent: 500, want: 6},
