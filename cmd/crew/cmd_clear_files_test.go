@@ -212,6 +212,24 @@ func (f testCrew) mustClear(t *testing.T, task Task) {
 	}
 }
 
+// A folder that another user made isn't the task's, even where the task's own would be:
+// what's in it stays, and what works there goes on.
+func TestClearFilesLeavesAnotherUsersFoldersAlone(t *testing.T) {
+	evidenceIn(t)
+	f, task := atStep(worker.Observing{})(t)
+	left := leavesFiles(t, task)
+	left.running = map[string]<-chan struct{}{
+		"working in the temp folder":     startIn(t, left.temp, "exec "+sleepPath+" 60"),
+		"working in the evidence folder": startIn(t, left.evidence, "exec "+sleepPath+" 60"),
+	}
+	f.abandonForGood(t, task)
+	foldersAreAnotherUsers(t)
+
+	f.mustClear(t, task)
+
+	left.wantKept(t)
+}
+
 // What a symlink leads to isn't the task's, wherever the symlink is.
 func TestClearFilesDeletesNothingASymlinkLeadsTo(t *testing.T) {
 	for name, link := range map[string]func(task Task, temp string) string{

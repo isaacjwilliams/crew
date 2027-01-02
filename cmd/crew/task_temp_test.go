@@ -49,6 +49,14 @@ func TestATasksTempFolderLeavesRoomForASocketsPath(t *testing.T) {
 	}
 }
 
+// foldersAreAnotherUsers has crew run as some other user than the one whose files the test made.
+func foldersAreAnotherUsers(t *testing.T) {
+	t.Helper()
+	before := userID
+	t.Cleanup(func() { userID = before })
+	userID = func() int { return before() + 1 }
+}
+
 // Anyone can make a folder in /var/tmp, and could read what crew put in one of theirs.
 func TestCrewRefusesATempFolderThatAnotherUserMade(t *testing.T) {
 	f := newTestCrew(t, "git")
@@ -57,9 +65,7 @@ func TestCrewRefusesATempFolderThatAnotherUserMade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := userID
-	t.Cleanup(func() { userID = before })
-	userID = func() int { return before() + 1 } // so the folder is another user's
+	foldersAreAnotherUsers(t)
 	want := "crew can't use " + dir + " as 001-task's temp folder: another user made it"
 	if _, err := makeTempDir(task); err == nil || err.Error() != want {
 		t.Errorf("makeTempDir = %v, want %q", err, want)

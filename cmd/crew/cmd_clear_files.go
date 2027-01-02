@@ -109,18 +109,19 @@ func mayNeedFiles(t Task) (why string, err error) {
 }
 
 // foldersLeft are the folders with what t's calls left that are still there: its temp
-// folder, and the one its evidence was saved in.
+// folder, and the one its evidence was saved in. Anyone can make a folder in /var/tmp or /tmp,
+// so one of either name that another user made isn't the task's, and crew leaves it alone.
 func foldersLeft(t Task) ([]string, error) {
 	temp, err := tempDir(t)
 	if err != nil {
 		return nil, err
 	}
 	var left []string
-	if isDir(temp) {
+	if isDir(temp) && ownFile(temp) {
 		left = append(left, temp)
 	}
 	// Reached through a symlink, it's some other folder, which crew mustn't delete.
-	if evidence := evidenceDir(evidenceTemp, t); isDir(evidence) && fromEvidenceDir(evidence, t) {
+	if evidence := evidenceDir(evidenceTemp, t); isDir(evidence) && ownFile(evidence) && fromEvidenceDir(evidence, t) {
 		left = append(left, evidence)
 	}
 	return left, nil
