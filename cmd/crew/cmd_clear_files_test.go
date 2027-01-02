@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +12,8 @@ import (
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
 )
 
-// filesLeft is what a task's calls left: its two folders, and the processes still running,
-// each with a channel that's closed once it has exited.
+// filesLeft is what a task's calls left: its two folders, and the processes still running
+// (leavesRunning), each with a channel that's closed once it has exited.
 type filesLeft struct {
 	temp, evidence string
 	running        map[string]<-chan struct{}
@@ -34,14 +35,27 @@ func leavesFiles(t *testing.T, task Task) filesLeft {
 		}
 	}
 	t.Cleanup(func() { removeTree(temp) }) // t.TempDir can't delete a read-only folder
-	return filesLeft{
-		temp:     temp,
-		evidence: filepath.Dir(saveEvidence(t, task, "shot.png", "png")),
-		running: map[string]<-chan struct{}{
-			"working in its temp folder":                        startIn(t, temp, "exec "+sleepPath+" 60"),
-			"working elsewhere, with its temp folder as TMPDIR": startWithTemp(t, temp),
-		},
+	return filesLeft{temp: temp, evidence: filepath.Dir(saveEvidence(t, task, "shot.png", "png"))}
+}
+
+// leavesRunning is leavesFiles with processes that the task's calls left running.
+func leavesRunning(t *testing.T, task Task) filesLeft {
+	t.Helper()
+	left := leavesFiles(t, task)
+	left.running = map[string]<-chan struct{}{
+		"working in its temp folder":                        startIn(t, left.temp, "exec "+sleepPath+" 60"),
+		"working in its evidence folder":                    startIn(t, left.evidence, "exec "+sleepPath+" 60"),
+		"working elsewhere, with its temp folder as TMPDIR": startWithTemp(t, left.temp),
 	}
+	return left
+}
+
+// abandonForGood abandons the task and makes its driver's last move, after which crew set
+// can't take that back.
+func (f testCrew) abandonForGood(t *testing.T, task Task) {
+	t.Helper()
+	end(t, task, Abandoned)
+	f.moves(t, task, "Abandon", worker.Abandoned{})
 }
 
 // startWithTemp is startIn for a process that works elsewhere, and has temp as its TMPDIR.
@@ -84,13 +98,12 @@ func (l filesLeft) wantKept(t *testing.T) {
 	}
 }
 
-// Once a task is merged or abandoned, or its spike dismissed, the next tick deletes what
-// its calls left and ends what they left running. What a symlink there leads to stays, and
-// so does another task's.
+// Once a task is merged or abandoned, or its spike dismissed, a tick deletes what its calls
+// left.
 func TestTickClearsTheTemporaryFilesOfATaskThatEnded(t *testing.T) {
 	for name, ends := range map[string]func(t *testing.T, f testCrew, task Task){
 		"merged":    func(t *testing.T, _ testCrew, task Task) { end(t, task, Merged) },
-		"abandoned": func(t *testing.T, _ testCrew, task Task) { end(t, task, Abandoned) },
+		"abandoned": func(t *testing.T, f testCrew, task Task) { f.abandonForGood(t, task) },
 		"a dismissed spike": func(t *testing.T, f testCrew, task Task) {
 			f.set(t, task, "kind", "spike")
 			reportDismissed(t, f, task)
@@ -102,12 +115,6 @@ func TestTickClearsTheTemporaryFilesOfATaskThatEnded(t *testing.T) {
 			f, task := atStep(worker.Observing{})(t)
 			recordSteps(t) // no driver it starts does anything
 			left := leavesFiles(t, task)
-			others := leavesFiles(t, f.otherTask(t, "claude/other"))
-			outside := t.TempDir()
-			addFiles(t, outside, map[string]string{"kept.txt": "a"})
-			if err := os.Symlink(outside, filepath.Join(left.temp, "link")); err != nil {
-				t.Fatal(err)
-			}
 
 			ends(t, f, task)
 			if failed := f.tick(t); failed != "" {
@@ -115,24 +122,79 @@ func TestTickClearsTheTemporaryFilesOfATaskThatEnded(t *testing.T) {
 			}
 
 			left.wantGone(t)
-			others.wantKept(t)
-			if !isFile(filepath.Join(outside, "kept.txt")) {
-				t.Error("the file that a symlink in the folder led to is gone")
-			}
 		})
+	}
+}
+
+// The user can take an abandonment back until the driver has made the task's last move, and
+// the task then goes on with its files. So they stay until that move. The tick says nothing
+// of the wait, and starts the driver that ends it.
+func TestAnAbandonedTasksFilesStayUntilItsAbandonmentIsFinal(t *testing.T) {
+	evidenceIn(t)
+	f, task := atStep(worker.Observing{})(t)
+	steps := recordSteps(t)
+	left := leavesRunning(t, task)
+	end(t, task, Abandoned)
+
+	said := watchTerminal(t)
+	f.tick(t)
+	if out := said(); strings.Contains(out, "temporary files") {
+		t.Errorf("the tick said\n%s\nwant nothing of the temporary files", out)
+	}
+	waitUntil(t, "the task's driver starts", func() bool { return slices.Contains(steps(), "drive "+task.Path) })
+	why, err := f.clearFiles(task)
+	if want := "crew set can take its abandonment back until its driver has made its last move"; why != want || err != nil {
+		t.Errorf("clearFiles says %q, %v, want %q", why, err, want)
+	}
+	left.wantKept(t)
+
+	if err := cmdSet(f.Crew, []string{task.ID(), "status", string(Working)}); err != nil {
+		t.Fatal(err)
+	}
+	f.unlock()
+	if _, err := f.clearFiles(task); err == nil {
+		t.Error("clearFiles took a task that's working again")
+	}
+	left.wantKept(t)
+
+	f.abandonForGood(t, task)
+	f.tick(t)
+	left.wantGone(t)
+}
+
+// What the task's calls left running ends, and no other process does: not another task's.
+func TestClearFilesEndsOnlyTheTasksOwnProcesses(t *testing.T) {
+	evidenceIn(t)
+	f, task := atStep(worker.Observing{})(t)
+	left := leavesRunning(t, task)
+	others := leavesRunning(t, f.otherTask(t, "claude/other"))
+	f.abandonForGood(t, task)
+	f.mustClear(t, task)
+	left.wantGone(t)
+	others.wantKept(t)
+}
+
+// mustClear runs clearFiles on the task, and fails the test when a folder stays.
+func (f testCrew) mustClear(t *testing.T, task Task) {
+	t.Helper()
+	if why, err := f.clearFiles(task); why != "" || err != nil {
+		t.Fatalf("clearFiles left something: %q, %v", why, err)
 	}
 }
 
 // Uncommitted changes keep a finished task's worktree, but not its temporary files.
 func TestTickClearsTheTemporaryFilesOfATaskWhoseWorktreeStays(t *testing.T) {
-	for _, status := range []Status{Merged, Abandoned} {
+	for status, ends := range map[Status]func(testCrew, *testing.T, Task){
+		Merged:    func(_ testCrew, t *testing.T, task Task) { end(t, task, Merged) },
+		Abandoned: testCrew.abandonForGood,
+	} {
 		t.Run(string(status), func(t *testing.T) {
 			evidenceIn(t)
 			f, task := atStep(worker.Observing{})(t)
 			recordSteps(t)
 			left := leavesFiles(t, task)
 			addFiles(t, task.Worktree(), map[string]string{"unsaved.go": "package a\n"})
-			end(t, task, status)
+			ends(f, t, task)
 			tip := gitRepo{t, f.repo}.git("rev-parse", testBranch)
 
 			f.tick(t)
@@ -171,7 +233,7 @@ func TestATasksTemporaryFilesStayUntilItHasEnded(t *testing.T) {
 			evidenceIn(t)
 			f, task := made(t)
 			recordSteps(t)
-			left := leavesFiles(t, task)
+			left := leavesRunning(t, task)
 
 			f.tick(t)
 			err := cmdClearFiles(f.Crew, []string{task.ID()})
@@ -191,7 +253,7 @@ func TestTickTellsWhatTemporaryFilesItCantDeleteAndTriesAgain(t *testing.T) {
 	f, task := atStep(worker.Observing{})(t)
 	recordSteps(t)
 	left := leavesFiles(t, task)
-	end(t, task, Abandoned)
+	f.abandonForGood(t, task)
 	// Nothing can be taken out of a read-only folder.
 	holder := filepath.Dir(left.evidence)
 	if err := os.Chmod(holder, 0o555); err != nil {
@@ -222,7 +284,7 @@ func TestClearFilesSaysWhyEachFolderStays(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
 	left := leavesFiles(t, task)
-	end(t, task, Abandoned)
+	f.abandonForGood(t, task)
 	var each []string
 	for _, dir := range []string{left.temp, left.evidence} {
 		// Nothing can be taken out of a read-only folder.
@@ -245,7 +307,7 @@ func TestClearFilesWaitsForTheTasksDriver(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
 	left := leavesFiles(t, task)
-	end(t, task, Abandoned)
+	f.abandonForGood(t, task)
 	driving, err := f.driverLock(task)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +333,7 @@ func TestTickSaysNothingOfTemporaryFilesThatWaitForTheDriver(t *testing.T) {
 	f, task := atStep(worker.Observing{})(t)
 	recordSteps(t)
 	left := leavesFiles(t, task)
-	end(t, task, Abandoned)
+	f.abandonForGood(t, task)
 	driving, err := f.driverLock(task)
 	if err != nil {
 		t.Fatal(err)

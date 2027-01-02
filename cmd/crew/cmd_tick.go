@@ -283,12 +283,16 @@ func (c *Crew) tickFiles(p *Project, t Task, news *tickNews) {
 	if !t.Status().Finished() {
 		return
 	}
-	// A driver ends soon after its task does, so that's no news: the next tick clears them.
+	// When crew can't tell one of these, clear-files runs, and says why.
+	if dirs, err := foldersLeft(t); err == nil && len(dirs) == 0 {
+		return
+	}
+	// A driver ends soon after its task does, and makes an abandoned one's last move first.
+	// So neither wait is news: a later tick clears them.
 	if runs, _ := c.driverRuns(t); runs {
 		return
 	}
-	// When crew can't tell, clear-files runs, and says why.
-	if dirs, err := foldersLeft(t); err == nil && len(dirs) == 0 {
+	if resumes, _ := mayResume(t); resumes {
 		return
 	}
 	c.stepOrHoldBack(p, news, "clear-files", t.Path)

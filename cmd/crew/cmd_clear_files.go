@@ -39,9 +39,6 @@ func cmdClearFiles(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	if st := t.Status(); !st.Finished() {
-		return fail("%s is '%s': its temporary files and evidence stay until it's merged, done or abandoned", t.ID(), st)
-	}
 	why, err := c.clearFiles(t)
 	if err != nil {
 		return err
@@ -55,7 +52,7 @@ func cmdClearFiles(c *Crew, args []string) error {
 
 // clearFiles is the work of crew clear-files. It says why when a folder stays.
 func (c *Crew) clearFiles(t Task) (why string, err error) {
-	// Held throughout, so no driver puts files there meanwhile.
+	// Held throughout, so no driver puts files there meanwhile, or makes the task's last move.
 	driving, err := c.driverLock(t)
 	if errors.Is(err, errLocked) {
 		return "its driver is still running", nil
@@ -64,6 +61,16 @@ func (c *Crew) clearFiles(t Task) (why string, err error) {
 		return "", err
 	}
 	defer driving.Close()
+	if st := t.Status(); !st.Finished() {
+		return "", fail("%s is '%s': its temporary files and evidence stay until it's merged, done or abandoned", t.ID(), st)
+	}
+	resumes, err := mayResume(t)
+	if err != nil {
+		return "", err
+	}
+	if resumes {
+		return "crew set can take its abandonment back until its driver has made its last move", nil
+	}
 	dirs, err := foldersLeft(t)
 	if err != nil {
 		return "", err
@@ -82,6 +89,20 @@ func (c *Crew) clearFiles(t Task) (why string, err error) {
 		return "", nil
 	}
 	return "crew can't delete " + andList(stay), nil
+}
+
+// mayResume says whether crew set can still take t, a finished task, back to where it was.
+// It can for one that was abandoned, until its driver has made its last move.
+func mayResume(t Task) (bool, error) {
+	if !t.stepStatus().driven {
+		return false, nil
+	}
+	records, err := t.Records()
+	if err != nil {
+		return false, err
+	}
+	takes, _ := takenByHand(t, records)
+	return slices.ContainsFunc(takes, func(s Status) bool { return !s.Finished() }), nil
 }
 
 // foldersLeft are the folders with what t's calls left that are still there: its temp
