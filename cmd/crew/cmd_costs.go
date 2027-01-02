@@ -26,6 +26,7 @@ import (
 // The rows spend is charged to, besides those of the steps that make a task's
 // calls (callingSteps).
 const (
+	stepBriefReview = "Brief review" // the lead's or goal lead's brief-reviewer
 	// What a task's worktree holds besides its steps' calls, such as a session
 	// a person started there.
 	stepWorktree = "Other worktree sessions"
