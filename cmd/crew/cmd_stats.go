@@ -75,7 +75,7 @@ func cmdStats(c *Crew, args []string) error {
 		args = args[1:]
 	}
 	if !compare.IsZero() && !compare.After(since) {
-		return fail("--compare %s isn't after --since %s, so no task crew stats counts merged before it",
+		return fail("--compare %s must be after --since %s (default: 30 days ago): pass an earlier --since",
 			compare.Format("2006-01-02"), since.Format("2006-01-02"))
 	}
 	scope, err := c.scope(proj, all)

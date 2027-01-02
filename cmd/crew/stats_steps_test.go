@@ -34,16 +34,16 @@ func (f comparedTasks) compare(t *testing.T) string {
 // crew stats --compare shows a step that got cheaper each time it ran apart from
 // one that ran on fewer tasks, and no change anywhere else, though one side of
 // the date has twice the tasks of the other. What a judging step found is beside
-// its own calls' cost, though the step after it records what was taken, and the
-// findings Codex raised are counted out. The tasks begun before crew ran tasks
+// its own calls' cost, though the step after it records what was taken. Codex's
+// findings are among those raised and taken, and a note says how many they are. The tasks begun before crew ran tasks
 // in steps are left out, even one that has made calls since.
 func TestStatsCompareEachStepOnEitherSideOfADate(t *testing.T) {
 	f := newComparedTasks(t)
 	const opus, sonnet = "claude-opus-5-6", "claude-sonnet-5-6"
 	on := func(model string, dollars float64) map[string]float64 { return map[string]float64{model: dollars} }
-	took := func(findings ...int) worker.Addressed {
+	tookFindings := func(numbers ...int) worker.Addressed {
 		var a worker.Addressed
-		for _, n := range findings {
+		for _, n := range numbers {
 			a.Taken = append(a.Taken, worker.Taken{Finding: n, Commit: worker.Commit(strings.Repeat("a", 40))})
 		}
 		return a
@@ -56,9 +56,9 @@ func TestStatsCompareEachStepOnEitherSideOfADate(t *testing.T) {
 			called(at("09:00"), worker.Implementing{}, "w", on(opus, 10)),
 			called(at("09:20"), worker.Exhaling{}, "w", on(opus, 2)).returning(worker.Exhaled{Raised: 4, Taken: 3}),
 			called(at("09:40"), worker.Observing{}, "o", on(sonnet, observing)).returning(worker.Observed{Findings: []string{"a name", "a comment"}}),
-			called(at("10:00"), worker.AddressingObserver{}, "w", map[string]float64{opus: 3, sonnet: 1}).returning(took(2)),
+			called(at("10:00"), worker.AddressingObserver{}, "w", map[string]float64{opus: 3, sonnet: 1}).returning(tookFindings(2)),
 			called(at("10:20"), worker.SecurityReviewing{}, "s", on(opus, 4)).returning(worker.SecurityReviewed{Findings: []string{"a path"}}),
-			called(at("10:40"), worker.AddressingSecurity{}, "w", on(opus, 2)).returning(worker.SecurityAddressed{Addressed: took(1)}),
+			called(at("10:40"), worker.AddressingSecurity{}, "w", on(opus, 2)).returning(worker.SecurityAddressed{Addressed: tookFindings(1)}),
 			called(at("11:00"), worker.Reviewing{}, "r1", on(opus, 6)),
 			called(at("11:20"), worker.AddressingReview{}, "w", on(opus, 5)),
 			called(at("11:40"), worker.Reviewing{}, "r2", on(sonnet, 2)),
@@ -97,7 +97,7 @@ func TestStatsCompareEachStepOnEitherSideOfADate(t *testing.T) {
 
 	if got, want := f.compare(t), `in the 2 tasks merged before 2026-11-20 and the 4 merged from then on:
 
-                       a task         ran on          a run         raised          taken
+                       a task         ran on         a call         raised          taken
   step                 before  after  before  after  before  after  before  after  before  after
   Implementing            $10    $10    100%   100%     $10    $10
     claude-opus-5-6       $10    $10                    $10    $10
@@ -122,8 +122,8 @@ func TestStatsCompareEachStepOnEitherSideOfADate(t *testing.T) {
 
   All                     $45    $38
 
-A task: the mean over every task merged on that side, as raised and taken are. Ran on: the share of
-those tasks that ran the step. A run: the mean over the step's calls.
+A task, raised and taken: means over every task merged on that side. Ran on: the share of those
+tasks that ran the step. A call: the mean over the step's calls. Taken: the work was changed for it.
 A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no cost on record.
 Codex raised 4 of the 6 findings Reviewing raised before 2026-11-20, and 8 of the 12 from then on, counting those
 Claude raised too. None of Codex's cost is in Reviewing's.
@@ -158,7 +158,7 @@ func TestStatsRefusesADateItCantUse(t *testing.T) {
 		{[]string{"--since", "11/05"}, "--since takes a date, YYYY-MM-DD, not '11/05'"},
 		{[]string{"--compare", "11/05"}, "--compare takes a date, YYYY-MM-DD, not '11/05'"},
 		{[]string{"--since", today, "--compare", today},
-			fmt.Sprintf("--compare %s isn't after --since %s, so no task crew stats counts merged before it", today, today)},
+			fmt.Sprintf("--compare %s must be after --since %s (default: 30 days ago): pass an earlier --since", today, today)},
 	} {
 		refuses(t, f, task, c.want, append([]string{"stats"}, c.args...)...)
 	}
