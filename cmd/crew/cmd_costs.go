@@ -374,29 +374,30 @@ type scannedCall struct {
 // callAt is the call of the session that was under way at a time, or nil when
 // none was: a person may go on with a call's session once it has ended.
 //
-// Records cut times to the whole second, so a call that has ended covers all of
-// its last second, and the next call may begin in that same second. A message
-// sent then goes to the ended call: it's that call's last, with its result, and
-// its record already counts it. The next call has had too little time to send one.
-// Failing an ended call that covers the time, the last call begun by then is
-// under way if it has no end on record.
+// Records cut times to the whole second, so a call lasts all of the second it
+// ended in. The next call may begin in that second too. A message sent then goes
+// to the ended call, as it's normally that call's last one.
+//
+// A call with no end on record is under way only until the next one begins. The
+// calls are in the order they ran, but their times may not be, as a clock can be
+// set back. So a newer call that had ended doesn't rule out an older one.
 func (s *costScan) callAt(session string, at time.Time) *scannedCall {
-	begun := begunBy(s.calls[session], at)
-	if i := slices.IndexFunc(begun, func(c *scannedCall) bool { return c.endCovers(at) }); i >= 0 {
-		return begun[i]
-	}
-	if n := len(begun); n > 0 && begun[n-1].end.ID == "" {
-		return begun[n-1]
+	calls := s.calls[session]
+	newest := true // whether no newer call had begun by then
+	for i, call := range slices.Backward(calls) {
+		if at.Before(call.began) {
+			continue
+		}
+		if call.endCovers(at) || newest && call.end.ID == "" {
+			inItsFirstSecond := at.Before(call.began.Add(time.Second))
+			if i > 0 && inItsFirstSecond && calls[i-1].end.ID != "" && calls[i-1].end.At.Equal(call.began) {
+				return calls[i-1]
+			}
+			return call
+		}
+		newest = false
 	}
 	return nil
-}
-
-// begunBy are those of a session's calls, oldest first, that had begun by a time.
-func begunBy(calls []*scannedCall, at time.Time) []*scannedCall {
-	if next := slices.IndexFunc(calls, func(c *scannedCall) bool { return at.Before(c.began) }); next >= 0 {
-		return calls[:next]
-	}
-	return calls
 }
 
 // endCovers is whether the call has an end on record, at a time or later.
@@ -408,7 +409,7 @@ func (c *scannedCall) endCovers(at time.Time) bool {
 // its calls was under way.
 func (s *costScan) usedBetweenCalls(session string, at time.Time) {
 	calls := s.calls[session]
-	if next := len(begunBy(calls, at)); next < len(calls) {
+	if next := slices.IndexFunc(calls, func(c *scannedCall) bool { return at.Before(c.began) }); next >= 0 {
 		calls[next].afterOtherUse = true
 	}
 }

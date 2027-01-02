@@ -812,22 +812,8 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 // ended in, even once the next has begun in it, and one with no end on record
 // lasts until the next begins.
 func TestCallAtFindsTheCallUnderWay(t *testing.T) {
-	start := costsDay(t, "2026-11-18 10:00")
-	at := func(seconds float64) time.Time { return start.Add(time.Duration(seconds * float64(time.Second))) }
-	call := func(began, ended float64) *scannedCall { // ended is 0 with no end on record
-		c := &scannedCall{ownedCall: ownedCall{stepCall: stepCall{began: at(began)}}}
-		if ended > 0 {
-			c.end = Record{ID: "end", At: at(ended)}
-		}
-		return c
-	}
-	calls := []*scannedCall{call(0, 10), call(20, 0), call(30, 35), call(40, 50), call(50, 60), call(70, 0)}
-	s := costScan{calls: map[string][]*scannedCall{"s": calls}}
-	for _, c := range []struct {
-		name string
-		sent float64
-		want int // the call's place in the session, from 1, or 0 for none
-	}{
+	checkCallAt(t, []*scannedCall{callBetween(t, 0, 10), callBetween(t, 20, 0), callBetween(t, 30, 35),
+		callBetween(t, 40, 50), callBetween(t, 50, 60), callBetween(t, 70, 0)}, []sentAt{
 		{name: "before the first call", sent: -1},
 		{name: "as a call begins", sent: 0, want: 1},
 		{name: "late in the second a call ended in", sent: 10.9, want: 1},
@@ -839,9 +825,54 @@ func TestCallAtFindsTheCallUnderWay(t *testing.T) {
 		{name: "after a shared second", sent: 51, want: 5},
 		{name: "between a shared pair and the last call", sent: 61},
 		{name: "during a last call with no end on record", sent: 500, want: 6},
-	} {
-		if got := slices.Index(calls, s.callAt("s", at(c.sent))) + 1; got != c.want {
-			t.Errorf("%s (%gs): the message is call %d's, want %d (0 is none)", c.name, c.sent, got, c.want)
+	})
+}
+
+// A session's calls are in the order they ran, which their times needn't be.
+func TestCallAtFindsTheCallAfterTheClockWasSetBack(t *testing.T) {
+	t.Run("to before the call that ran first", func(t *testing.T) {
+		checkCallAt(t, []*scannedCall{callBetween(t, 300, 360), callBetween(t, 60, 120)}, []sentAt{
+			{name: "during the newer call", sent: 90, want: 2},
+			{name: "during the older call", sent: 330, want: 1},
+		})
+	})
+	t.Run("to during the call that ran first", func(t *testing.T) {
+		checkCallAt(t, []*scannedCall{callBetween(t, 0, 600), callBetween(t, 300, 360)}, []sentAt{
+			{name: "in a second only the newer call began in", sent: 300.5, want: 2},
+			{name: "at a time both calls cover", sent: 330, want: 2},
+			{name: "after the newer call ended", sent: 480, want: 1},
+		})
+	})
+}
+
+// callBetween is a call that began and ended those seconds into the sessions of
+// checkCallAt, with no end on record when ended is 0.
+func callBetween(t *testing.T, began, ended int) *scannedCall {
+	t.Helper()
+	start := costsDay(t, "2026-11-18 10:00")
+	c := &scannedCall{ownedCall: ownedCall{stepCall: stepCall{began: start.Add(time.Duration(began) * time.Second)}}}
+	if ended > 0 {
+		c.end = Record{ID: "end", At: start.Add(time.Duration(ended) * time.Second)}
+	}
+	return c
+}
+
+// sentAt is a message sent that many seconds in, and the place in the session
+// of the call it's to be, from 1, or 0 for none.
+type sentAt struct {
+	name string
+	sent float64
+	want int
+}
+
+func checkCallAt(t *testing.T, calls []*scannedCall, messages []sentAt) {
+	t.Helper()
+	start := costsDay(t, "2026-11-18 10:00")
+	s := costScan{calls: map[string][]*scannedCall{"s": calls}}
+	for _, m := range messages {
+		at := start.Add(time.Duration(m.sent * float64(time.Second)))
+		if got := slices.Index(calls, s.callAt("s", at)) + 1; got != m.want {
+			t.Errorf("%s (%gs): the message is call %d's, want %d (0 is none)", m.name, m.sent, got, m.want)
 		}
 	}
 }
