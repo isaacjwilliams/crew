@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,36 +21,34 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 	at := t.TempDir()
 	clone := gitRepo{t, filepath.Join(at, "clone")}
 	wt := gitRepo{t, filepath.Join(at, "wt")}
-	makeClone := func(files string) {
-		if err := os.Mkdir(clone.repo, 0o755); err != nil {
+	try := func(err error) {
+		t.Helper()
+		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	makeClone := func(files string) {
+		try(os.Mkdir(clone.repo, 0o755))
 		clone.git("init", "-q", "-b", "main", "--ref-format="+files)
 		clone.commit("init")
 		clone.git("worktree", "add", "-q", "-b", testBranch, wt.repo)
 	}
 	removeClone := func() {
 		for _, dir := range []string{clone.repo, wt.repo} {
-			if err := os.RemoveAll(dir); err != nil {
-				t.Fatal(err)
-			}
+			try(os.RemoveAll(dir))
 		}
 	}
 	// gitFile is a file of the clone's own .git folder, which the worktree shares.
 	gitFile := func(name string) string { return filepath.Join(clone.repo, ".git", filepath.FromSlash(name)) }
 	writeTo := func(name, text string) {
 		t.Helper()
-		if err := os.WriteFile(gitFile(name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		try(os.WriteFile(gitFile(name), []byte(text), 0o644))
 	}
 	const ours, origins = "refs/heads/" + testBranch, "refs/remotes/origin/" + testBranch
 	makeClone("files")
 	first := clone.git("rev-parse", "HEAD")
 	config, err := os.ReadFile(gitFile("config"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	try(err)
 
 	elsewhere, more := filepath.Join(at, "elsewhere"), "" // for the clone that keeps its refs in another folder
 	for _, c := range []struct {
@@ -96,22 +93,13 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		{"a HEAD on a branch git allows no such name", func() { writeTo("HEAD", "ref: refs/heads/a..b\n") }},
 		{"a HEAD that's a link to a branch", func() {
 			writeTo("refs/heads/main", first+"\n") // out of packed-refs, for the link to lead there
-			if err := errors.Join(os.Remove(gitFile("HEAD")), os.Symlink("refs/heads/main", gitFile("HEAD"))); err != nil {
-				t.Fatal(err)
-			}
+			try(os.Remove(gitFile("HEAD")))
+			try(os.Symlink("refs/heads/main", gitFile("HEAD")))
 		}},
 		{"a config git can't read", func() { writeTo("config", "[core\n") }},
 		{"a config it can read again", func() { writeTo("config", string(config)) }},
-		{"a clone with no objects", func() {
-			if err := os.Rename(gitFile("objects"), gitFile("moved")); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"its objects again", func() {
-			if err := os.Rename(gitFile("moved"), gitFile("objects")); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		{"a clone with no objects", func() { try(os.Rename(gitFile("objects"), gitFile("moved"))) }},
+		{"its objects again", func() { try(os.Rename(gitFile("moved"), gitFile("objects"))) }},
 		{"the clone gone", removeClone},
 		{"another clone in its place", func() {
 			makeClone("files")
@@ -128,16 +116,12 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			removeClone()
 			makeClone("files")
 			more = clone.commit("more")
-			if err := os.CopyFS(elsewhere, os.DirFS(gitFile(""))); err != nil {
-				t.Fatal(err)
-			}
+			try(os.CopyFS(elsewhere, os.DirFS(gitFile(""))))
 			clone.git("config", "core.repositoryFormatVersion", "1")
 			clone.git("config", "extensions.refStorage", "files://"+elsewhere)
 		}},
 		{"the branch moved in that folder", func() {
-			if err := os.WriteFile(filepath.Join(elsewhere, filepath.FromSlash(ours)), []byte(more+"\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			try(os.WriteFile(filepath.Join(elsewhere, filepath.FromSlash(ours)), []byte(more+"\n"), 0o644))
 		}},
 	} {
 		c.make()
