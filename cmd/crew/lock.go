@@ -39,12 +39,15 @@ var errLocked = errors.New("locked")
 // heldLock is a lock flock took, held until Close.
 type heldLock struct{ file *os.File }
 
-// Close lets go of the lock. Closing the file alone wouldn't: a process another
-// goroutine is starting has a copy of it until it execs, and the lock lasts as
-// long as any copy.
-func (l *heldLock) Close() error {
-	syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-	return l.file.Close()
+// Close lets go of the lock.
+func (l *heldLock) Close() error { return unlockAndClose(l.file) }
+
+// unlockAndClose lets go of any lock f holds, and closes it. Closing it alone
+// wouldn't let go: a process another goroutine is starting has a copy of f until it
+// execs, and the lock lasts as long as any copy.
+func unlockAndClose(f *os.File) error {
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return f.Close()
 }
 
 // flock opens path and takes an exclusive lock on it, trying for up to wait (or
@@ -83,7 +86,7 @@ func flocked(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer (&heldLock{f}).Close()
+	defer unlockAndClose(f)
 	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return true, nil
