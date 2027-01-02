@@ -1543,6 +1543,7 @@ func TestReadingOfASecurityReview(t *testing.T) {
 }
 
 func TestDriverRefusesAStepItCantRun(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	swapReading(f, func(worker.Observing) reading { return nil })
 	task := f.taskAt(t, worker.Observing{})

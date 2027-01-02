@@ -791,6 +791,7 @@ func TestAStopIsRefusedWhileCrewsWorkWaits(t *testing.T) {
 // A stop is refused in a step of crew's own whose driver died, and the next driver
 // does the step.
 func TestAStopIsRefusedWhereADriverDiedInCrewsOwnStep(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	f.enter(t, task, worker.HandingOver{})
 	a := watched(t)

@@ -12,7 +12,7 @@ CI (`.github/workflows/test.yml`) runs each suite as a check of its own on `ubun
 
 The suites run only on Linux: they use GNU and util-linux tools (`sed -i`, `stat -c`, `flock`, `setsid`, `script -qc`), and the stub `claude` reads `/proc`. On macOS, the Go tests run in CI, covering the logic both systems share. They run with a git each job builds first, of the same version as the runner's, because the runner's own takes much longer to start, and `cmd/crew`'s tests start it well over 100,000 times. How to check on a real Mac what nobody has yet is in `MAC-CHECKS.md`.
 
-`lint.sh` and CI's macOS jobs run the Go tests with `go test -exec "$PWD/tests/side-by-side.sh" ./...`, which splits each package's tests into batches and runs them in several processes at once, two for each core. `cmd/crew`'s tests mostly wait on git, and within a process only those that call `t.Parallel` run at once, which hold about half of the time. With `PART=1/2` or `PART=2/2` set, the script runs only that half of each package's tests: each of CI's macOS jobs runs one. Plain `go test ./cmd/crew` works too, and takes several times as long.
+`lint.sh` and CI's macOS jobs run the Go tests with `go test -exec "$PWD/tests/side-by-side.sh" ./...`, which splits each package's tests into batches and runs them in several processes at once, two for each core. `cmd/crew`'s tests mostly wait on git, and within a process only those that call `t.Parallel` run at once, which hold more than half of the time. With `PART=1/2` or `PART=2/2` set, the script runs only that half of each package's tests: each of CI's macOS jobs runs one. Plain `go test ./cmd/crew` works too, and takes several times as long.
 
 | Suite | What it covers |
 |---|---|

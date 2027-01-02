@@ -210,6 +210,7 @@ func (r parentAndChild) childOn(onto string) string {
 // old parent's commits, however the parent merged. Until then there's nothing
 // to record, or a rebase would no longer know which commits to leave behind.
 func TestRestackedOnto(t *testing.T) {
+	t.Parallel()
 	r := newParentAndChild(t)
 	r.git("checkout", "-q", r.child)
 	r.git("merge", "-q", "-m", "Merge main", r.squashed)
@@ -263,6 +264,7 @@ func (r parentAndChild) childMoved(parent Status, parentBase, base, other string
 
 // A PR can follow its task to a base where only the task's own commits would show.
 func TestPRCanFollow(t *testing.T) {
+	t.Parallel()
 	r := newParentAndChild(t)
 	r.git("checkout", "-q", r.parent)
 	parentAndMore := r.commit("another's, on the parent", "other", "other\n")

@@ -133,6 +133,7 @@ func TestContractListsEachObligationWithItsTests(t *testing.T) {
 }
 
 func TestContractNamesTheGoFunctionATagIsFor(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, src string
 		want      string

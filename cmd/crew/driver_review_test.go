@@ -766,6 +766,7 @@ func waitsForCodex(t *testing.T, codex fakeCodex, meanwhile func(Task)) (testCre
 
 // The review holds the report of a Codex that ends after the Claude reviewer.
 func TestAReviewWaitsForCodex(t *testing.T) {
+	t.Parallel()
 	f, task, a := waitsForCodex(t, codexReports(codexFound), func(Task) {})
 	synctest.Test(t, func(t *testing.T) {
 		if got, err := f.runReviewers(t, task, a, ""); err != nil || len(got.Failed) > 0 || len(got.Findings) != 2 {
@@ -777,6 +778,7 @@ func TestAReviewWaitsForCodex(t *testing.T) {
 // Once the user ends the task while the review waits for Codex alone, Codex is
 // stopped, the copies go once it has ended, and there's no review.
 func TestAReviewStopsWaitingForCodexOnceItsTaskIsOver(t *testing.T) {
+	t.Parallel()
 	f, task, a := waitsForCodex(t, fakeCodex{Stalls: true}, func(task Task) {
 		end(t, task, Merged)
 		time.Sleep(10 * readEvery) // the driver has seen it by now

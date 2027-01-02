@@ -334,6 +334,7 @@ func stepsDown(c *Crew) error { return c.hostDown(true) }
 
 // A goal lead that another command is starting as the lease goes is stopped too.
 func TestAStandDownStopsASessionThatWasStarting(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	losesLease(t, f.homeOrigin(t))
 	other := f.another()
@@ -360,6 +361,7 @@ func TestAStandDownStopsASessionThatWasStarting(t *testing.T) {
 // Another machine runs the crew now, so a stand-down stops the sessions even when it can't
 // have the ledger lock. It still fails, so the next tick tries again.
 func TestAStandDownStopsTheSessionsWhileTheLedgerIsLocked(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	f.fakes.services.enabled = slices.Clone(crewServices)
 	losesLease(t, f.homeOrigin(t))

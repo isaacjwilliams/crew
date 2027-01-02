@@ -150,6 +150,7 @@ goal 002-bad-cap |  | max_in_flight?
 // The live view words each note as a PR mark, the user's words, a sign, or not
 // at all, leaving it to the strip.
 func TestLiveViewWordsEveryNote(t *testing.T) {
+	t.Parallel()
 	c, reads := everyNoteLedger(t)
 	var got []string
 	var walk func(lines []statusLine, depth int)

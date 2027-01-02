@@ -100,6 +100,7 @@ func TestARowSaysWhatItsStepWaitsOn(t *testing.T) {
 // A step that waits before any call has waited since the task entered it. While its driver
 // is at work on it again, the row says nothing of the wait.
 func TestARowsWaitBeforeAnyCall(t *testing.T) {
+	t.Parallel()
 	f, task, since := waitsToHandOver(t)
 	f.wantRow(t, "handing over", "waits on GitHub since "+since.Local().Format("2 Jan 15:04"))
 	f.holdDriverLock(t, task)
@@ -167,6 +168,7 @@ func TestAHeldBackDriverKeepsTheLastTry(t *testing.T) {
 // What a step's last try waited on holds until the task moves, or something here holds
 // the step.
 func TestWhatEndsAWaitOutside(t *testing.T) {
+	t.Parallel()
 	fixing := worker.FixingCI{}
 	for name, then := range map[string]func(t *testing.T, f testCrew, task Task){
 		"it entered the step again": func(t *testing.T, f testCrew, task Task) { f.moves(t, task, "dispatch", fixing) },

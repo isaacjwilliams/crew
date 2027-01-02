@@ -513,6 +513,7 @@ func TestACutShortRestackThatWasNeverPushedDoesntWaitForOrigin(t *testing.T) {
 // A rebase the branch here has is kept while origin is away, as the next driver keeps
 // it: crew restack --finish records the task's base for it, and moves neither branch.
 func TestACutShortRestackTheBranchHereHasDoesntWaitForOrigin(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	onto, base := parentMoves[1].move(t, f)
 	f.stoppedRestack(t, task, onto, base, restackStops[1].stop)
@@ -538,6 +539,7 @@ func TestACutShortRestackTheBranchHereHasDoesntWaitForOrigin(t *testing.T) {
 // crew's rebase, and isn't it: crew restack --finish gives the restack up, and
 // neither branch moves.
 func TestACutShortRestackIsntTakenForSomeoneElsesRebase(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverOnAParent(t)
 	old := task.Get("base_sha")
 	onto, base := parentMoves[1].move(t, f)
@@ -569,6 +571,7 @@ func TestACutShortRestackIsntTakenForSomeoneElsesRebase(t *testing.T) {
 // The crew restack --finish it tells them to run gives that restack up, and moves neither
 // branch.
 func TestRestackFinishGivesUpARestackItsRecordDoesntExplain(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		rebased string // the commit on record for the rebase, when it isn't the one made
 		then    func(t *testing.T, f testCrew, task Task)

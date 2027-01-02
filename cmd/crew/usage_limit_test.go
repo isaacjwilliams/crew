@@ -182,6 +182,7 @@ func TestAUsageLimitHoldsItsProjectsCalls(t *testing.T) {
 // A project's calls are held until every usage limit in it has lifted: one with
 // a lift time once that time has passed, and one without once it's lifted.
 func TestAProjectIsHeldUntilItsLastUsageLimitLifts(t *testing.T) {
+	t.Parallel()
 	type met struct {
 		agent.UsageLimit
 		lifted bool

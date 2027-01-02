@@ -32,6 +32,7 @@ var serving = taskCall{state: callIdle, background: backgroundWork{{description:
 // A task has a call running only while its last call has no end on record, its turn
 // goes on, and its driver, on this machine, holds the task's lock.
 func TestATasksCall(t *testing.T) {
+	t.Parallel()
 	step := worker.Implementing{}
 	for name, tc := range map[string]struct {
 		does func(t *testing.T, f testCrew, task Task)

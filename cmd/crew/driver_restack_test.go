@@ -618,6 +618,7 @@ func TestARestackOrARetargetKeepsCommitsFromBothSides(t *testing.T) {
 // changes neither, nor the PR, and the task waits for a person. A rebase that
 // would conflict starts no call meanwhile.
 func TestARestackOrARetargetWaitsWhileTheBranchesDisagree(t *testing.T) {
+	t.Parallel()
 	for name, s := range followSteps {
 		t.Run(name, func(t *testing.T) {
 			f, task, _ := handedOverOnAParent(t)

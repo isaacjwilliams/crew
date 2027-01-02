@@ -377,6 +377,7 @@ func TestMergingBaseFinishesAMoveGitWasStoppedIn(t *testing.T) {
 // What stops the merge commit from being made at all, and isn't a conflict, is
 // nothing a call on the branch can settle: the step fails, and says why.
 func TestMergingBaseFailsWhenItCantCommit(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, task Task, wt gitRepo)
 		why   string
@@ -553,6 +554,7 @@ func TestMoveToMergeLeavesAnotherBranchAlone(t *testing.T) {
 // A merge that conflicts makes no commit, and says where: the files, or what git
 // said when it names none.
 func TestMergeCommitSaysWhereItConflicts(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		ready func(t *testing.T, f testCrew, wt gitRepo)
 		where string

@@ -158,6 +158,7 @@ func everyKindAddressed(sha string) worker.ReviewAddressed {
 // A return goes on record whole, in the move's commit, and reads back as the author
 // gave it.
 func TestAnAddressedReviewIsRecordedWholeWithItsMove(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, everyKind...)
 	before, from := len(recordsAfter(t, task, 0)), gitRepo{t, f.Home}.git("rev-parse", "HEAD")
 	var r worker.ReviewAddressed
@@ -344,6 +345,7 @@ func refusedForTheDecision(t *testing.T, task Task) {
 // A decision the user takes back while the call runs counts when crew checks its
 // return.
 func TestADecisionTakenBackDuringTheCallCounts(t *testing.T) {
+	t.Parallel()
 	f, task, takeBack, fix := fixingADecided(t)
 	f.advanceOnce(t, task, takingTurns(t, func() string { takeBack(); return fix() }))
 	refusedForTheDecision(t, task)
@@ -395,6 +397,7 @@ func TestADecisionTakenBackAfterTheCheckCounts(t *testing.T) {
 // The same goes for the pass's budget: once it's the last review its pass may run, the
 // return owes a diagnosis.
 func TestABudgetCutAfterTheCheckCounts(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, Finding{Reviewer: reviewerClaude, Severity: SeverityMustFix, Title: "It crashes"})
 	f.setting(t, "AUTO_REVIEWS=2")
 	f.afterTheCheck(t, func() { f.setting(t, "AUTO_REVIEWS=1") })
@@ -697,6 +700,7 @@ func TestAReturnedAddressingCallIsRecordedByTheNextDriver(t *testing.T) {
 // The findings are about the commits the review read, so the call starts on those,
 // with the branch behind its base and left there.
 func TestAddressingStartsOnTheCommitReviewed(t *testing.T) {
+	t.Parallel()
 	f, task, wt := addressingTask(t, nil, everyKind[0])
 	head := wt.git("rev-parse", "HEAD")
 	f.pushFromElsewhere(t, "main", "main.go", "package a // main moved on\n")

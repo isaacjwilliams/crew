@@ -434,6 +434,7 @@ func TestDriverTellsTheWorkerWhatWasSaidWithTheChoiceToReview(t *testing.T) {
 // A conflict with the base, found on entering Observing, is settled in the
 // worker's session, so that call is the first told.
 func TestDriverTellsTheCallThatSettlesAConflictWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	t.Parallel()
 	f, task := baseCheckedTask(t, false)
 	conflictingParent(t, f)
 	f.choseReview(t, task, inThePR)
@@ -445,6 +446,7 @@ func TestDriverTellsTheCallThatSettlesAConflictWhatWasSaidWithTheChoiceToReview(
 // A worker session gone cold after a told call returned gives way to a fresh
 // one, whose first call is told too.
 func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.choseReview(t, f.task(t, "risk: medium"), inThePR)
 	f.moves(t, task, moveReviewAnyway, worker.AddressingObserver{})
@@ -465,6 +467,7 @@ func TestDriverTellsAFreshWorkerSessionWhatWasSaidWithTheChoiceToReview(t *testi
 // Two clones may each answer the question. The task moves by the last answer, so
 // the words told are that one's.
 func TestDriverTellsTheWorkerTheWordsOfTheAnswerItMovedBy(t *testing.T) {
+	t.Parallel()
 	f := newTestCrew(t, "git")
 	task := f.choseReview(t, f.task(t, "risk: medium", "pre_pr_review: no"), "")
 	question := items(recordsAfter(t, task, 0), kindQuestion)[0].ID

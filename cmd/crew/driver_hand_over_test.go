@@ -408,6 +408,7 @@ func TestAHandOverWritesTheBodyAgainWhenTheRecordsChange(t *testing.T) {
 // The lead can change the task's base while GitHub takes the body. The base check
 // then runs again, so the user never gets a PR on the old base.
 func TestAHandOverChecksTheBaseAgainWhenItChanges(t *testing.T) {
+	t.Parallel()
 	f, task, sha := prTask(t)
 	f.recordAll(t, task, sha)
 	gitRepo{t, f.repo}.git("push", "-q", "origin", "main:refs/heads/release")
@@ -727,6 +728,7 @@ func TestARefusedHandOverIsAskedAboutAfterAStop(t *testing.T) {
 // step's own prompt, though the session it resumes had that before. With it come
 // what crew refused the hand-over for, and the lead's answer once there's one.
 func TestARefusedHandOversStepIsToldWhy(t *testing.T) {
+	t.Parallel()
 	step := worker.GatheringEvidence{}
 	f, task, _ := prTask(t)
 	swapReading(f, func(s worker.GatheringEvidence) reading { // its own would refuse to leave the evidence out

@@ -144,6 +144,7 @@ func stepsOf(t *testing.T, task Task) []string {
 // of them gives it. That includes which of its rounds it still has to take up, and
 // each question it still has to hear the answer of.
 func TestMigrateStepsPutsEachTaskWhereItsWorkWas(t *testing.T) {
+	t.Parallel()
 	const (
 		pr    = "pr: " + testPR
 		spike = "kind: spike"

@@ -1352,6 +1352,7 @@ var commitsOnOneSide = map[string]func(t *testing.T, f testCrew){
 // A rebase loses no commit: one that only origin's branch has, as it is now,
 // comes here first, and one that only the branch here has reaches origin.
 func TestBaseCheckRebasesCommitsFromBothSides(t *testing.T) {
+	t.Parallel()
 	for name, unsettle := range commitsOnOneSide {
 		t.Run(name, func(t *testing.T) {
 			f, task := baseCheckedTask(t, true)
@@ -1506,6 +1507,7 @@ func (f testCrew) branchState(t *testing.T) string {
 // While GitHub retargets a PR, another crew command takes the ledger lock at
 // once, and what it writes stays.
 func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	var landed func()
 	f.whileRuns([]string{"gh", "pr", "edit", testPR, "--base"}, func() { landed = f.logMeanwhile(t, task) })
@@ -1526,6 +1528,7 @@ func TestNoCrewCommandWaitsOnARetarget(t *testing.T) {
 // target recorded and a retarget to its new base still due, and a task that
 // left pr-open, or has another PR, gets nothing recorded of it.
 func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name      string
 		meanwhile func(t *testing.T, f testCrew, task Task)
@@ -1580,6 +1583,7 @@ func TestARetargetRecordsWhatGitHubDidFromTheLedgerAsItIsThen(t *testing.T) {
 // A retarget is recorded in whatever status the task has, as long as it's the
 // same once GitHub has answered.
 func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	if err := task.SetStatus(AddressingFeedback, "test"); err != nil {
 		t.Fatal(err)
@@ -1598,6 +1602,7 @@ func TestARetargetIsRecordedInAnyStatusThatStaysTheSame(t *testing.T) {
 
 // A retarget GitHub refuses records nothing, so it's still due.
 func TestARetargetGitHubRefusesRecordsNothing(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	before := contents(t, task.Doc)
 	f.fakes.gh.NoEdits = true
@@ -1613,6 +1618,7 @@ func TestARetargetGitHubRefusesRecordsNothing(t *testing.T) {
 // A retarget whose crew command can't take the ledger lock back once GitHub has answered
 // records nothing, so it's still due.
 func TestARetargetThatCantTakeTheLockBackRecordsNothing(t *testing.T) {
+	t.Parallel()
 	f, task, _ := handedOverForRetarget(t, "agent/old")
 	before := contents(t, task.Doc)
 	other := f.another()
@@ -1634,6 +1640,7 @@ func TestARetargetThatCantTakeTheLockBackRecordsNothing(t *testing.T) {
 // A retarget leaves what the task recorded for its PR, so the next hand-over,
 // against the PR's new base, writes the same body.
 func TestAHandOverAfterARetargetWritesTheSameBody(t *testing.T) {
+	t.Parallel()
 	f, task, body := handedOverForRetarget(t, "agent/old")
 	if recorded, refused, err := f.retargetToMain(t, task); !recorded || refused != nil || err != nil {
 		t.Fatalf("retargetAndRecord = %v, %v, %v; want it recorded", recorded, refused, err)
