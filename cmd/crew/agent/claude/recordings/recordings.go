@@ -92,9 +92,9 @@ func Every(t *testing.T, pattern string) map[string][]Call {
 }
 
 // CheckPublic fails t for each recording that matches pattern and holds what
-// public takes out of a call's output: the account's usage and details, and the
-// UID in Claude Code's temp directory. Each package that keeps recordings has a
-// test that calls it.
+// public takes out of a call's output: the account's usage and details, the
+// person's own plugins, and the UID in Claude Code's temp directory. Each
+// package that keeps recordings has a test that calls it.
 func CheckPublic(t *testing.T, pattern string) {
 	t.Helper()
 	for dir, recorded := range Every(t, pattern) {
@@ -194,11 +194,20 @@ var accountField = regexp.MustCompile(`,"(` + strings.Join(accountFields, "|") +
 // Its paths show up in a call's output wherever that output is mentioned.
 var userTemp = regexp.MustCompile(`/claude-[0-9]+/`)
 
+// ownPlugin is a plugin the person has installed, in an init line's list. Claude
+// Code lists them even for a call told to load none. It takes the comma before
+// the entry, or the one after it when the entry is first, so the list stays valid
+// JSON.
+var ownPlugin = func() *regexp.Regexp {
+	plugin := `\{"name":"[^"]*","path":"[^"]*/plugins/cache/[^"]*"[^{}]*\}`
+	return regexp.MustCompile("," + plugin + "|" + plugin + ",?")
+}()
+
 // public is a call's output without what tells of the account or the machine
 // that made it: rate_limit_event lines, which report the account's usage,
-// accountFields, and the UID in userTemp's paths. It refuses output still
-// naming rate_limit_event or an account field once they're taken out, as it
-// would if Claude Code wrote them some other way.
+// accountFields, the person's own plugins, and the UID in userTemp's paths. It
+// refuses output still naming rate_limit_event or an account field once they're
+// taken out, as it would if Claude Code wrote them some other way.
 func public(output []byte) ([]byte, error) {
 	var kept []byte
 	for _, line := range bytes.SplitAfter(output, []byte("\n")) {
@@ -207,6 +216,7 @@ func public(output []byte) ([]byte, error) {
 			continue
 		}
 		line = accountField.ReplaceAll(line, nil)
+		line = ownPlugin.ReplaceAll(line, nil)
 		kept = append(kept, userTemp.ReplaceAll(line, []byte("/claude-<uid>/"))...)
 	}
 	for _, s := range append([]string{"rate_limit_event"}, accountFields...) {
