@@ -89,8 +89,12 @@ func hasCommit(repo, commit string) bool {
 
 // commitsHere are those of commits that the clone at repo has, from one git where it can.
 func commitsHere(repo string, commits []string) []string {
-	names := strings.Join(commits, "^{commit}\n") + "^{commit}\n"
-	types, err := gitReading([]byte(names), repo, "cat-file", "--batch-check=%(objecttype)")
+	var names bytes.Buffer
+	for _, commit := range commits {
+		fmt.Fprintf(&names, "%s^{commit}\n", commit)
+	}
+	// It prints a line for each name, in order, and says "missing" in the line of one the clone lacks.
+	types, err := gitReading(names.Bytes(), repo, "cat-file", "--batch-check=%(objecttype)")
 	// A damaged commit fails this git before it gets to the rest, so then crew asks for each alone.
 	if _, failed := errors.AsType[*exec.ExitError](err); failed {
 		return slices.DeleteFunc(slices.Clone(commits), func(commit string) bool { return !hasCommit(repo, commit) })

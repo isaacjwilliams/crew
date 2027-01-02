@@ -353,7 +353,8 @@ func (p *Project) isWorktree(dir string) bool {
 	return err == nil && isTop && sameFile(filepath.Dir(common), p.Repo())
 }
 
-// hasBranch says whether the clone repo has the branch.
+// hasBranch says whether the clone repo has the branch. It asks git, where commitOf would
+// read a file: git also says no for a branch at a commit the clone lacks.
 func hasBranch(repo, branch string) bool {
 	return gitOK(repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 }

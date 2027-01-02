@@ -112,6 +112,8 @@ func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
 		return here == head && there == head && err == nil
 	}
 
+	// The reads run in order: once git has agreed with the repo's files, in the first, crew
+	// reads the tips and what's checked out from the files alone.
 	calls := logCalls(t, newFakes(t))
 	for _, c := range []struct {
 		name string
@@ -129,6 +131,7 @@ func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
 			work, err := workIn(task, g.repo, head)
 			return work == branchWork{start, head} && err == nil
 		}},
+		// cat-file for the bases the clone has, then rev-list, diff-tree and patch-id.
 		{"its own patches", 4, func() bool {
 			patches, err := ownPatches(task, head)
 			return len(patches) == 0 && err == nil // its one commit changes nothing

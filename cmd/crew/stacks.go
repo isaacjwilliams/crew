@@ -139,7 +139,8 @@ func (idx Branches) restackReason(t Task, repo string) string {
 		return p.ID() + " abandoned"
 	}
 	tip, err := commitOf(repo, "refs/remotes/origin/"+p.Branch())
-	// isAncestor is also false for a commit the clone lacks, which nothing can be rebased onto.
+	// Nothing can be rebased onto a commit the clone lacks. isAncestor is false for one too,
+	// so hasCommit comes after it, and a branch that's up to date costs one git, not two.
 	if err != nil || isAncestor(repo, tip, "refs/heads/"+t.Branch()) || !hasCommit(repo, tip) {
 		return ""
 	}

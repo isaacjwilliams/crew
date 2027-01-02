@@ -268,28 +268,38 @@ func (d driver) noteBaseSHAs() error {
 // another.
 func tips(wt, branch string) (here, there string, err error) {
 	ours, origins := "refs/heads/"+branch, "refs/remotes/origin/"+branch
-	type commits struct{ here, there string }
-	at, err := readRefs(wt, func(files refFiles) (commits, error) {
-		here, err := files.commitAt(ours)
-		if err != nil {
-			return commits{}, err
-		}
-		there, err := files.commitAt(origins)
-		if errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-		return commits{here, there}, err
-	}, func() (commits, error) {
-		at, err := commitsAt(wt, ours, origins)
-		if err == nil && at[ours] == "" {
-			at[ours], err = git(wt, "rev-parse", "--verify", ours) // for its error, which says what's wrong
-		}
-		return commits{at[ours], at[origins]}, err
-	})
+	at, err := readRefs(wt,
+		func(files refFiles) (branchTips, error) { return files.tips(ours, origins) },
+		func() (branchTips, error) { return gitTips(wt, ours, origins) })
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
 	}
 	return at.here, at.there, nil
+}
+
+// branchTips is what tips gives, as one value for readRefs to compare.
+type branchTips struct{ here, there string }
+
+// tips reads them from the repo's files.
+func (f refFiles) tips(ours, origins string) (branchTips, error) {
+	here, err := f.commitAt(ours)
+	if err != nil {
+		return branchTips{}, err
+	}
+	there, err := f.commitAt(origins)
+	if errors.Is(err, fs.ErrNotExist) { // origin has no such branch yet
+		err = nil
+	}
+	return branchTips{here, there}, err
+}
+
+// gitTips asks git for them.
+func gitTips(wt, ours, origins string) (branchTips, error) {
+	at, err := commitsAt(wt, ours, origins)
+	if err == nil && at[ours] == "" {
+		at[ours], err = git(wt, "rev-parse", "--verify", ours) // for its error, which says what's wrong
+	}
+	return branchTips{at[ours], at[origins]}, err
 }
 
 // commitsAt reads, with one git, the commit each of the refs is at, by the ref's full

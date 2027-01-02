@@ -21,33 +21,35 @@ import (
 	"syscall"
 )
 
-// refFiles is where a checkout's branches are kept, and what the files said by which git
-// decides whether it can read the repo, and how.
+// refFiles is where crew reads a checkout's refs, with what its HEAD and config hold: git
+// may refuse to read a repo because of either.
 type refFiles struct {
-	common string // the clone's .git folder, which its worktrees share
-	head   string // the checkout's own HEAD
-	config string // the clone's config, and the checkout's own
+	common string // the clone's .git folder, which has the refs and which its worktrees share
+	head   string // what the checkout's own HEAD holds
+	config string // what the clone's config holds, then the checkout's own
 }
 
-// agreed holds, by checkout, the refFiles from which crew last read what git did.
-var agreed sync.Map
+// trustedFiles holds, by checkout, its refFiles when git last gave the answer crew found in them.
+var trustedFiles sync.Map
 
-// readRefs is what read finds in the files of the repo at checkout, or ask's answer, from
-// git. git answers until it has once agreed with the files, and again after the repo's
-// HEAD or config changes, since it may refuse a repo whose files look fine. A change to
-// a config file these include goes unseen here, but crew's next git in the repo meets it.
+// readRefs reads refs of the repo at checkout: with read, from its files, or with ask,
+// from git. It uses the files only when git has given the same answer as they did, and
+// HEAD and config haven't changed since. Otherwise it asks git.
+//
+// It doesn't notice a change to another file that config includes. If git refuses the repo
+// because of one, crew finds out from the next git it starts there.
 func readRefs[T comparable](checkout string, read func(refFiles) (T, error), ask func() (T, error)) (T, error) {
-	files, unsure := refFilesOf(checkout)
+	files, unread := refFilesOf(checkout)
 	var found T
-	if unsure == nil {
-		found, unsure = read(files)
+	if unread == nil {
+		found, unread = read(files)
 	}
-	if last, ok := agreed.Load(checkout); ok && unsure == nil && last == files {
+	if last, ok := trustedFiles.Load(checkout); ok && unread == nil && last == files {
 		return found, nil
 	}
 	answer, err := ask()
-	if err == nil && unsure == nil && answer == found {
-		agreed.Store(checkout, files)
+	if err == nil && unread == nil && answer == found {
+		trustedFiles.Store(checkout, files)
 	}
 	return answer, err
 }
