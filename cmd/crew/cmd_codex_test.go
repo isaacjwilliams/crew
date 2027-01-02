@@ -283,16 +283,16 @@ func startsCodex(t *testing.T) codexCall {
 // Codex's temporary files go in the folder it's given, and so does the home crew makes it,
 // so a crew that's killed leaves neither elsewhere. Without one, they go where crew's own do.
 func TestRunCodexKeepsItsFilesInItsTempFolder(t *testing.T) {
+	f := newTestCrew(t, "git")
 	system := t.TempDir()
 	t.Setenv("TMPDIR", system)
-	for _, temp := range []string{"", t.TempDir()} {
-		f := newTestCrew(t, "git")
+	for i, temp := range []string{"", t.TempDir()} {
 		call := startsCodex(t)
 		call.temp = temp
 		if _, err := f.tools.runCodex(t.Context(), call); err != nil {
 			t.Fatal(err)
 		}
-		ran, want := f.fakes.codex.Received[0], cmp.Or(temp, system)
+		ran, want := f.fakes.codex.Received[i], cmp.Or(temp, system)
 		if ran.Temp != want || filepath.Dir(ran.Home) != want {
 			t.Errorf("given %q, Codex ran with TMPDIR %s and its home at %s, want both in %s", temp, ran.Temp, ran.Home, want)
 		}
