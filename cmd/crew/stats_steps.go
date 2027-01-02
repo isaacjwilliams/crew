@@ -36,7 +36,7 @@ type stepTotals struct {
 
 // findingCounts are the findings a judging step raised; those of them taken,
 // which is to say the work was changed for them (for Reviewing, their outcome is
-// fixed); and those of them Codex raised, whose runs have no cost on record.
+// fixed); and those of them Codex raised, whose runs have no dollar cost on record.
 type findingCounts struct{ raised, taken, byCodex int }
 
 // judgingSteps count what each step that judges the work found, by its row. Where
@@ -221,9 +221,9 @@ func (c stepComparison) print(w io.Writer) {
 func (c stepComparison) printNotes(w io.Writer) {
 	fmt.Fprintln(w, "\nA task, raised and taken: means over every task merged on that side. Ran on: the share of those\n"+
 		"tasks that ran the step. A call: the mean over all the step's calls, failed ones too. Taken: the work was changed for it.")
-	fmt.Fprintln(w, "A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no cost on record.")
+	fmt.Fprintln(w, "A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no dollar cost on record.")
 	fmt.Fprintln(w, "What a call spent but didn't record can show up in a later call of its session, under that call's step.\n"+
-		"Brief reviews, and other sessions that were no step's call, aren't counted, in All either: crew costs has them.")
+		"All is the steps' calls alone, not all a task cost: brief reviews, the evidence judge's calls and other sessions aren't in it.")
 	review := stepRow(worker.Reviewing{}.Name())
 	before, after := c.before.totals(review).found, c.after.totals(review).found
 	if before.byCodex+after.byCodex > 0 {

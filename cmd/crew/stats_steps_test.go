@@ -186,9 +186,9 @@ Each step in the 2 tasks merged before 2026-11-20 and the 4 merged from then on:
 
 A task, raised and taken: means over every task merged on that side. Ran on: the share of those
 tasks that ran the step. A call: the mean over all the step's calls, failed ones too. Taken: the work was changed for it.
-A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no cost on record.
+A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no dollar cost on record.
 What a call spent but didn't record can show up in a later call of its session, under that call's step.
-Brief reviews, and other sessions that were no step's call, aren't counted, in All either: crew costs has them.
+All is the steps' calls alone, not all a task cost: brief reviews, the evidence judge's calls and other sessions aren't in it.
 Codex raised 2 of the 6 findings Reviewing raised before 2026-11-20, and 8 of the 12 from then on, counting those
 Claude raised too. None of Codex's cost is in Reviewing's.
 Calls that were stopped or cut short: 1. Their records may hold less than they spent.
