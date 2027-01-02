@@ -140,7 +140,8 @@ func TestSideTotalsAddCountsAStepsCallsAndFindings(t *testing.T) {
 
 // A step that got cheaper each time it ran reads apart from one that ran on fewer
 // tasks, though one side has twice the tasks of the other, and a note says what
-// the figures can get wrong or leave out.
+// the figures can get wrong or leave out. A step this crew no longer has keeps its
+// row, and its cost in All.
 func TestStepComparisonPrintsEachStepsMeansAndNotes(t *testing.T) {
 	step := func(tasksRan, calls int, found findingCounts, dollars map[string]float64) *stepTotals {
 		usage := agent.Usage{Models: map[string]agent.Spend{}}
@@ -160,6 +161,7 @@ func TestStepComparisonPrintsEachStepsMeansAndNotes(t *testing.T) {
 			"Observing": step(4, 4, findingCounts{raised: 8, taken: 4}, map[string]float64{comparedSonnet: 4}),
 			"Reviewing": step(4, 8, findingCounts{raised: 12, taken: 8, byCodex: 8}, map[string]float64{comparedOpus: 24, comparedSonnet: 8}),
 			"Fixing CI": step(1, 1, findingCounts{}, map[string]float64{comparedOpus: 8}),
+			"Polishing": step(1, 1, findingCounts{}, map[string]float64{comparedOpus: 4}),
 		}},
 		unrecorded: 2,
 	}
@@ -177,8 +179,10 @@ Each step in the 2 tasks merged before 2026-11-20 and the 4 merged from then on:
     claude-sonnet-5-6   $2.00  $2.00                  $1.00  $1.00
   Fixing CI             $8.00  $2.00    100%    25%   $8.00  $8.00
     claude-opus-5-6     $8.00  $2.00                  $8.00  $8.00
+  Polishing             $0.00  $1.00      0%    25%       -  $4.00
+    claude-opus-5-6     $0.00  $1.00                      -  $4.00
 
-  All                     $18    $11
+  All                     $18    $12
 
 A task, raised and taken: means over every task merged on that side. Ran on: the share of those
 tasks that ran the step. A call: the mean over all the step's calls, failed ones too. Taken: the work was changed for it.
