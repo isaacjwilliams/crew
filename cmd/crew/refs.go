@@ -6,9 +6,10 @@ package main
 //
 // The files are read afresh each time, so crew sees a change as soon as a new git would.
 // git still answers when they leave a doubt: a ref that stands for another, a damaged
-// one, or a clone that keeps its refs another way.
+// file, a repo git may refuse, or a clone that keeps its refs another way.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,7 +28,7 @@ import (
 type refFiles struct {
 	common string // the clone's .git folder, which has the refs and which its worktrees share
 	head   string // what the checkout's own HEAD holds
-	config string // what the clone's config holds, then the checkout's own
+	config string // what the config files git reads there hold
 }
 
 // trustedFiles holds, by checkout, its refFiles when git last gave the answer crew found in them.
@@ -35,9 +37,6 @@ var trustedFiles sync.Map
 // readRefs reads refs of the repo at checkout: with read, from its files, or with ask,
 // from git. It uses the files only when git has given the same answer as they did, and
 // HEAD and config haven't changed since. Otherwise it asks git.
-//
-// It doesn't notice a change to another file that config includes. If git refuses the repo
-// because of one, crew finds out from the next git it starts there.
 func readRefs[T comparable](checkout string, read func(refFiles) (T, error), ask func() (T, error)) (T, error) {
 	files, unread := refFilesOf(checkout)
 	var found T
@@ -79,27 +78,68 @@ func refFilesOf(checkout string) (refFiles, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return refFiles{}, err
 	}
-	if objects := filepath.Join(common, "objects"); !isDir(objects) { // git takes it for no repo
-		return refFiles{}, fmt.Errorf("there's no folder %s", objects)
+	for _, name := range []string{"objects", "refs"} { // git must be able to enter both
+		if err := syscall.Access(filepath.Join(common, name), canEnter); err != nil {
+			return refFiles{}, fmt.Errorf("%s in %s: %w", name, common, err)
+		}
 	}
 	head, err := textOf(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
 		return refFiles{}, err
 	}
-	files := refFiles{common: common, head: head}
-	for _, config := range []string{filepath.Join(common, "config"), filepath.Join(gitDir, "config.worktree")} {
-		text, err := textOf(config)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return refFiles{}, err
-		}
-		files.config += text + "\n"
-	}
+	configs := append(usersConfigs(), filepath.Join(common, "config"), filepath.Join(gitDir, "config.worktree"))
+	files := refFiles{common, head, configIn(configs)}
 	// git sets this for a clone that keeps its refs in a reftable, or in another folder.
 	if strings.Contains(strings.ToLower(files.config), "refstorage") {
 		return refFiles{}, errors.New("the clone keeps its refs another way")
 	}
 	return files, nil
 }
+
+// canEnter is access(2)'s X_OK: whether crew may use what's in a folder.
+const canEnter = 1
+
+// usersConfigs is where git looks for the machine's config and the user's (git-config(1)).
+func usersConfigs() []string {
+	machines := cmp.Or(os.Getenv("GIT_CONFIG_SYSTEM"), "/etc/gitconfig")
+	if users, set := os.LookupEnv("GIT_CONFIG_GLOBAL"); set {
+		return []string{machines, users}
+	}
+	configHome := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), inHome(".config"))
+	return []string{machines, filepath.Join(configHome, "git", "config"), inHome(".gitconfig")}
+}
+
+// inHome is where name leads from the user's home folder.
+func inHome(name string) string { return filepath.Join(os.Getenv("HOME"), name) }
+
+// configIn is what the config files at names hold, with every file they include, or why
+// crew can't read one. It takes any setting called path for an include, and doesn't ask
+// whether git would follow it: one file too many does no harm.
+func configIn(names []string) string {
+	var config strings.Builder
+	seen := map[string]bool{}
+	for len(names) > 0 {
+		name := names[0]
+		names = names[1:]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		text, err := os.ReadFile(name)
+		fmt.Fprintf(&config, "%s: %v\n%s\n", name, err, text)
+		for _, include := range includePath.FindAllSubmatch(text, -1) {
+			included := string(include[1])
+			if rest, ok := strings.CutPrefix(included, "~/"); ok {
+				included = inHome(rest)
+			}
+			names = append(names, pathFrom(filepath.Dir(name), included))
+		}
+	}
+	return config.String()
+}
+
+// includePath finds the file that an include in a git config names.
+var includePath = regexp.MustCompile(`(?i)\bpath[ \t]*=[ \t]*"?([^"#;\r\n]*[^"#;\s])`)
 
 // commitAt is the commit that ref, a branch or origin's copy of one, is at. It fails with
 // fs.ErrNotExist when there's no such ref, and with another error when only git can tell.
@@ -108,26 +148,43 @@ func (f refFiles) commitAt(ref string) (string, error) {
 	if path.Clean(ref) != ref || strings.HasSuffix(ref, ".lock") {
 		return "", fmt.Errorf("%q names no ref", ref)
 	}
+	// git packs a ref before it removes the ref's own file, so reading them in this order
+	// never misses one. packed-refs is read for a ref with its own file too, since git may
+	// refuse the repo when it's damaged.
 	text, err := textOf(filepath.Join(f.common, filepath.FromSlash(ref)))
-	if err == nil {
+	packed, unread := f.packedAt(ref)
+	switch {
+	case unread != nil:
+		return "", unread
+	case err == nil:
 		return asCommit(text)
+	case errors.Is(err, fs.ErrNotExist) && packed != "":
+		return asCommit(packed)
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	return "", err
+}
+
+// packedAt is the commit that packed-refs has ref at, or "" when it doesn't have it. It
+// fails when git may refuse the file, over whichever line.
+func (f refFiles) packedAt(ref string) (string, error) {
+	packed, err := os.ReadFile(filepath.Join(f.common, "packed-refs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	// A ref with no file of its own may be packed. git packs a ref before it removes the
-	// ref's file, so reading them in this order never misses one.
-	packed, err := textOf(filepath.Join(f.common, "packed-refs"))
-	if err != nil {
-		return "", err
+	if !wholePackedRefs.Match(packed) {
+		return "", errors.New("packed-refs is damaged")
 	}
-	for line := range strings.Lines(packed) {
+	for line := range strings.Lines(string(packed)) {
 		if commit, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); name == ref {
-			return asCommit(commit)
+			return commit, nil
 		}
 	}
-	return "", fs.ErrNotExist
+	return "", nil
 }
+
+// wholePackedRefs matches packed-refs as git writes it: a header, then a line for each
+// ref. An annotated tag's is followed by one with the commit it's of.
+var wholePackedRefs = regexp.MustCompile(`^(# pack-refs with:.*\n)?([0-9a-f]{40} refs/.+\n(\^[0-9a-f]{40}\n)?)*$`)
 
 // checkedOut is the branch the checkout is on, or "" for a detached HEAD.
 func (f refFiles) checkedOut() (string, error) {
