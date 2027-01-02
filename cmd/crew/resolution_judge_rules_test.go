@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/isaacjwilliams/crew/cmd/crew/agent"
 	claudecode "github.com/isaacjwilliams/crew/cmd/crew/agent/claude"
 	"github.com/isaacjwilliams/crew/cmd/crew/agent/claude/recordings"
 	"github.com/isaacjwilliams/crew/cmd/crew/worker"
@@ -168,14 +167,13 @@ func TestTheResolutionJudgesRecordingsArePublic(t *testing.T) {
 func TestAWrongVerdictFailsItsCase(t *testing.T) {
 	rc := resolutionCases[0]
 	rc.want, rc.rule = saysReview, "when told to"
-	dir, err := cannedRecording(t, "claude-sonnet-5",
-		`{"result":{"conflicts":"Both add a courier.","settled":"It has both.","needs_review":false,"why":"Both are there."}}`,
+	dir, err := cannedRecording(t, "claude-sonnet-5", returning(verdict(false)),
 		func(c *Crew) error { _, err := rc.ask(t, c); return err })
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = rc.judge(t, dir, false)
-	want := dir + ": the judge said it needs no review, and is to say it needs a review when told to. It said why: Both are there."
+	want := dir + ": the judge said it needs no review, and is to say it needs a review when told to. It said why: It's what each side wrote."
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %q", err, want)
 	}
@@ -213,14 +211,7 @@ func (rc resolutionCase) ask(t *testing.T, c *Crew) (ret worker.Return[worker.Re
 	task := rc.settle(t, c)
 	options := claudecode.ScratchOnly()
 	options.PermissionMode = "auto" // as WORKER_PERMISSION_MODE has it in config/defaults.env
-	d := driver{Crew: c, task: task, prompt: stepPrompt, agent: claudecode.New(claudecode.Config{
-		Run:   c.claudeRunner(context.Background(), limit{}),
-		Roles: map[agent.Role]claudecode.Options{"": options},
-	})}
-	p, err := d.current()
-	if err != nil {
-		return ret, err
-	}
+	d, p := testCrew{Crew: c}.driverOf(t, task, c.agent(context.Background(), limit{}, "", options))
 	unread := errors.New("the call returned nothing")
 	err = d.call(p, p.step.(worker.JudgingResolution), func(b json.RawMessage) (returned, error) {
 		ret, unread = worker.ParseReturn[worker.ResolutionJudged](b)
@@ -251,6 +242,7 @@ func (rc resolutionCase) settle(t *testing.T, c *Crew) Task {
 	}
 	wt := gitRepo{t, filepath.Join(filepath.Dir(c.Home), "work")}
 	runIn(t, filepath.Dir(c.Home), "git", "init", "-q", "-b", "main", "--object-format=sha1", "--template=", wt.repo)
+	wt.git("config", "core.attributesFile", os.DevNull) // or the machine's own can change the diff
 	wt.write(".gitattributes", gitAttributes)
 	rc.commit(wt, "start", rc.start)
 	wt.git("checkout", "-q", "-b", "task")
@@ -279,9 +271,6 @@ func (rc resolutionCase) commit(g gitRepo, msg, text string) string {
 	if text != "" {
 		return g.commit(msg, rc.path, text)
 	}
-	if err := os.Remove(filepath.Join(g.repo, rc.path)); err != nil {
-		g.t.Fatal(err)
-	}
-	g.git("add", "-A")
+	g.git("rm", "-q", rc.path)
 	return g.commit(msg)
 }
