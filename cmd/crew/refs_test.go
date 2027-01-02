@@ -198,6 +198,49 @@ func keepMachinesConfig(t *testing.T, name string) {
 	machinesConfig = sync.OnceValues(askForMachinesConfig)
 }
 
+// packed-refs is read only when it's whole: a header, then a line for each ref, and after
+// an annotated tag's one with the commit it's of.
+func TestPackedAt(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	g.git("tag", "-a", "-m", "A tag", "v1")
+	g.git("pack-refs", "--all")
+	files, main := refFiles{common: filepath.Join(g.repo, ".git")}, g.git("rev-parse", "main")
+	name := filepath.Join(files.common, "packed-refs")
+	asGitWrites, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, tagged := string(asGitWrites), "^"+main+"\n"
+	if !strings.Contains(whole, tagged) {
+		t.Fatalf("git packed no tag's commit: %s", whole)
+	}
+	header, refs, _ := strings.Cut(whole, "\n")
+	for what, c := range map[string]struct {
+		text    string
+		damaged bool
+	}{
+		"as git writes it":        {whole, false},
+		"no header":               {refs, false},
+		"its last line cut short": {strings.TrimSuffix(whole, "\n"), true},
+		"junk after the refs":     {whole + "junk\n", true},
+		"an empty line":           {whole + "\n", true},
+		"a second header":         {whole + header + "\n", true},
+		"a short SHA":             {whole + main[1:] + " refs/heads/short\n", true},
+		"a SHA with no ref":       {whole + main + "\n", true},
+		"a name outside refs":     {whole + main + " HEAD\n", true},
+		"a tag's commit alone":    {tagged + refs, true},
+		"a tag's commit twice":    {whole + tagged + tagged, true},
+	} {
+		if err := os.WriteFile(name, []byte(c.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at, err := files.packedAt("refs/heads/main")
+		if c.damaged && err == nil || !c.damaged && (at != main || err != nil) {
+			t.Errorf("%s: crew reads main at %q, %v, want %s, or an error if it's damaged", what, at, err, main)
+		}
+	}
+}
+
 // whereCrewReads is what crew reads in repo of testBranch, of origin's copy of it and of
 // the branch checked out. Each is read twice, since crew may take a repo it has read
 // before another way.

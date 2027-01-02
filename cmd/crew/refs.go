@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -200,20 +199,32 @@ func (f refFiles) packedAt(ref string) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if !wholePackedRefs.MatchString(packed) {
-		return "", errors.New("packed-refs is damaged")
+	if strings.HasPrefix(packed, "# pack-refs with:") {
+		_, packed, _ = strings.Cut(packed, "\n")
 	}
+	commit, afterRef := "", false
 	for line := range strings.Lines(packed) {
-		if commit, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " "); name == ref {
-			return commit, nil
+		line, whole := strings.CutSuffix(line, "\n")
+		sha, name, _ := strings.Cut(line, " ")
+		tagged, ofTag := strings.CutPrefix(line, "^") // the commit that the tag in the line before is of
+		switch {
+		case whole && isSHA(sha) && strings.HasPrefix(name, "refs/"):
+			if name == ref {
+				commit = sha
+			}
+			afterRef = true
+		case whole && ofTag && isSHA(tagged) && afterRef:
+			afterRef = false
+		default:
+			return "", errors.New("packed-refs is damaged")
 		}
 	}
-	return "", nil
+	return commit, nil
 }
 
-// wholePackedRefs matches packed-refs as git writes it: a header, then a line for each
-// ref. An annotated tag's is followed by one with the commit it's of.
-var wholePackedRefs = regexp.MustCompile(`^(# pack-refs with:.*\n)?([0-9a-f]{40} refs/.+\n(\^[0-9a-f]{40}\n)?)*$`)
+// isSHA says whether text is a full SHA. packed-refs can hold thousands, for which
+// matching fullSHA is slow.
+func isSHA(text string) bool { return len(text) == 40 && strings.Trim(text, "0123456789abcdef") == "" }
 
 // checkedOut is the branch the checkout is on, or "" for a detached HEAD.
 func (f refFiles) checkedOut() (string, error) {
@@ -232,7 +243,7 @@ func (f refFiles) checkedOut() (string, error) {
 
 // asCommit is text when it's a commit's full SHA. git takes one of all zeros for no commit.
 func asCommit(text string) (string, error) {
-	if !fullSHA.MatchString(text) || strings.Trim(text, "0") == "" {
+	if !isSHA(text) || strings.Trim(text, "0") == "" {
 		return "", fmt.Errorf("%q is no commit", text)
 	}
 	return text, nil
