@@ -512,12 +512,10 @@ Anthropic's API rates`
 	}
 }
 
-// A session's spend counts once, per model, and each of its calls is charged its
-// own, though the agent reports the session's totals. A call that didn't exit may
-// send more after its last return, and one that reported no totals has no spend on
-// record, so each is charged what its transcript holds. So is the call after it, or
-// after a person went on with the session: its record may hold that spend too. The
-// one after that is charged its record.
+// On the records the driver writes, from an agent that reports its session's totals,
+// a session's spend counts once, per model, and each of its calls is charged its own.
+// TestShareSpendCountsASessionsSpendOnce has when that's its record's, and when its
+// transcript's.
 func TestCostsCountAResumedSessionOnce(t *testing.T) {
 	const opus, sonnet = "claude-opus-5-5", "claude-sonnet-5-5"
 	type source string
@@ -561,28 +559,14 @@ func TestCostsCountAResumedSessionOnce(t *testing.T) {
 			{outcome: agenttest.ReturnsWithNoUsage(foundNone), returns: foundNone, charged: itsTranscript},
 			askedToo,
 		}},
-		"the first of three exited and reported no totals": {step: worker.AddressingObserver{}, calls: []sessionCall{
-			{outcome: agenttest.ReturnsWithNoUsage(foundOne), returns: foundOne, charged: itsTranscript},
-			{outcome: agenttest.Returns(foundNone), returns: foundNone, charged: itsTranscript},
-			asked,
-		}},
 		"the first left by its driver, and it had exited": {step: worker.AddressingObserver{}, firstDriverDies: true, calls: []sessionCall{
 			{outcome: agenttest.Returns(foundOne), returns: foundOne, charged: itsTranscript},
-			askedToo,
-		}},
-		"the first left by its driver, and it was killed": {step: worker.AddressingObserver{}, firstDriverDies: true, calls: []sessionCall{
-			{outcome: agenttest.ReturnsThenDies(foundOne), returns: foundOne, killed: true, charged: itsTranscript},
 			askedToo,
 		}},
 		"a person went on with it after the first of three": {step: worker.AddressingObserver{}, personGoesOn: true, calls: []sessionCall{
 			ranAnAgent(foundOne),
 			{outcome: agenttest.Returns(foundNone), returns: foundNone, charged: itsTranscript},
 			asked,
-		}},
-		"a person went on with it, and the next call was killed": {step: worker.AddressingObserver{}, personGoesOn: true, calls: []sessionCall{
-			ranAnAgent(foundOne),
-			{outcome: agenttest.Exits(), killed: true, charged: itsTranscript},
-			askedToo,
 		}},
 		"a side call refused, and its rerun": {step: worker.SecurityReviewing{}, calls: []sessionCall{
 			ranAnAgent(foundAndAsks),
@@ -732,72 +716,49 @@ func atListPrice(model string, s agent.Spend) agent.Spend {
 	return s
 }
 
-// The next call's record may hold what an earlier record leaves out: a call Claude
-// Code saved the spend of as it was ended, one that reported no totals, or a
-// person's use. That counts once, even when the next call sent nothing itself.
-func TestCostsCountOnceWhatTheNextRecordAlsoHolds(t *testing.T) {
-	const opus = "claude-opus-5-5"
-	type spent struct{ first, person, next float64 }
-	for name, c := range map[string]struct {
-		onRecord   float64 // what the first call's record says it spent
-		stopped    bool    // the first call
-		nextRecord float64
-		sent       spent
-	}{
-		"a call that died with nothing on record":  {stopped: true, nextRecord: 30, sent: spent{first: 20, next: 10}},
-		"a call stopped once it had returned":      {onRecord: 20, stopped: true, nextRecord: 30, sent: spent{first: 20, next: 10}},
-		"a silent call, and the next sent nothing": {nextRecord: 20, sent: spent{first: 20}},
-		"a person, and the next call sent nothing": {onRecord: 20, nextRecord: 7, sent: spent{first: 20, person: 7}},
+// Each call of a session is charged its record, unless that may hold other spend
+// too. Then it's charged its transcript, when the session's is here. Tokens count
+// even where a record has no dollars for them, as on a model with no price.
+func TestShareSpendCountsASessionsSpendOnce(t *testing.T) {
+	type call struct {
+		cutOff     bool // it didn't exit by itself
+		afterOther bool // a person used the session just before it
+		// Tokens: what its record and its transcript say, and what it's charged.
+		record, transcript, charged int
+	}
+	for name, calls := range map[string][]call{
+		"calls that exited": {{record: 20, transcript: 19, charged: 20}, {record: 10, transcript: 9, charged: 10}},
+		"one that died with nothing on record": {
+			{cutOff: true, transcript: 20, charged: 20}, {record: 30, transcript: 9, charged: 9}, {record: 5, transcript: 4, charged: 5}},
+		"one stopped once it had returned": {
+			{cutOff: true, record: 20, transcript: 25, charged: 25}, {record: 30, transcript: 9, charged: 9}},
+		"one that reported no totals":                {{transcript: 20, charged: 20}, {record: 30, transcript: 9, charged: 9}},
+		"one that did, and the next sent nothing":    {{transcript: 20, charged: 20}, {record: 20}},
+		"a person's use, then a call":                {{record: 20, transcript: 19, charged: 20}, {afterOther: true, record: 17, transcript: 9, charged: 9}},
+		"a person's use, then one that sent nothing": {{record: 20, transcript: 19, charged: 20}, {afterOther: true, record: 7}},
+		"only a person sent anything":                {{}, {afterOther: true, record: 7}},
+		"no transcript here":                         {{cutOff: true, record: 20, charged: 20}, {}, {record: 30, charged: 30}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newTestCrew(t, "git")
-			task := f.task(t)
-			f.movedAt(t, task, costsDay(t, "2026-11-16 08:00"), "dispatch", worker.Implementing{})
-			first := called("2026-11-16 09:00", worker.Implementing{}, "s", map[string]float64{opus: c.onRecord})
-			first.stopped = c.stopped
-			ran(t, task, first, called("2026-11-16 10:00", worker.AddressingObserver{}, "s", map[string]float64{opus: c.nextRecord}))
-			var lines []string
-			for at, dollars := range map[string]float64{"09:05": c.sent.first, "09:30": c.sent.person, "10:05": c.sent.next} {
-				if dollars > 0 {
-					lines = append(lines, dollarsLine(at, costsDay(t, "2026-11-16 "+at), dollars, `{"type":"text"}`))
+			usage := func(tokens int) agent.Usage {
+				if tokens == 0 {
+					return agent.Usage{}
+				}
+				return agent.Usage{Models: map[string]agent.Spend{"claude-mystery-1": {Output: tokens}}}
+			}
+			var session []*scannedCall
+			for _, c := range calls {
+				end := Record{Payload: &CallEnded{Exited: !c.cutOff, Usage: usage(c.record)}}
+				session = append(session, &scannedCall{ownedCall: ownedCall{stepCall: stepCall{end: end}},
+					inTranscripts: usage(c.transcript), afterOtherUse: c.afterOther})
+			}
+			shareSpend(session)
+			for i, c := range calls {
+				if got := session[i].charged.Total().Tokens(); got != c.charged {
+					t.Errorf("call %d is charged %d tokens, want %d", i+1, got, c.charged)
 				}
 			}
-			writeTranscript(t, claudeTranscripts(), transcriptFolder(f.worktree())+"/s.jsonl", lines...)
-			owners, err := f.spendOwners()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ts, err := scanSpend(claudeTranscripts(), owners)
-			if err != nil {
-				t.Fatal(err)
-			}
-			day := costsDay(t, "2026-11-16 00:00")
-			r := costs(t, ts, owners.tasks, nil, day, day)
-			got := spent{r.steps["Implementing"], r.steps[stepWorktree], r.steps["Addressing observer"]}
-			if got != c.sent || r.total != c.sent.first+c.sent.person+c.sent.next {
-				t.Errorf("charged %+v, $%g in all, want %+v", got, r.total, c.sent)
-			}
 		})
-	}
-}
-
-// A record has no dollars for a model Claude Code can't price. When it may hold an
-// earlier call's spend too, the tokens both calls sent on that model still count.
-func TestCallsOfASessionKeepTheirTokensOnAModelWithNoPrice(t *testing.T) {
-	const mystery = "claude-mystery-1"
-	ended := func(tokens int) *scannedCall {
-		e := &CallEnded{Exited: true}
-		if tokens > 0 {
-			e.Usage.Models = map[string]agent.Spend{mystery: {Output: tokens}}
-		}
-		return &scannedCall{ownedCall: ownedCall{stepCall: stepCall{end: Record{Payload: e}}}}
-	}
-	silent, next := ended(0), ended(1000) // the second's record holds the first's 300 too
-	silent.sentMessage(&message{model: mystery, usage: claudeUsage{Output: 300}})
-	next.sentMessage(&message{model: mystery, usage: claudeUsage{Output: 700}})
-	shareSpend([]*scannedCall{silent, next})
-	if got, then := silent.charged.Total().Tokens(), next.charged.Total().Tokens(); got != 300 || then != 700 {
-		t.Errorf("the calls are charged %d and %d tokens, want 300 and 700", got, then)
 	}
 }
 
