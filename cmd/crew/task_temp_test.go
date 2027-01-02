@@ -84,18 +84,15 @@ func TestATasksTempFolderIsTheSameWhateverPathLeadsToTheHome(t *testing.T) {
 	}
 }
 
-// Codex's temporary files, and the home crew makes it, are in the task's temp folder, so a
-// driver that's killed leaves none of them elsewhere.
+// What runCodex does with the folder, TestRunCodexKeepsItsFilesInItsTempFolder checks.
 func TestAReviewsCodexKeepsItsFilesInTheTasksTempFolder(t *testing.T) {
 	f, task := taskToReview(t, "yes")
 	f.codexRuns(codexReports(codexFound))
 	if _, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports(claudeFound))), ""); err != nil {
 		t.Fatal(err)
 	}
-	temp := taskTempDir(t, task)
-	ran := f.fakes.codex.Received[0]
-	if ran.Temp != temp || filepath.Dir(ran.Home) != temp {
-		t.Errorf("Codex ran with TMPDIR %s and its home at %s, want both in %s", ran.Temp, ran.Home, temp)
+	if got, want := f.fakes.codex.Received[0].Temp, taskTempDir(t, task); got != want {
+		t.Errorf("Codex ran with TMPDIR %s, want %s", got, want)
 	}
 }
 

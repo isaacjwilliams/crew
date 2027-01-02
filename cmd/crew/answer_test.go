@@ -57,6 +57,19 @@ func TestAnswerOfGivesTheAgentsLastWords(t *testing.T) {
 	nothingLeftIn(t, os.TempDir())
 }
 
+// A call's temporary files, its output among them, go in the folder its question names.
+func TestAnswerOfKeepsTheCallsFilesInTheQuestionsTempFolder(t *testing.T) {
+	a := &specsSeen{Fake: agenttest.New()}
+	temp := t.TempDir()
+	if _, err := answerOf(a, question{prompt: "- Say exactly: hi", temp: temp}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if spec := a.specs[0]; spec.Temp != temp || !under(spec.Output, temp) {
+		t.Errorf("the call has the temp folder %q and its output at %s, want both in %s", spec.Temp, spec.Output, temp)
+	}
+	nothingLeftIn(t, temp)
+}
+
 // A question with a schema is answered with the result the schema holds the call to,
 // not with the agent's last words.
 func TestAnswerOfGivesTheResultASchemaAsksFor(t *testing.T) {
