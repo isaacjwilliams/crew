@@ -220,8 +220,10 @@ func (c stepComparison) print(w io.Writer) {
 // printNotes says how to read the table, and what its figures leave out.
 func (c stepComparison) printNotes(w io.Writer) {
 	fmt.Fprintln(w, "\nA task, raised and taken: means over every task merged on that side. Ran on: the share of those\n"+
-		"tasks that ran the step. A call: the mean over the step's calls. Taken: the work was changed for it.")
+		"tasks that ran the step. A call: the mean over all the step's calls, failed ones too. Taken: the work was changed for it.")
 	fmt.Fprintln(w, "A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no cost on record.")
+	fmt.Fprintln(w, "What a call spent but didn't record can show up in a later call of its session, under that call's step.\n"+
+		"Brief reviews, and other sessions that were no step's call, aren't counted, in All either: crew costs has them.")
 	review := stepRow(worker.Reviewing{}.Name())
 	before, after := c.before.totals(review).found, c.after.totals(review).found
 	if before.byCodex+after.byCodex > 0 {

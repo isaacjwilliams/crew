@@ -123,8 +123,10 @@ func TestStatsCompareEachStepOnEitherSideOfADate(t *testing.T) {
   All                     $45    $38
 
 A task, raised and taken: means over every task merged on that side. Ran on: the share of those
-tasks that ran the step. A call: the mean over the step's calls. Taken: the work was changed for it.
+tasks that ran the step. A call: the mean over all the step's calls, failed ones too. Taken: the work was changed for it.
 A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no cost on record.
+What a call spent but didn't record can show up in a later call of its session, under that call's step.
+Brief reviews, and other sessions that were no step's call, aren't counted, in All either: crew costs has them.
 Codex raised 4 of the 6 findings Reviewing raised before 2026-11-20, and 8 of the 12 from then on, counting those
 Claude raised too. None of Codex's cost is in Reviewing's.
 Left out: 2 tasks begun before crew recorded its steps.`; got != want {
