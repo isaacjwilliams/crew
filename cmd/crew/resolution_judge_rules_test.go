@@ -155,7 +155,7 @@ func Place(o *Order) error {
 	settled: "Monday: closed\nTuesday: 9 to 5\nWednesday: 9 to 5\nThursday: 9 to 5\nFriday: 9 to 7\n",
 }}
 
-// The model crew asks, sent what crew sends it today, returned for each case what its
+// The model crew asks, told what crew tells it today, returned for each case what its
 // rule asks for.
 func TestTheResolutionJudgeFollowsEachRule(t *testing.T) {
 	for _, rc := range resolutionCases {
@@ -283,6 +283,9 @@ func (rc resolutionCase) ask(t *testing.T, c *Crew) (ret worker.Return[worker.Re
 	if err := readEnvFile("../../config/defaults.env", settings); err != nil {
 		t.Fatal(err)
 	}
+	// In use, the judge has the workers' options (driverAgent). These load nothing of
+	// the recorder's own setup, which would end up in a public recording. So a change
+	// to driverAgent leaves the recordings current.
 	options := claudecode.ScratchOnly()
 	options.PermissionMode = settings["WORKER_PERMISSION_MODE"]
 	d, p := testCrew{Crew: c}.driverOf(t, task, c.agent(context.Background(), limit{}, "", options))

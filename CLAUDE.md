@@ -35,7 +35,7 @@ The README's pitch rests on these principles in particular:
     - `go test ./cmd/crew -run '^TestTheEvidenceJudgeFollowsEachRule$' -record` records the evidence judge's decision on a case for each rule of its prompt, on the model crew asks (Sonnet).
     - `go test ./cmd/crew -run '^TestTheResolutionJudgeFollowsEachRule$' -record` records the resolution judge's verdict on a case for each rule it decides by, on the model crew asks (Sonnet).
   - **When:** each case is declared in the test that checks its recording. Without `-record`, a recording that's missing, or that no longer holds what crew sends, fails its test with the command that records it; with it, only those are recorded. No test or suite passes `-record`.
-  - **The judges' cases:** whoever changes what crew sends a judge, its prompt say, records its cases again, once. If a fresh recording gets the wrong decision, change the prompt; don't record again hoping for a different answer.
+  - **The judges' cases:** whoever changes what crew sends a judge, its prompt say, records its cases again, once. If a fresh recording gets the wrong decision, change the prompt; don't record again hoping for a different answer. The resolution judge's cases run with options of their own, so a change to the workers' options (`driverAgent`) doesn't make them out of date.
   - **Forcing it:** to record a current recording again on purpose (after a new Claude Code, a changed step trigger or a changed profile in `agents/`), delete its directory under the package's `testdata` and run the command its test then gives. Recording several cases at once can take longer than `go test`'s 10-minute `-timeout`.
 
 ## Verify every change
