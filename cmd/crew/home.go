@@ -60,6 +60,10 @@ type Crew struct {
 	// its warnings for the caller.
 	inProcess bool
 	warnings  []string
+
+	// noOutput: an operation on this Crew doesn't print what it did. Its caller
+	// knows only what the operation returned. Its warnings still show.
+	noOutput bool
 }
 
 func newCrew() (*Crew, error) {

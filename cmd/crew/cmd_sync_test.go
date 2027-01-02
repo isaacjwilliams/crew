@@ -32,7 +32,7 @@ func (f testCrew) syncInBackground(t *testing.T) func() error {
 	done := make(chan error, 1)
 	go func() {
 		said := watchTerminal(t)
-		err := cmdSync(f.Crew, []string{"--project", "p", "--quiet"})
+		err := cmdSync(f.Crew, []string{"--project", "p"})
 		said()
 		done <- err
 	}()

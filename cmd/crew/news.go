@@ -63,7 +63,7 @@ func (c *Crew) lockNews() (*os.File, error) {
 func (c *Crew) recordNews(project, text string) (recorded bool) {
 	err := c.addNews(project, text)
 	if err != nil {
-		warn("couldn't record news: %v", err)
+		c.warn("couldn't record news: %v", err)
 	}
 	return err == nil
 }

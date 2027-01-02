@@ -80,8 +80,8 @@ func TestWhyTickFailed(t *testing.T) {
 		want               string
 	}{
 		{"said why", "synced\ncrew: " + why + "\n", "exit status 1", true, why},
-		{"was stopped at crew's limit mid-sync", "crew: p: 001-task merged\ncrew: crew tick ran past its 30m limit, so crew stopped it, with 'crew sync --quiet --all'\n", "exit status 1", true,
-			"crew tick ran past its 30m limit, so crew stopped it, with 'crew sync --quiet --all'"},
+		{"was stopped at crew's limit mid-sync", "crew: 001-other: couldn't read https://github.com/o/r/pull/7\ncrew: crew tick ran past its 30m limit, so crew stopped it, with 'crew sync', 'gh pr view https://github.com/o/r/pull/12 --json state,isDr…'\n", "exit status 1", true,
+			"crew tick ran past its 30m limit, so crew stopped it, with 'crew sync', 'gh pr view https://github.com/o/r/pull/12 --json state,isDr…'"},
 		{"git said why", "synced\nfatal: a branch named 'lost/tower' already exists\n", "exit status 128", true, "fatal: a branch named 'lost/tower' already exists"},
 		{"said nothing", "", "exit status 3", true, "exit status 3"},
 		{"said only a blank line", "\n", "exit status 3", true, "exit status 3"},

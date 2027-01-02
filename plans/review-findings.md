@@ -44,7 +44,7 @@ This phase waits on the cutover.
 
 | # | Item | Settles (finding) | Waits on (item) | State |
 |---|------|---------|----------|-------|
-| 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. Left: the tick's other steps (sync, feedback, cleanup, goal dispatch) | 7 | the cutover, 22 | to do |
+| 16 | The tick calls its steps directly and hears from each what it did. [The state machine replaces it for workers](worker-state-machine.md#167-and-the-review-plan), at the cutover. It calls `crew sync`, `mcp sync`, `feedback`, `ci-fix` and `catch-up` itself now (`callStep`). Left: `crew cleanup`, `dispatch`, `goal followup` and `goal done` | 7 | the cutover, 22 | to do |
 | 17 | Every shell suite (`crew-e2e.sh`, `guard.sh`, `host.sh`, `lint.sh` and `contract.sh`) is cut down to what genuinely can't be tested with Go, each check saying why Go can't show it. Needing crew as a process isn't by itself a reason: a Go test can start one. A redundant check is deleted, not moved. Any other check that Go can test moves to Go, at the narrowest layer that covers it. What remains is split into cases that run alone, each tied to the obligation it proves | 8 (second half) | the cutover, 4, 22, 23, 16 (for the tick's cases) | to do |
 | 18 | Prompt rules that matter have a behavioural check. Its first part is done: each rule of the evidence judge's prompt has a case, decided by the model crew asks (`evidence_judge_rules_test.go`), though not each clause of a rule has one (which don't: the comment on `judgeCases`). Sonnet decides eight of the ten the same way with the rule taken out of the prompt, so their cases don't show the rule at work and can't tell when it's lost (how that was tried: the comment on `judgeCases`): a named test changed, a read file changed, a read file that plainly can't matter, something new the criterion covers, a quoted output made wrong, a user's check made wrong, can't tell, and nothing touched. Left: the resolution judge's prompt, then the working steps', if the user wants them once the judges' checks have shown what they cost and catch. `guard.sh`'s checks of prompt sentences are item 17's | 9 | the cutover, 4 | to do |
 | [SM 11](worker-state-machine.md#migration-plan) | Costs per step | none | the cutover | to do |
@@ -270,7 +270,7 @@ Each entry says what is wrong, where in the code it shows, what it costs, the ru
 
 **The rule.** The tick calls its steps in-process and hears from each what it did, so that each rule is stated once.
 
-**Against a stated convention.** `CLAUDE.md` says: "**`crew tick`** only runs other `crew` commands, each as a process of its own (`step`), so a refusal skips one step and not the rest. Give it new duties as `crew` commands first." That convention is to change. What it is for, one step's refusal not stopping the rest, has to be kept some other way, such as each step returning an error the tick records and carries on from. `ARCHITECTURE.md`'s `crew tick` section and its "Operations" part change with it.
+**What the separate processes were for.** One step's refusal didn't stop the rest. `callStep` keeps that for the steps moved so far: it shows a step's error or panic, and the tick carries on.
 
 **Settled by** item 16. Two open proposals overlap: that the tick should hear from each step and not re-read the ledger, and that each ledger file should be read once per command.
 

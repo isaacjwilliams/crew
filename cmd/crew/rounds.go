@@ -215,7 +215,7 @@ func (t Task) finishRounds() (records, written []Record, err error) {
 func (c *Crew) finishRounds(p *Project, t Task) (records, written []Record, err error) {
 	records, written, err = t.finishRounds()
 	for _, r := range written {
-		fmt.Printf("round %d, which a run that stopped recorded, is written now\n", r.Round().Number)
+		c.printf("round %d, which a run that stopped recorded, is written now\n", r.Round().Number)
 	}
 	if len(written) > 0 {
 		t.Touch()

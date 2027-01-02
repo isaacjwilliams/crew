@@ -12,7 +12,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -48,16 +47,31 @@ func cmdCatchUp(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	_, err = c.catchUp(p, t)
+	return err
+}
+
+// catchUpDue: the PR conflicts with its base, as far as the last crew sync knows, and
+// crew sends its worker its conflicts. It's crew tick's filter, which saves asking
+// GitHub about every PR: crew catch-up reads the PR again, and decides. It's true of
+// a stacked task too, which catchUp turns away before it asks GitHub anything.
+func (t Task) catchUpDue() bool {
+	return t.Status().CIAndConflictsGoToWorker() && t.Get("mergeable") == conflicting
+}
+
+// catchUp does crew catch-up's work for t, and gives back the review round it
+// recorded. It may return with the ledger lock held.
+func (c *Crew) catchUp(p *Project, t Task) (*Round, error) {
 	if t.PR() == "" {
-		return fail("%s has no PR", t.ID())
+		return nil, fail("%s has no PR", t.ID())
 	}
 	if parent, stacked := c.branches(p.Name).parentOf(t); stacked {
-		return nothingToDo("%s is stacked on %s, so its conflicts are a restack's (crew restack)", t.ID(), parent.ID())
+		return nil, c.nothingToDo("%s is stacked on %s, so its conflicts are a restack's (crew restack)", t.ID(), parent.ID())
 	}
 	// Read the PR afresh: the mergeable crew sync recorded may be stale by now.
 	out, err := p.ghOutput("pr", "view", t.PR(), "--json", "state,mergeable,baseRefName")
 	if err != nil {
-		return quietly(err)
+		return nil, quietly(err)
 	}
 	var pr struct {
 		State       string `json:"state"`
@@ -65,59 +79,60 @@ func cmdCatchUp(c *Crew, args []string) error {
 		BaseRefName string `json:"baseRefName"`
 	}
 	if err := json.Unmarshal(out, &pr); err != nil {
-		return fail("can't read whether %s conflicts with its base: %v", t.PR(), err)
+		return nil, fail("can't read whether %s conflicts with its base: %v", t.PR(), err)
 	}
 	num, base := t.PRNumber(), t.Base()
 	switch {
 	case pr.State != "OPEN":
-		return nothingToDo("PR #%s is %s", num, strings.ToLower(pr.State))
+		return nil, c.nothingToDo("PR #%s is %s", num, strings.ToLower(pr.State))
 	case pr.Mergeable == "UNKNOWN":
-		return nothingToDo("GitHub hasn't worked out yet whether PR #%s conflicts with %s", num, pr.BaseRefName)
+		return nil, c.nothingToDo("GitHub hasn't worked out yet whether PR #%s conflicts with %s", num, pr.BaseRefName)
 	case pr.Mergeable != "CONFLICTING":
-		return nothingToDo("PR #%s merges cleanly into %s", num, pr.BaseRefName)
+		return nil, c.nothingToDo("PR #%s merges cleanly into %s", num, pr.BaseRefName)
 	case pr.BaseRefName != base:
 		// GitHub worked the conflict out against the PR's base, and only the
 		// task's counts: a PR still on another branch is retargeted first.
-		return nothingToDo("PR #%s targets %s, not the task's base %s", num, pr.BaseRefName, base)
+		return nil, c.nothingToDo("PR #%s targets %s, not the task's base %s", num, pr.BaseRefName, base)
 	}
 	// The base's commit comes from origin. GitHub's baseRefOid won't do: it stays
 	// at an older commit of the base, even after the head is pushed.
 	ref, err := git(p.Repo(), "ls-remote", "origin", "refs/heads/"+base)
 	if err != nil {
-		return fail("can't read %s on origin: %v", base, err)
+		return nil, fail("can't read %s on origin: %v", base, err)
 	}
 	sha, _, _ := strings.Cut(ref, "\t")
 	if sha == "" {
-		return fail("origin has no branch %s", base)
+		return nil, fail("origin has no branch %s", base)
 	}
 	// The task's status is read under the lock, so one abandoned while gh and git
 	// ran isn't sent anything, and two runs can't both report the same commit.
 	if err := c.lock(); err != nil {
-		return err
+		return nil, err
 	}
 	records, finished, err := c.finishRounds(p, t)
 	if err != nil {
-		return fail("%v", err)
+		return nil, fail("%v", err)
 	}
 	if feedbackIn(finished) {
 		defer c.reportManyRounds(p, t)
 	}
 	switch st := t.Status(); {
 	case st.Finished():
-		return nothingToDo("%s is %s", t.ID(), st)
-	case st != PROpen:
-		return nothingToDo("%s is %s, and its conflicts are its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
+		return nil, c.nothingToDo("%s is %s", t.ID(), st)
+	case !st.CIAndConflictsGoToWorker():
+		return nil, c.nothingToDo("%s is %s, and its conflicts are its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
 	conflict := BaseConflict{Base: base, At: shortSHA(sha)}
 	if conflictReported(records, conflict.At) {
-		return nothingToDo("the conflict with %s at %s is reported already", conflict.Base, conflict.At)
+		return nil, c.nothingToDo("the conflict with %s at %s is reported already", conflict.Base, conflict.At)
 	}
 	added, err := t.addRound("crew catch-up", Round{PR: num, Conflict: conflict})
 	if err != nil {
-		return fail("%v", err)
+		return nil, fail("%v", err)
 	}
 	t.Touch()
 	c.commit("catch-up " + p.Name + "/" + t.ID())
-	fmt.Printf("round %d recorded: conflicts with %s at %s\n", added.Round().Number, conflict.Base, conflict.At)
-	return nil
+	round := added.Round()
+	c.printf("round %d recorded: conflicts with %s at %s\n", round.Number, conflict.Base, conflict.At)
+	return round, nil
 }

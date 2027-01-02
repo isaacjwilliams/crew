@@ -134,21 +134,43 @@ func cmdCIFix(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
+	_, err = c.ciFix(p, t)
+	return err
+}
+
+// ciFixDue: CI is red, as far as the last crew sync knows, on a PR whose red CI
+// crew sends its worker. It's crew tick's filter, which saves asking GitHub about
+// every PR: crew ci-fix reads the checks again, and decides.
+func (t Task) ciFixDue() bool {
+	return t.Status().CIAndConflictsGoToWorker() && t.Get("ci_state") == string(ciFailing)
+}
+
+// redCIReport is how crew ci-fix reported red CI: in a round for the worker, or a
+// question for the user. It has neither when there was nothing to report.
+type redCIReport struct {
+	round    *Round
+	question *Question
+	fixes    int // the CI rounds the branch caused before this report (ciFixes)
+}
+
+// ciFix does crew ci-fix's work for t. It may return with the ledger lock held.
+func (c *Crew) ciFix(p *Project, t Task) (redCIReport, error) {
+	var none redCIReport
 	maxFixes, err := intSetting(p.Settings, "MAX_CI_FIXES")
 	if err != nil {
-		return err
+		return none, err
 	}
 	if t.PR() == "" {
-		return fail("%s has no PR", t.ID())
+		return none, fail("%s has no PR", t.ID())
 	}
 	if maxFixes == 0 {
-		return nothingToDo("MAX_CI_FIXES is 0, so crew leaves CI alone")
+		return none, c.nothingToDo("MAX_CI_FIXES is 0, so crew leaves CI alone")
 	}
 	// Read the PR afresh: ci_state is only as fresh as the last sync, and crew
 	// sync leaves the status of a task whose PR was closed unmerged as it was.
 	out, err := p.ghOutput("pr", "view", t.PR(), "--json", "state,headRefOid,statusCheckRollup")
 	if err != nil {
-		return quietly(err)
+		return none, quietly(err)
 	}
 	var pr struct {
 		State             string    `json:"state"`
@@ -156,60 +178,63 @@ func cmdCIFix(c *Crew, args []string) error {
 		StatusCheckRollup []ciCheck `json:"statusCheckRollup"`
 	}
 	if err := json.Unmarshal(out, &pr); err != nil {
-		return fail("can't read the checks of %s: %v", t.PR(), err)
+		return none, fail("can't read the checks of %s: %v", t.PR(), err)
 	}
 	if pr.State != "OPEN" {
-		return nothingToDo("PR #%s is %s", t.PRNumber(), strings.ToLower(pr.State))
+		return none, c.nothingToDo("PR #%s is %s", t.PRNumber(), strings.ToLower(pr.State))
 	}
 	head := shortSHA(pr.HeadRefOid)
 	state, failed := rollup(pr.StatusCheckRollup)
 	if state != ciFailing {
-		return nothingToDo("CI on %s is %s", head, cmp.Or(string(state), "not set up (no checks)"))
+		return none, c.nothingToDo("CI on %s is %s", head, cmp.Or(string(state), "not set up (no checks)"))
 	}
 	// The task's status is read under the lock, so one abandoned while gh ran
 	// isn't sent anything, and two runs can't both report the same head.
 	if err := c.lock(); err != nil {
-		return err
+		return none, err
 	}
 	records, finished, err := c.finishRounds(p, t)
 	if err != nil {
-		return fail("%v", err)
+		return none, fail("%v", err)
 	}
 	if feedbackIn(finished) {
 		defer c.reportManyRounds(p, t)
 	}
 	switch st := t.Status(); {
 	case st.Finished():
-		return nothingToDo("%s is %s", t.ID(), st)
-	case st != PROpen:
-		return nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
+		return none, c.nothingToDo("%s is %s", t.ID(), st)
+	case !st.CIAndConflictsGoToWorker():
+		return none, c.nothingToDo("%s is %s, and its CI is its worker's own business until the PR is handed over (pr-open)", t.ID(), st)
 	}
 	if ciReported(records, head) {
-		return nothingToDo("the red CI on %s is reported already", head)
+		return none, c.nothingToDo("the red CI on %s is reported already", head)
 	}
 	checks := strings.Join(failed, ", ")
-	if fixes := ciFixes(records); fixes < maxFixes {
+	reported := redCIReport{fixes: ciFixes(records)}
+	if reported.fixes < maxFixes {
 		added, err := t.addRound("crew ci-fix", Round{PR: t.PRNumber(), RedCI: RedCI{Head: head, Checks: failed}})
 		if err != nil {
-			return fail("%v", err)
+			return none, fail("%v", err)
 		}
-		fmt.Printf("round %d recorded: CI failed on %s (%s)\n", added.Round().Number, head, checks)
+		reported.round = added.Round()
+		c.printf("round %d recorded: CI failed on %s (%s)\n", reported.round.Number, head, checks)
 	} else {
 		q := Question{Kind: QuestionRedCI, Asker: "crew", For: "user", Head: head,
-			Text: fmt.Sprintf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d): %s. Look at it yourself, or tell the worker to try again.", head, fixes, maxFixes, checks)}
+			Text: fmt.Sprintf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d): %s. Look at it yourself, or tell the worker to try again.", head, reported.fixes, maxFixes, checks)}
 		if _, err := t.ask("crew ci-fix", q); err != nil {
-			return fail("%v", err)
+			return none, fail("%v", err)
 		}
-		t.Log(fmt.Sprintf("CI still red on %s after %d CI rounds the branch caused; recorded under Open questions for the user", head, fixes))
-		fmt.Printf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d); recorded under Open questions\n", head, fixes, maxFixes)
+		reported.question = &q
+		t.Log(fmt.Sprintf("CI still red on %s after %d CI rounds the branch caused; recorded under Open questions for the user", head, reported.fixes))
+		c.printf("CI is still red on %s after %d CI rounds the branch caused (MAX_CI_FIXES=%d); recorded under Open questions\n", head, reported.fixes, maxFixes)
 	}
 	t.Touch()
 	c.commit("ci-fix " + p.Name + "/" + t.ID())
-	return nil
+	return reported, nil
 }
 
 // nothingToDo ends a command that found nothing to do with exit 3, saying why.
-func nothingToDo(format string, a ...any) error {
-	fmt.Printf("nothing to do: "+format+"\n", a...)
+func (c *Crew) nothingToDo(format string, a ...any) error {
+	c.printf("nothing to do: "+format+"\n", a...)
 	return exitQuietly(3)
 }

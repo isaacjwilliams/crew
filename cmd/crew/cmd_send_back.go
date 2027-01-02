@@ -47,13 +47,13 @@ func cmdSendBack(c *Crew, args []string) error {
 	if !t.HasOpenPR() {
 		return fail("%s has no open PR", t.ID())
 	}
-	written, err := c.feedback(p, t, "", "crew send-back", text)
+	sent, err := c.feedback(p, t, "", "crew send-back", text)
 	if err != nil {
 		return err
 	}
-	// feedback always writes the note's round, so it's among written.
-	i := slices.IndexFunc(written, func(r Record) bool { return r.Round().holdsPassedOn(text) })
+	// feedback always writes the note's round, so it's among those it wrote.
+	i := slices.IndexFunc(sent.rounds, func(r Record) bool { return r.Round().holdsPassedOn(text) })
 	c.unlock()
-	c.sendRound(p, t, fmt.Sprintf("round %d passes your words on", written[i].Round().Number))
+	c.sendRound(p, t, fmt.Sprintf("round %d passes your words on", sent.rounds[i].Round().Number))
 	return nil
 }

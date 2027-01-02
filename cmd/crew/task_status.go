@@ -76,6 +76,11 @@ func (s Status) InFlight() bool {
 // other statuses in flight, needs-input and pr-open, wait on you.
 func (s Status) WorkersTurn() bool { return s == Working || s == AddressingFeedback }
 
+// CIAndConflictsGoToWorker is pr-open: once the worker has handed its PR over,
+// crew sends it the PR's red CI, and its conflicts with its base. Until then
+// they're the worker's own business.
+func (s Status) CIAndConflictsGoToWorker() bool { return s == PROpen }
+
 // Finished is merged, done or abandoned: nothing more happens to the task.
 func (s Status) Finished() bool { return s.Delivered() || s == Abandoned }
 

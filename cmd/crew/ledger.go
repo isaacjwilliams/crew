@@ -406,8 +406,8 @@ func replaceFile(path string, data []byte) error {
 	return err
 }
 
-// rename lands a ledger write (replaceFile). It's os.Rename, in a variable so a
-// test can make a write fail to land.
+// rename lands a ledger write (replaceFile), or an mcp file's (writeMCPFile). It's
+// os.Rename, in a variable so a test can make a write fail to land.
 var rename = os.Rename
 
 // createReplacement makes the temporary file replaceFile writes:

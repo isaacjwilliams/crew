@@ -509,9 +509,10 @@ func (f testCrew) another() *Crew {
 	return &Crew{Home: f.Home, Settings: f.Settings, Host: f.Host, tools: f.tools}
 }
 
-// tick runs crew tick as it runs, but with each step's command run in this
-// process (runStep), on a Crew of its own, so a step takes the ledger lock as
-// a crew process would. It gives back what the steps said when they failed.
+// tick runs crew tick as it runs, but with the command of each step that has a
+// process of its own run in this one (runStep), on a Crew of its own, so it takes
+// the ledger lock as a crew process would. It gives back what those steps said when
+// they failed.
 func (f testCrew) tick(t *testing.T) string {
 	t.Helper()
 	failed, err := f.tickEnded(t)
@@ -521,9 +522,9 @@ func (f testCrew) tick(t *testing.T) string {
 	return failed
 }
 
-// tickEnded is tick for a tick that may fail: it gives back what the steps
-// said when they failed, and the tick's own error. A step's error reaches the
-// tick as the last line of its stderr, as a crew process prints it.
+// tickEnded is tick for a tick that may fail: it gives back what those steps
+// said when they failed, and the tick's own error. As with a crew process, a
+// step's stdout is thrown away, and its stderr goes where the tick asked.
 func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	t.Helper()
 	f.fakes.gh.Login = "me"
@@ -532,16 +533,17 @@ func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	t.Cleanup(func() { runStep = was })
 	runStep = func(errs io.Writer, args ...string) int {
 		f.fakes.steps = append(f.fakes.steps, strings.Join(args, " "))
+		said := watchStreams(t)
 		step := f.another()
 		err := commands[args[0]](step, args[1:])
 		step.unlock()
+		code := exitCode(err)
+		_, stderr := said()
+		fmt.Fprint(cmp.Or[io.Writer](errs, os.Stderr), stderr)
 		if err != nil && err.Error() != "" {
 			fmt.Fprintf(&failed, "crew %s: %v\n", strings.Join(args, " "), err)
-			if errs != nil {
-				fmt.Fprintf(errs, "crew: %v\n", err)
-			}
 		}
-		return exitCode(err)
+		return code
 	}
 	err := cmdTick(f.Crew, []string{"--project", "p"})
 	f.unlock()

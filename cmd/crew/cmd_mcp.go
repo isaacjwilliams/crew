@@ -83,12 +83,12 @@ func (c *Crew) syncMCP() bool {
 			_, err = c.writeProjectMCP(proj, s)
 		}
 		if err != nil {
-			report(err)
+			c.warn("%v", err)
 			ok = false
 		}
 	}
 	if err := c.writeLeadMCP(); err != nil {
-		report(err)
+		c.warn("%v", err)
 		ok = false
 	}
 	return ok
@@ -278,7 +278,7 @@ func writeMCPFile(f string, servers *object) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), f)
+		err = rename(tmp.Name(), f)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
