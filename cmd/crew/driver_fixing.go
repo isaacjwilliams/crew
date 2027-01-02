@@ -83,19 +83,18 @@ func checksToFix(records []Record) []*CriterionEvidence {
 }
 
 // failedWith are the failed checks that made the move someFailed, by criterion.
-// Only a gathering call records failed evidence, and driver.leave appends it with
-// the call's move, in one commit. So in the file's order, which records is in,
-// they're the failed evidence between the move before and this one. Other records
-// of the call, such as a new PR body, may lie between them.
+// Only a gathering call's return makes that move, so they're in the result of the
+// last such call before it. The call's end and the move are both ordered records
+// (driver_order.go), so no other record and no line order changes which call that
+// is. They're built from the result, with no Wording.
 func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
-	at := slices.IndexFunc(records, func(r Record) bool { return r.ID == someFailed.ID })
+	ordered := inOrder(records)
+	at := slices.IndexFunc(ordered, func(r Record) bool { return r.ID == someFailed.ID })
+	gathered, _, _ := lastResult[worker.Gathered](ordered[:at], worker.GatheringEvidence{})
 	var failed []*CriterionEvidence
-	for _, r := range slices.Backward(records[:at]) {
-		if r.Stepped() != nil {
-			break
-		}
-		if e := r.Evidence(); e != nil && e.Failed {
-			failed = append(failed, e)
+	for _, e := range gathered.Evidence {
+		if checkFailed(e) {
+			failed = append(failed, evidenceWithoutWording(e))
 		}
 	}
 	slices.SortFunc(failed, func(a, b *CriterionEvidence) int { return a.Criterion - b.Criterion })
@@ -103,7 +102,7 @@ func failedWith(records []Record, someFailed Record) []*CriterionEvidence {
 }
 
 // failedChecks is what a fixing call is told of the checks it's to fix: each
-// criterion, and what its check showed, as recorded.
+// criterion, and what its check showed, as the gathering call returned it.
 func failedChecks(t Task) (string, error) {
 	records, err := t.Records()
 	if err != nil {

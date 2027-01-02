@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,14 +13,32 @@ import (
 )
 
 // failsChecks puts on record that the checks of criteria failed on the branch as
-// it is, as a gathering call's return does, and sends the task to fix them at step.
+// it is, and sends the task to fix them at step.
 func (f testCrew) failsChecks(t *testing.T, task Task, step worker.FixingEvidence, criteria ...int) {
 	t.Helper()
 	head, err := branchHead(task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range recorded(failedOn(checked(head), criteria...)) {
+	f.gatheringFails(t, task, step, failedOn(checked(head), criteria...))
+}
+
+// gatheringFails puts on record a gathering call that returned evidence with a
+// failed check: the call, its result, the evidence records and the SomeFailed
+// move, which sends the task to step.
+func (f testCrew) gatheringFails(t *testing.T, task Task, step worker.FixingEvidence, evidence []worker.Evidence) {
+	t.Helper()
+	// A call names the entry into the step that made it, and the task may still be
+	// fixing an earlier failure, so it enters GatheringEvidence again.
+	f.moves(t, task, "Fixed", worker.GatheringEvidence{})
+	at, _, err := stepIn(recordsAfter(t, task, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := add(t, task, Record{Payload: &Called{Step: at.ID, Session: "gathering", Host: f.Host}})
+	result := json.RawMessage(returning(worker.Gathered{Evidence: evidence}))
+	add(t, task, Record{Payload: &CallEnded{Call: call.ID, Outcome: callReturned, Result: result, Exited: true}})
+	for _, e := range recorded(evidence) {
 		add(t, task, Record{Payload: &e})
 	}
 	f.moves(t, task, moveSomeFailed, step)
@@ -117,10 +137,7 @@ func TestAFixIsJudgedByTheBranchsOwnWork(t *testing.T) {
 // the fix with, so it counts as a change to the code.
 func TestAFixCrewCantCompareIsOwedAReview(t *testing.T) {
 	f, task, wt := gatheringTask(t)
-	for _, e := range recorded(failedOn(checked(strings.Repeat("a", 40)), 2)) {
-		add(t, task, Record{Payload: &e})
-	}
-	f.moves(t, task, moveSomeFailed, worker.FixingEvidence{})
+	f.gatheringFails(t, task, worker.FixingEvidence{}, failedOn(checked(strings.Repeat("a", 40)), 2))
 	before := len(recordsAfter(t, task, 0))
 	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "")))
 	if got, want := stepsSince(t, task, before), []string{"Fixed: gathering-evidence {\"review_owed\":true}"}; !slices.Equal(got, want) {
@@ -193,27 +210,41 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	}
 }
 
-// A new body goes on record between a gathering call's evidence and its move. The
-// fix follows all the same, told of that call's failed checks and no earlier one's.
-func TestAFailedCheckIsFixedWhenItsCallAlsoGivesANewBody(t *testing.T) {
-	f, task, wt := gatheringTask(t)
-	calls := f.driveTurns(t, task, takingTurns(t,
-		gathersWithBody(wt, "It pages.", 2), fixes(wt, commitsNothing, "Restarted it."),
-		gathersWithBody(wt, "It pages by 100.", 1), fixes(wt, commitsNothing, "Restarted it.")))
-	wantLastMoves(t, task, "SomeFailed", "FixedOutsideCode", "SomeFailed", "FixedOutsideCode")
-	if len(calls) < 4 {
-		t.Fatalf("crew made %d calls, want each failed check fixed", len(calls))
+// Which checks failed in a gathering is what its call returned, wherever the
+// evidence records sit in the task's file. The last gathering's are to be fixed.
+func TestTheFailedChecksComeFromTheirGatheringsCall(t *testing.T) {
+	f, task, _ := gatheringTask(t)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 2)
+	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
+	written := recordsAfter(t, task, 0)
+	criteriaOf := func(failed []*CriterionEvidence) (criteria []int) {
+		for _, e := range failed {
+			criteria = append(criteria, e.Criterion)
+		}
+		return criteria
 	}
-	head := wt.git("rev-parse", "HEAD")[:12]
-	for call, failed := range map[int]string{
-		1: "### 2. It sorts. (on " + head + ")\n\nthe check of 2: FAIL",
-		3: "### 1. It pages. (on " + head + ")\n\nthe check of 1: FAIL",
-	} {
-		told := failedChecksTold(calls[call].Prompt)
-		if !strings.HasSuffix(told, "\n\n"+failed) || strings.Count(told, "###") != 1 {
-			t.Errorf("fixing call %d is told of the checks\n%s\nwant only\n%s", call, told, failed)
+	for name, records := range map[string][]Record{"as written": written, "the evidence at the end": withEvidenceLast(written)} {
+		var failed [][]int // the criteria of each SomeFailed move
+		for _, r := range records {
+			if s := r.Stepped(); s != nil && s.Move == moveSomeFailed {
+				failed = append(failed, criteriaOf(failedWith(records, r)))
+			}
+		}
+		if want := [][]int{{2}, {1}}; !reflect.DeepEqual(failed, want) {
+			t.Errorf("%s, the moves' failed checks are of criteria %v, want %v", name, failed, want)
+		}
+		if got, want := criteriaOf(checksToFix(records)), []int{1}; !slices.Equal(got, want) {
+			t.Errorf("%s, the checks to fix are of criteria %v, want %v", name, got, want)
 		}
 	}
+}
+
+// withEvidenceLast moves the evidence records to the end of the file.
+func withEvidenceLast(records []Record) []Record {
+	isEvidence := func(r Record) bool { return r.Evidence() != nil }
+	others := slices.DeleteFunc(slices.Clone(records), isEvidence)
+	evidence := slices.DeleteFunc(slices.Clone(records), func(r Record) bool { return !isEvidence(r) })
+	return append(others, evidence...)
 }
 
 // The failed checks ran on the head the task came with, so a fixing call starts
@@ -225,8 +256,9 @@ func TestAFixingCallStartsWithoutABaseCheck(t *testing.T) {
 	f.failsChecks(t, task, worker.FixingEvidence{}, 1)
 	head := wt.git("rev-parse", "HEAD")
 	onto, _ := parentMoves[0].move(t, f) // the parent gets new commits
+	before := len(calledHeads(t, task))  // failsChecks put a call on record
 	f.driveTurns(t, task, takingTurns(t, fixes(wt, commitsNothing, "Restarted it.")))
-	heads := calledHeads(t, task)
+	heads := calledHeads(t, task)[before:]
 	if len(heads) != 2 || heads[0] != head {
 		t.Fatalf("the calls started on %q, want the fix's on %s, then the gathering's", heads, head)
 	}
@@ -263,18 +295,12 @@ func TestAFixingCallThatDiedAfterItsFixIsMadeAgain(t *testing.T) {
 	}
 }
 
-// gathersWithBody is a gathering call's turn on the head it finds, where the
-// checks of criteria fail and the others hold. A body that isn't "" is the PR's
-// new one.
-func gathersWithBody(wt gitRepo, body string, criteria ...int) func() string {
-	return func() string {
-		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...), PRBody: body})
-	}
-}
-
-// gathersHere is gathersWithBody with no new body.
+// gathersHere is a gathering call's turn on the head it finds, where the checks
+// of criteria fail and the others hold.
 func gathersHere(wt gitRepo, criteria ...int) func() string {
-	return gathersWithBody(wt, "", criteria...)
+	return func() string {
+		return returning(worker.Gathered{Evidence: failedOn(checked(wt.git("rev-parse", "HEAD")), criteria...)})
+	}
 }
 
 // failsAndIsFixed are a gathering call's turn whose checks of criteria fail, and

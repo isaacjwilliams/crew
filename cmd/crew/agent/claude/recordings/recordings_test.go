@@ -1,6 +1,7 @@
 package recordings
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,6 +54,27 @@ Error: a line of stderr
 	got, err := public([]byte(output))
 	if err != nil || string(got) != want {
 		t.Errorf("got %v:\n%s\nwant:\n%s", err, got, want)
+	}
+}
+
+func TestPublicTakesOutThePersonsOwnPlugins(t *testing.T) {
+	const (
+		own     = `{"name":"cards","path":"/home/ana/.claude/plugins/cache/market/cards/0.1.0","source":"cards@market","version":"0.1.0"}`
+		builtin = `{"name":"agents-md","path":"builtin","source":"agents-md@builtin"}`
+		cases   = `{"name":"crew-plugin","path":"/tmp/case/plugins/crew-market/crew-plugin","source":"crew-plugin@crew-market"}`
+	)
+	for listed, want := range map[string]string{
+		own:                               "",
+		own + "," + own + "," + builtin:   builtin,
+		builtin + "," + own + "," + own:   builtin,
+		builtin + "," + own + "," + cases: builtin + "," + cases,
+		own + "," + cases + "," + own:     cases,
+	} {
+		line := `{"type":"system","subtype":"init","plugins":[%s],"view_mode":"default"}` + "\n"
+		got, err := public(fmt.Appendf(nil, line, listed))
+		if want := fmt.Sprintf(line, want); err != nil || string(got) != want {
+			t.Errorf("got %v:\n%s\nwant:\n%s", err, got, want)
+		}
 	}
 }
 

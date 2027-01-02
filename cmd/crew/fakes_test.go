@@ -728,10 +728,10 @@ func (c *fakeClaude) printExit() error {
 
 // fakeStream is a running `-p` run that takes its messages on its input.
 type fakeStream struct {
-	input  *os.File // the end of its input it reads
-	heard  *string  // where what it reads goes; nil when it exits at once
-	dies   bool     // it reads only its prompt
-	onWait func()   // runs as a wait for it starts, unless it's nil
+	input  io.ReadCloser // the end of its input it reads
+	heard  *string       // where what it reads goes; nil when it exits at once
+	dies   bool          // it reads only its prompt
+	onWait func()        // runs as a wait for it starts, unless it's nil
 	exit   error
 	// answers, unless it's nil, is what it writes to the file output once it has
 	// read its prompt.
@@ -792,14 +792,14 @@ func (c *fakeClaude) start(cmd *exec.Cmd, args []string, l limit, hangs bool) (r
 		return nil, c.StreamWontStart
 	}
 	if c.StreamAnswers != nil {
-		s := &fakeStream{input: cmd.Stdin.(*os.File), exit: c.printExit(), limit: l, killed: make(chan struct{}),
+		s := &fakeStream{input: cmd.Stdin.(io.ReadCloser), exit: c.printExit(), limit: l, killed: make(chan struct{}),
 			answers: c.StreamAnswers, output: cmd.Stdout.(*os.File).Name()}
 		return s, nil
 	}
 	if _, err := io.WriteString(cmd.Stdout, c.StreamSays); err != nil {
 		return nil, err
 	}
-	s := &fakeStream{input: cmd.Stdin.(*os.File), onWait: c.OnStreamWait, exit: c.printExit(),
+	s := &fakeStream{input: cmd.Stdin.(io.ReadCloser), onWait: c.OnStreamWait, exit: c.printExit(),
 		dies: c.StreamDies, hangs: hangs, limit: l, killed: make(chan struct{})}
 	if c.StreamSays != "" {
 		s.heard = &c.StreamHeard
