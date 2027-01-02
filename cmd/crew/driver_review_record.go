@@ -76,7 +76,7 @@ func branchRange(repo, branch, from, fork, head string) (fromID, forkID, headID 
 		ids[rev] = id
 	}
 	ref := "refs/heads/" + branch
-	if !gitOK(repo, "rev-parse", "--verify", "--quiet", ref) {
+	if _, err := commitOf(repo, ref); err != nil {
 		return "", "", "", fail("crew can't find the task's branch %s in %s", branch, repo)
 	}
 	switch {

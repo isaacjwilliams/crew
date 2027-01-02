@@ -115,7 +115,7 @@ func (r rebase) run(t Task, wt, tip string, onRebased func(rebased string) error
 // tipOnOrigin is the tip of the branch on origin, as last fetched, or "" when
 // origin has no such branch.
 func (rs *Restack) tipOnOrigin(repo string) string {
-	tip, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+rs.Branch)
+	tip, _ := commitOf(repo, "refs/remotes/origin/"+rs.Branch)
 	return tip
 }
 
@@ -131,11 +131,11 @@ func (rs *Restack) partlyIn(repo, tip, rebased string) bool {
 // A worktree that's on a branch stays on it, whichever it is. It's false when it
 // can't.
 func reattach(t Task, wt string) bool {
-	if on, _ := git(wt, "symbolic-ref", "--quiet", "HEAD"); on != "" {
+	if on, _ := checkedOut(wt); on != "" {
 		return true
 	}
 	branch := "refs/heads/" + t.Branch()
-	tip, err := git(wt, "rev-parse", "--verify", "--quiet", branch)
+	tip, err := commitOf(wt, branch)
 	return err == nil && switchTo(wt, branch, tip, t.Branch())
 }
 
@@ -185,7 +185,7 @@ func (rs *Restack) recordBase(t Task, ls []string, line string) error {
 // Call it with t's worktree lock held.
 func takeRebase(t Task, wt string, stopped Item) (rebased string, err error) {
 	id, rs, made := t.ID(), stopped.Restack(), rebasedCommit(stopped)
-	here, _ := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+rs.Branch)
+	here, _ := commitOf(wt, "refs/heads/"+rs.Branch)
 	there := rs.tipOnOrigin(wt)
 	onOrigin := holds(wt, there, made)
 	left := t.Branch() != rs.Branch

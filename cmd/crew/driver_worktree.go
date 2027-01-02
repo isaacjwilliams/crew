@@ -220,7 +220,7 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 		return unclear("it made %s, a commit this machine doesn't have", made)
 	}
 	onRecord := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
-	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	here, _ := commitOf(repo, "refs/heads/"+branch)
 	there := rs.tipOnOrigin(repo)
 	// Origin's may also be behind where the restack found the branch here, or be
 	// missing: then it has nothing of its own to lose.

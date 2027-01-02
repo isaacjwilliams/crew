@@ -109,7 +109,7 @@ func (c *Crew) giveBase(t Task, by, to string) error {
 		}
 		given := &BaseGiven{From: from, To: to, Start: t.Get("base_sha")}
 		if p, err := c.ledgerProject(t.Project()); err == nil {
-			given.Head, _ = git(p.Repo(), "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch())
+			given.Head, _ = commitOf(p.Repo(), "refs/heads/"+t.Branch())
 			given.Start = startOn(t, from, p.Repo())
 		}
 		r := newRecord(by, records)

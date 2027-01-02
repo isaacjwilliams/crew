@@ -82,7 +82,7 @@ func (d driver) mergeCurrentBase(p *Project, step worker.MergingBase) error {
 
 	d.unlock()
 	// Read once: a fetch for another task can move origin's branches meanwhile.
-	tip, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/"+base)
+	tip, err := commitOf(wt, "refs/remotes/"+base)
 	if err != nil {
 		return fail("%s doesn't exist, so there's nothing to merge into %s", base, branch)
 	}
