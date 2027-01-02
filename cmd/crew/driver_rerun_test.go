@@ -1104,6 +1104,7 @@ func (f testCrew) movedAt(t *testing.T, task Task, at time.Time, move string, st
 // printedBy is what do prints on stdout.
 func printedBy(t *testing.T, do func()) string {
 	t.Helper()
+	notParallel(t)
 	file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
 	if err != nil {
 		t.Fatal(err)

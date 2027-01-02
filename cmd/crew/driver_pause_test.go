@@ -447,7 +447,7 @@ func TestThePauseAndQuitOrdersNameWhatStillRuns(t *testing.T) {
 			a := watched(t, agenttest.Exits())
 			f.leaveACall(t, task, a, func() { <-a.exited })
 			pause(t, f, task.Project())
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			wantSaid(t, f.steerNow(task, a, do), "refused: "+task.ID()+" stays at "+step.Name()+", with no end on record for its call "+
 				firstCall(t, task)+", since crew couldn't end all it started: processes [42] still run")

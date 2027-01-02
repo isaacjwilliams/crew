@@ -700,7 +700,7 @@ func TestNoReviewerStartsWhileItsProjectIsPaused(t *testing.T) {
 func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
 	f, task := taskToReview(t, "no")
 	ended := 0
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) {
 		ended++
 		if g.Dir != reviewCopy(task, reviewerClaude) || !exists(g.Dir) || len(callEnds(t, task)) > 0 {
@@ -717,7 +717,7 @@ func TestWhatAReviewerLeftRunningEndsBeforeItsReportIsOnRecord(t *testing.T) {
 // stays.
 func TestAReviewersCopyStaysWhileItMayStillRun(t *testing.T) {
 	f, task := taskToReview(t, "no")
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, errors.New("no answer") }
 	if _, err := f.runReviewers(t, task, watched(t, agenttest.Returns(claudeReports())), ""); err == nil || !exists(reviewCopy(task, reviewerClaude)) {
 		t.Errorf("the review = %v, want it to fail and leave the reviewer's copy", err)

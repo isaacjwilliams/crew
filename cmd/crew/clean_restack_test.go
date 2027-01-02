@@ -509,6 +509,7 @@ func (f testCrew) tick(t *testing.T) string {
 // tick as the last line of its stderr, as a crew process prints it.
 func (f testCrew) tickEnded(t *testing.T) (string, error) {
 	t.Helper()
+	notParallel(t)
 	f.fakes.gh.Login = "me"
 	var failed strings.Builder
 	was := runStep

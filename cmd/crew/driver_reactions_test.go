@@ -11,6 +11,7 @@ import (
 // returns waits until all of it is done, then checks that the reactions crew has
 // added so far are want, and no others.
 func (f testCrew) watchReactions(t *testing.T) func(want ...string) {
+	notParallel(t)
 	run := besideTheCall
 	t.Cleanup(func() { besideTheCall = run })
 	var working sync.WaitGroup

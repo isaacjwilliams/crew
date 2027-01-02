@@ -1039,16 +1039,17 @@ func TestAReadingSaysHowACallEnded(t *testing.T) {
 
 // nothingLeftRunning has every driver find nothing running in a call's group, with no
 // systemd to ask. TestMain calls it, so that's what a test's driver finds unless the
-// test sets something else (ownGroupCalls, allowGroups).
+// test sets something else (restoreGroupCalls, allowGroups).
 func nothingLeftRunning() {
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
 	callGroupRunning = func(proc.Group) ([]int, error) { return nil, nil }
 }
 
-// ownGroupCalls lets t set endCallGroup and callGroupRunning: they're put back once it
-// ends. They're the whole process's, so t can't run in parallel.
-func ownGroupCalls(t *testing.T) {
+// restoreGroupCalls puts endCallGroup and callGroupRunning back once t ends, so t can
+// set them.
+func restoreGroupCalls(t *testing.T) {
 	t.Helper()
+	notParallel(t)
 	ends, running := endCallGroup, callGroupRunning
 	t.Cleanup(func() { endCallGroup, callGroupRunning = ends, running })
 }
@@ -1107,7 +1108,7 @@ func allowGroups(t *testing.T) {
 	t.Helper()
 	requireGroups(t)
 	onlyOnPath(t, append([]string{"git", "sh", "perl", "sleep"}, groupTools...)...)
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	endCallGroup, callGroupRunning = proc.Group.End, proc.Group.Running
 }
 
@@ -1233,6 +1234,7 @@ var driverWriteFailures = map[string]func(*testing.T, testCrew, Task) (why strin
 
 // failWrite has the nth ledger write to path fail, with "the write didn't land".
 func failWrite(t *testing.T, path string, n int) {
+	notParallel(t)
 	t.Cleanup(func() { rename = os.Rename })
 	writes := 0
 	rename = func(old, new string) error {

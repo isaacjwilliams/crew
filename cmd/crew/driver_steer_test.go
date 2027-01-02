@@ -87,6 +87,7 @@ func codexEnded(t *testing.T, task Task) string {
 
 // onceRecorded has then run, once, as soon as a record of kind is on file.
 func onceRecorded(t *testing.T, kind string, then func()) {
+	notParallel(t)
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {
 		written, _ := os.ReadFile(old)
@@ -104,7 +105,7 @@ func onceRecorded(t *testing.T, kind string, then func()) {
 // onceGroupEnded has then run, once, as soon as crew has ended a call's group.
 func onceGroupEnded(t *testing.T, then func()) {
 	t.Helper()
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	end := endCallGroup
 	endCallGroup = func(g proc.Group, grace time.Duration) ([]int, error) {
 		left, err := end(g, grace)
@@ -970,7 +971,7 @@ func TestAStopIsRefusedUntilADoneCallsReturnIsTaken(t *testing.T) {
 		reply  func(t *testing.T, task Task) string
 	}{
 		"what it left still runs": {func(t *testing.T, _ testCrew, _ Task) func() {
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			end := endCallGroup
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 			return func() { endCallGroup = end }
@@ -1122,7 +1123,7 @@ func TestAStopNamesWhatStillRuns(t *testing.T) {
 	task := f.taskAt(t, step)
 	a := watched(t, agenttest.Exits(), agenttest.Returns(asks))
 	f.leaveACall(t, task, a, func() { <-a.exited })
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return []int{42}, nil }
 
 	why := task.ID() + " stays at stopped, with no end on record for its call " + firstCall(t, task) +
@@ -1163,7 +1164,7 @@ func TestAStopNamesWhatStillRunsOfTheRunningCall(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			watchSoon(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome)

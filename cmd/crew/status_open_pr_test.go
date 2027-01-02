@@ -184,6 +184,7 @@ func TestLiveStatusSaysWhyRexCouldntOpenThePR(t *testing.T) {
 // for a test whose terminal never answers, and longer than the test can take
 // for one whose answer must settle the question.
 func waitForAnswers(t *testing.T, d time.Duration) {
+	notParallel(t)
 	was := answerWait
 	answerWait = d
 	t.Cleanup(func() { answerWait = was })

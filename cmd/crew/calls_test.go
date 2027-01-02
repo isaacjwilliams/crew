@@ -825,6 +825,7 @@ func TestALentSignalReachesCrewOnlyOnceGivenBack(t *testing.T) {
 // reached crew's handler.
 func catchOnItsEndingChannel(t *testing.T, sig os.Signal) chan os.Signal {
 	t.Helper()
+	notParallel(t)
 	saved := ending
 	caught := make(chan os.Signal, 1)
 	ending = map[os.Signal]chan os.Signal{sig: caught}
@@ -877,8 +878,8 @@ func TestEndEndsTheCallsInFlight(t *testing.T) {
 // all it started, what left its process group included.
 func TestEndEndsACallInAGroupThatEndsWithCrew(t *testing.T) {
 	requireGroups(t)
-	ours := calls
 	allOnPath(t)
+	ours := calls
 	calls = newInFlight()
 	t.Cleanup(func() { calls = ours })
 	g := testGroup(t, "ends-with-crew")
@@ -1210,6 +1211,7 @@ func TestGitsHelpersStopACallAtItsLimit(t *testing.T) {
 // shorten sets the limit *l to d for this test, so a call that hangs is
 // stopped without waiting the real limit.
 func shorten(t *testing.T, l *limit, d time.Duration) {
+	notParallel(t)
 	was := *l
 	l.after = d
 	t.Cleanup(func() { *l = was })

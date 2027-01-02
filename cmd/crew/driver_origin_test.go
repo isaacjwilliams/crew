@@ -306,7 +306,7 @@ func TestDriverMovesNoBranchUnderACallAnotherLeft(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			watchSoon(t)
 			task := f.taskAt(t, worker.Observing{})
 			again := make(chan struct{})

@@ -905,6 +905,7 @@ func TestBaseCheckStopsWhenItsRebaseFails(t *testing.T) {
 // failWrites fails each write that leaves text in a ledger file, at the rename that
 // puts the file in place.
 func failWrites(t *testing.T, text string) {
+	notParallel(t)
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {
 		if b, err := os.ReadFile(old); err == nil && strings.Contains(string(b), text) {

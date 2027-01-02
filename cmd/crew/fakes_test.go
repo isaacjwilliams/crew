@@ -184,6 +184,15 @@ func makeStartingCrew(t *testing.T, tool string) string {
 	return dir
 }
 
+// notParallel fails t if it runs in parallel, now or later. A helper that swaps
+// something the whole process shares, a package variable or its output, calls it.
+// Go itself refuses t.Setenv in a parallel test, and this sets a variable that
+// nothing reads.
+func notParallel(t *testing.T) {
+	t.Helper()
+	t.Setenv("CREW_TEST_NOT_PARALLEL", "1")
+}
+
 // goTestPath is the PATH go test ran with, before TestMain set the tests' own.
 var goTestPath = os.Getenv("PATH")
 
@@ -1743,6 +1752,7 @@ func (f testCrew) lastPrompt(t *testing.T) string {
 // function it returns is called, which gives back what was written to either.
 func watchTerminal(t *testing.T) func() string {
 	t.Helper()
+	notParallel(t)
 	stdout, stderr := os.Stdout, os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {

@@ -73,6 +73,8 @@ func TestToolsKillStopsAStartedCommand(t *testing.T) {
 // command that never answers is stopped there.
 func TestToolsStopARealCommandAtItsLimit(t *testing.T) {
 	t.Parallel()
+	// Every other call's reports are quiet meanwhile too. No parallel test reads them:
+	// one that reads stderr swaps it, and so runs alone.
 	defer quietStops()()
 	l := limit{after: 50 * time.Millisecond}
 	for name, run := range map[string]func(*exec.Cmd) error{

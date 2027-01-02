@@ -30,6 +30,7 @@ func (f testCrew) killAt(t *testing.T, text string, landed bool) *kill {
 
 // killWhen is killAt for the first write that due is true of, given what's written.
 func (f testCrew) killWhen(t *testing.T, due func(write string) bool, landed bool) *kill {
+	notParallel(t)
 	k := &kill{f: f, t: t}
 	t.Cleanup(func() { rename = os.Rename })
 	rename = func(old, new string) error {

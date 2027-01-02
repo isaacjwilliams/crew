@@ -121,7 +121,7 @@ func TestObserversLeftoversEndBeforeItsCopyGoes(t *testing.T) {
 	a := takingTurns(t, replies(foundOne))
 	f.stopsAtReviewing()
 	var ended []string
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	endCallGroup = func(g proc.Group, _ time.Duration) ([]int, error) {
 		if exists(observersCopy(task)) {
 			ended = append(ended, g.Name)

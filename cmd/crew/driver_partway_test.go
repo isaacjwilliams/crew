@@ -161,6 +161,7 @@ func wantMoves(t *testing.T, task Task, want ...string) {
 // watchSoon has the driver look at a call it only watches as often as a test
 // can wait for, and take it to be over as soon.
 func watchSoon(t *testing.T) {
+	notParallel(t)
 	look, settle := lookEvery, settleFor
 	lookEvery, settleFor = 10*time.Millisecond, 200*time.Millisecond
 	t.Cleanup(func() { lookEvery, settleFor = look, settle })
@@ -477,7 +478,7 @@ func TestDriverPicksUpACallOnceItCanEndIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			task := f.taskAt(t, step)
 			a := watched(t, c.outcome, agenttest.Returns(asks))
 			f.leaveACall(t, task, a, func() { <-a.exited })
@@ -515,7 +516,7 @@ func TestDriverPicksUpACallAnotherWasPickingUp(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			last := "" // what the driver to stop does last
 			stopAfter := func(did string) {
 				if did == last {
@@ -595,7 +596,7 @@ func TestDriverEndsACallItStartsNoneAfter(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			watchSoon(t)
 			if c.works {
 				callGroupRunning = func(proc.Group) ([]int, error) { return []int{42}, nil }
@@ -638,7 +639,7 @@ func TestDriverEndsACallItCantReadWhenItsReturnIsDropped(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			running := []int{42}
 			callGroupRunning = func(proc.Group) ([]int, error) { return running, nil }
 			endCallGroup = func(proc.Group, time.Duration) ([]int, error) { running = nil; return nil, nil }
@@ -705,7 +706,7 @@ func TestDriverRecordsWhatAPickedUpCallSpent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTestCrew(t, "git")
-			ownGroupCalls(t)
+			restoreGroupCalls(t)
 			callGroupRunning = func(proc.Group) ([]int, error) { return c.runs, nil }
 			task := f.taskAt(t, step, "model: opus")
 			a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
@@ -827,7 +828,7 @@ func TestDriverCutsShortACallFromAnotherHost(t *testing.T) {
 	task := f.taskAt(t, step)
 	left := add(t, task, Record{At: time.Now().Add(-3 * time.Hour), Payload: &Called{Step: recordsAfter(t, task, 0)[0].ID, Role: agent.Implementer, Worker: true, Session: "theirs", Fresh: true, Host: "elsewhere"}})
 	a := watched(t, agenttest.Returns(asks))
-	ownGroupCalls(t)
+	restoreGroupCalls(t)
 	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { t.Error("it ends a group here"); return nil, nil }
 	if err := f.driveWith(task, a); err != nil {
 		t.Fatal(err)
