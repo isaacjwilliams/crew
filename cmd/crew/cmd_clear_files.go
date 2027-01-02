@@ -61,15 +61,8 @@ func (c *Crew) clearFiles(t Task) (why string, err error) {
 		return "", err
 	}
 	defer driving.Close()
-	if st := t.Status(); !st.Finished() {
-		return "", fail("%s is '%s': its temporary files and evidence stay until it's merged, done or abandoned", t.ID(), st)
-	}
-	resumes, err := mayResume(t)
-	if err != nil {
-		return "", err
-	}
-	if resumes {
-		return "crew set can take its abandonment back until its driver has made its last move", nil
+	if why, err := mayNeedFiles(t); why != "" || err != nil {
+		return why, err
 	}
 	dirs, err := foldersLeft(t)
 	if err != nil {
@@ -91,18 +84,28 @@ func (c *Crew) clearFiles(t Task) (why string, err error) {
 	return "crew can't delete " + andList(stay), nil
 }
 
-// mayResume says whether crew set can still take t, a finished task, back to where it was.
-// It can for one that was abandoned, until its driver has made its last move.
-func mayResume(t Task) (bool, error) {
-	if !t.stepStatus().driven {
-		return false, nil
-	}
+// mayNeedFiles says why t, a finished task, may still need what its calls left, and refuses
+// one that isn't finished. crew set can take an abandonment back until the task's driver has
+// made its last move. All of it comes from one read of the records, as crew set may write
+// there at any time: once they say that the task has ended for good, nothing changes that.
+func mayNeedFiles(t Task) (why string, err error) {
 	records, err := t.Records()
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	takes, _ := takenByHand(t, records)
-	return slices.ContainsFunc(takes, func(s Status) bool { return !s.Finished() }), nil
+	status := Status(t.Get("status"))
+	var takes []Status // what crew set can give a driven task
+	if s := statusFromRecords(records); s.driven {
+		status = s.status
+		takes, _ = takenByHand(t, records)
+	}
+	if !status.Finished() {
+		return "", fail("%s is '%s': its temporary files and evidence stay until it's merged, done or abandoned", t.ID(), status)
+	}
+	if slices.ContainsFunc(takes, func(s Status) bool { return !s.Finished() }) {
+		return "crew set can take its abandonment back until its driver has made its last move", nil
+	}
+	return "", nil
 }
 
 // foldersLeft are the folders with what t's calls left that are still there: its temp

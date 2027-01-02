@@ -292,7 +292,7 @@ func (c *Crew) tickFiles(p *Project, t Task, news *tickNews) {
 	if runs, _ := c.driverRuns(t); runs {
 		return
 	}
-	if resumes, _ := mayResume(t); resumes {
+	if why, _ := mayNeedFiles(t); why != "" {
 		return
 	}
 	c.stepOrHoldBack(p, news, "clear-files", t.Path)

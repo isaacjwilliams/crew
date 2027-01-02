@@ -162,6 +162,28 @@ func TestAnAbandonedTasksFilesStayUntilItsAbandonmentIsFinal(t *testing.T) {
 	left.wantGone(t)
 }
 
+// crew set can take the abandonment back while crew clear-files runs, which looks at the
+// records as they are then, whatever status it may have read before.
+func TestClearFilesKeepsTheFilesOfATaskTakenBackAsItRuns(t *testing.T) {
+	evidenceIn(t)
+	f, task := atStep(worker.Observing{})(t)
+	left := leavesRunning(t, task)
+	end(t, task, Abandoned)
+	// A snapshot keeps the status it has read, but reads the records only once asked for them.
+	before := Task{f.snapshots()().doc(task.Path)}
+	if st := before.Status(); st != Abandoned {
+		t.Fatalf("the task is %s, want it abandoned", st)
+	}
+	end(t, task, Working)
+
+	_, err := f.clearFiles(before)
+
+	if want := "001-task is 'working': its temporary files and evidence stay until it's merged, done or abandoned"; err == nil || err.Error() != want {
+		t.Errorf("clearFiles = %v, want %q", err, want)
+	}
+	left.wantKept(t)
+}
+
 // What the task's calls left running ends, and no other process does: not another task's,
 // even when something made the task's temp folder a symlink to that one's.
 func TestClearFilesEndsOnlyTheTasksOwnProcesses(t *testing.T) {
