@@ -824,23 +824,24 @@ func TestCallAtFindsTheCallUnderWay(t *testing.T) {
 	calls := []*scannedCall{call(0, 10), call(20, 0), call(30, 35), call(40, 50), call(50, 60), call(70, 0)}
 	s := costScan{calls: map[string][]*scannedCall{"s": calls}}
 	for _, c := range []struct {
+		name string
 		sent float64
 		want int // the call's place in the session, from 1, or 0 for none
 	}{
-		{sent: -1},
-		{sent: 0, want: 1},
-		{sent: 10.9, want: 1},
-		{sent: 11},
-		{sent: 25, want: 2},
-		{sent: 30.5, want: 3},
-		{sent: 37},
-		{sent: 50.5, want: 4}, // the fifth began in the second the fourth ended in
-		{sent: 51, want: 5},
-		{sent: 61},
-		{sent: 500, want: 6},
+		{name: "before the first call", sent: -1},
+		{name: "as a call begins", sent: 0, want: 1},
+		{name: "late in the second a call ended in", sent: 10.9, want: 1},
+		{name: "after an end, before the next call", sent: 11},
+		{name: "during a call with no end on record", sent: 25, want: 2},
+		{name: "during the call after one with no end", sent: 30.5, want: 3},
+		{name: "after that call ended, the one with no end long over", sent: 37},
+		{name: "in a second two calls share", sent: 50.5, want: 4},
+		{name: "after a shared second", sent: 51, want: 5},
+		{name: "between a shared pair and the last call", sent: 61},
+		{name: "during a last call with no end on record", sent: 500, want: 6},
 	} {
 		if got := slices.Index(calls, s.callAt("s", at(c.sent))) + 1; got != c.want {
-			t.Errorf("a message sent at %gs is call %d's, want %d (0 is none)", c.sent, got, c.want)
+			t.Errorf("%s (%gs): the message is call %d's, want %d (0 is none)", c.name, c.sent, got, c.want)
 		}
 	}
 }
