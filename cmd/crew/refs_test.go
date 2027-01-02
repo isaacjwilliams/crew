@@ -45,6 +45,8 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		try(os.WriteFile(gitFile(name), []byte(text), 0o644))
 	}
 	const ours, origins = "refs/heads/" + testBranch, "refs/remotes/origin/" + testBranch
+	usersConfig, included := filepath.Join(at, "gitconfig"), filepath.Join(at, "included")
+	t.Setenv("GIT_CONFIG_GLOBAL", usersConfig)
 	makeClone("files")
 	first := clone.git("rev-parse", "HEAD")
 	config, err := os.ReadFile(gitFile("config"))
@@ -105,6 +107,32 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			makeClone("files")
 			wt.commit("another's")
 		}},
+		{"origin's copy there", func() { clone.git("update-ref", origins, ours) }},
+		// git refuses each of these repos, whose refs crew could still read.
+		{"its objects closed to crew", func() { try(os.Chmod(gitFile("objects"), 0)) }},
+		{"its objects open again", func() { try(os.Chmod(gitFile("objects"), 0o755)) }},
+		{"junk in packed-refs, with no ref packed", func() { writeTo("packed-refs", "junk\n") }},
+		{"the refs packed there", func() {
+			try(os.Remove(gitFile("packed-refs")))
+			clone.git("pack-refs", "--all")
+		}},
+		{"packed-refs cut short", func() {
+			packed, err := os.ReadFile(gitFile("packed-refs"))
+			try(err)
+			writeTo("packed-refs", strings.TrimSuffix(string(packed), "\n"))
+		}},
+		{"packed-refs whole again", func() {
+			packed, err := os.ReadFile(gitFile("packed-refs"))
+			try(err)
+			writeTo("packed-refs", string(packed)+"\n")
+		}},
+		{"no folder for the refs", func() { try(os.Rename(gitFile("refs"), gitFile("moved"))) }},
+		{"the folder again", func() { try(os.Rename(gitFile("moved"), gitFile("refs"))) }},
+		{"a config that includes another file", func() { clone.git("config", "include.path", included) }},
+		{"junk in the file it includes", func() { try(os.WriteFile(included, []byte("[core\n"), 0o644)) }},
+		{"the file it includes put right", func() { try(os.WriteFile(included, nil, 0o644)) }},
+		{"junk in the user's own config", func() { try(os.WriteFile(usersConfig, []byte("[core\n"), 0o644)) }},
+		{"the user's own config put right", func() { try(os.Remove(usersConfig)) }},
 		{"a clone that keeps its refs another way", func() {
 			removeClone()
 			makeClone("reftable")
