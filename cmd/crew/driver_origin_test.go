@@ -100,6 +100,7 @@ func TestWaitIfDivergedAtACommitTheCloneLacks(t *testing.T) {
 // A driver asks these again and again, mostly of a branch that's level with origin's and
 // starts at its base_sha. Each git counts: starting one is most of what a read costs.
 func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
+	useConfigsIn(t, t.TempDir()) // crew asks git more when a config includes another file
 	g := gitRepo{t, stackRepo(t)}
 	start := g.git("rev-parse", "HEAD")
 	g.git("checkout", "-q", "-b", testBranch)

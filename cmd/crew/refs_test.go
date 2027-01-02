@@ -47,11 +47,20 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		t.Helper()
 		try(os.WriteFile(gitFile(name), []byte(text), 0o644))
 	}
+	// fromFiles checks that crew reads from the files alone before a change that should send
+	// it back to git. If it asks git anyway, the change shows nothing.
+	fromFiles := func() {
+		t.Helper()
+		for _, repo := range []string{clone.repo, wt.repo} {
+			files, err := refFilesOf(repo)
+			if last, ok := trustedFiles.Load(repo); !ok || err != nil || last != files {
+				t.Errorf("crew asks git about %s, which has nothing wrong: %v", filepath.Base(repo), err)
+			}
+		}
+	}
 	const ours, origins = "refs/heads/" + testBranch, "refs/remotes/origin/" + testBranch
-	usersConfig, included := filepath.Join(at, "gitconfig"), filepath.Join(at, "included")
-	t.Setenv("GIT_CONFIG_GLOBAL", usersConfig)
-	machines := filepath.Join(at, "machines")
-	keepMachinesConfig(t, machines)
+	users, machines := useConfigsIn(t, at)
+	included := filepath.Join(at, "included")
 	makeClone("files")
 	first := clone.git("rev-parse", "HEAD")
 	config, err := os.ReadFile(gitFile("config"))
@@ -162,12 +171,22 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			t.Setenv("GIT_CONFIG_COUNT", "4")
 		}},
 		{"junk in the file that one includes", func() { try(os.WriteFile(included, []byte("[core\n"), 0o644)) }},
-		{"no include", func() { t.Setenv("GIT_CONFIG_COUNT", "3") }},
-		{"junk in the user's own config", func() { try(os.WriteFile(usersConfig, []byte("[core\n"), 0o644)) }},
-		{"the user's own config put right", func() { try(os.Remove(usersConfig)) }},
-		{"junk in the machine's config", func() { try(os.WriteFile(machines, []byte("[core\n"), 0o644)) }},
+		{"no include", func() {
+			t.Setenv("GIT_CONFIG_COUNT", "3")
+			t.Setenv("GIT_CONFIG_KEY_3", "")
+		}},
+		{"junk in the user's own config", func() {
+			fromFiles()
+			try(os.WriteFile(users, []byte("[core\n"), 0o644))
+		}},
+		{"the user's own config put right", func() { try(os.Remove(users)) }},
+		{"junk in the machine's config", func() {
+			fromFiles()
+			try(os.WriteFile(machines, []byte("[core\n"), 0o644))
+		}},
 		{"the machine's config put right", func() { try(os.Remove(machines)) }},
 		{"a clone that keeps its refs another way", func() {
+			fromFiles()
 			removeClone()
 			makeClone("reftable")
 			wt.commit("another's")
@@ -195,14 +214,19 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 	}
 }
 
-// keepMachinesConfig has git read the file called name as the machine's config during the
-// test, and crew ask git for its name again.
-func keepMachinesConfig(t *testing.T, name string) {
+// useConfigsIn has git read the files called users and machines in dir as the user's
+// config and the machine's during the test, in place of those of whoever runs it. Neither
+// is there until the test writes it.
+func useConfigsIn(t *testing.T, dir string) (users, machines string) {
+	users, machines = filepath.Join(dir, "users"), filepath.Join(dir, "machines")
+	t.Setenv("GIT_CONFIG_GLOBAL", users)
+	t.Setenv("GIT_CONFIG_SYSTEM", machines)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0") // tests/lib.sh sets it
 	was := machinesConfig
 	t.Cleanup(func() { machinesConfig = was })
-	t.Setenv("GIT_CONFIG_SYSTEM", name)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "0") // tests/lib.sh sets it
 	machinesConfig = sync.OnceValues(askForMachinesConfig)
+	machinesConfig() // here, as in TestMain, so it's in no test's count of its gits
+	return users, machines
 }
 
 // Another process may pack a branch between crew's two reads, which takes away the
@@ -372,23 +396,35 @@ func TestReadsOfBranchesThatMove(t *testing.T) {
 	work.Wait()
 }
 
-// A setting that names a file, as a merge tool's path does, is only a setting: crew reads
-// just git's own config files. It reads none of it when it can't tell which those are.
+// crew reads the machine's config, the user's and the repo's own. A setting that names
+// another file, as a merge tool's path does, is only a setting. It reads none of them when
+// it can't tell where the machine's is.
 func TestConfigOf(t *testing.T) {
 	at := t.TempDir()
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(at, "users"))
+	users, machines := useConfigsIn(t, at)
 	program, own := filepath.Join(at, "vim"), filepath.Join(at, "config")
-	for name, text := range map[string]string{program: "the program", own: "[mergetool \"vim\"]\n\tpath = " + program + "\n"} {
+	for name, text := range map[string]string{
+		machines: "the machine's",
+		users:    "the user's",
+		own:      "[mergetool \"vim\"]\n\tpath = " + program,
+		program:  "the program",
+	} {
 		if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	config, err := configOf(own)
-	if err != nil || !strings.Contains(config, "path = "+program) || strings.Contains(config, "the program") {
-		t.Errorf("the config is %q, %v, want what %s holds, without the program", config, err, own)
+	if err != nil {
+		t.Fatal(err)
 	}
-	was := machinesConfig
-	t.Cleanup(func() { machinesConfig = was })
+	for _, text := range []string{"the machine's", "the user's", "path = " + program} {
+		if !strings.Contains(config, text) {
+			t.Errorf("the config lacks %q: %s", text, config)
+		}
+	}
+	if strings.Contains(config, "the program") {
+		t.Errorf("the config has what the merge tool's file holds: %s", config)
+	}
 	machinesConfig = func() (string, error) { return "", errors.New("git is too old to say") }
 	if config, err := configOf(own); config != "" || err == nil {
 		t.Errorf("with the machine's config unknown, the config is %q, %v, want an error", config, err)
@@ -398,10 +434,10 @@ func TestConfigOf(t *testing.T) {
 // A pipe in place of any file crew reads doesn't keep crew waiting: crew leaves it to git,
 // which has a time limit.
 func TestAPipeInPlaceOfAFileGitKeeps(t *testing.T) {
-	for _, file := range []string{".git", ".git/commondir", ".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/config", "users"} {
+	for _, file := range []string{".git", ".git/commondir", ".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/config", "users", "machines"} {
 		t.Run(file, func(t *testing.T) {
 			repo := stackRepo(t)
-			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(repo, "users"))
+			useConfigsIn(t, repo)
 			read := func() error {
 				files, err := refFilesOf(repo)
 				if err == nil {
