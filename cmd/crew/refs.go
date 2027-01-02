@@ -71,7 +71,11 @@ func refFilesOf(checkout string) (refFiles, error) {
 	}
 	gitDir := filepath.Join(checkout, ".git")
 	if link, err := textOf(gitDir); err == nil { // a worktree's .git is a file that names its folder
-		gitDir = pathFrom(checkout, strings.TrimPrefix(link, "gitdir: "))
+		dir, named := strings.CutPrefix(link, "gitdir: ")
+		if !named {
+			return refFiles{}, fmt.Errorf("%s names no folder", gitDir)
+		}
+		gitDir = pathFrom(checkout, dir)
 	}
 	common := gitDir
 	switch link, err := textOf(filepath.Join(gitDir, "commondir")); {
@@ -165,8 +169,7 @@ func usersConfigs() []string {
 // commitAt is the commit that ref, a branch or origin's copy of one, is at. It fails with
 // fs.ErrNotExist when there's no such ref, and with another error when only git can tell.
 func (f refFiles) commitAt(ref string) (string, error) {
-	// git allows no such name, and its file may be something else, such as a ref's lock.
-	if path.Clean(ref) != ref || strings.HasSuffix(ref, ".lock") {
+	if !isRefName(ref) || strings.HasSuffix(ref, ".lock") { // a ref's lock is a file beside it
 		return "", fmt.Errorf("%q names no ref", ref)
 	}
 	// git may leave out a ref in a folder it can't list.
@@ -206,20 +209,22 @@ func (f refFiles) packedAt(ref string) (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if strings.HasPrefix(packed, "# pack-refs with:") {
-		_, packed, _ = strings.Cut(packed, "\n")
+	// A header that's cut short or spelled otherwise stays, and is damage like any such line.
+	if header, refs, whole := strings.Cut(packed, "\n"); whole && strings.HasPrefix(header, "# pack-refs with: ") {
+		packed = refs
 	}
-	commit, afterRef := "", false
+	commit, last, afterRef := "", "", false
 	for line := range strings.Lines(packed) {
 		line, whole := strings.CutSuffix(line, "\n")
 		sha, name, _ := strings.Cut(line, " ")
 		tagged, ofTag := strings.CutPrefix(line, "^") // the commit that the tag in the line before is of
 		switch {
-		case whole && isSHA(sha) && strings.HasPrefix(name, "refs/"):
+		// git searches the file by name, and may miss a ref that's out of order.
+		case whole && isSHA(sha) && isRefName(name) && name > last:
 			if name == ref {
 				commit = sha
 			}
-			afterRef = true
+			last, afterRef = name, true
 		case whole && ofTag && isSHA(tagged) && afterRef:
 			afterRef = false
 		default:
@@ -227,6 +232,12 @@ func (f refFiles) packedAt(ref string) (string, error) {
 		}
 	}
 	return commit, nil
+}
+
+// isRefName says whether name is a path under refs, with no "..", empty part or zero byte
+// in it. git may refuse a packed-refs with any other name.
+func isRefName(name string) bool {
+	return strings.HasPrefix(name, "refs/") && path.Clean(name) == name && !strings.Contains(name, "\x00")
 }
 
 // isSHA says whether text is a full SHA. packed-refs can hold thousands, for which

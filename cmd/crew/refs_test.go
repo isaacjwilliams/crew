@@ -56,6 +56,7 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 	first := clone.git("rev-parse", "HEAD")
 	config, err := os.ReadFile(gitFile("config"))
 	try(err)
+	wtsFolder := wt.git("rev-parse", "--absolute-git-dir")
 
 	elsewhere, more := filepath.Join(at, "elsewhere"), "" // for the clone that keeps its refs in another folder
 	for _, c := range []struct {
@@ -130,6 +131,12 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			packed, err := os.ReadFile(gitFile("packed-refs"))
 			try(err)
 			writeTo("packed-refs", string(packed)+"\n")
+		}},
+		{"a worktree's .git without the word git wants first", func() {
+			try(os.WriteFile(filepath.Join(wt.repo, ".git"), []byte(wtsFolder+"\n"), 0o644))
+		}},
+		{"the worktree's .git put right", func() {
+			try(os.WriteFile(filepath.Join(wt.repo, ".git"), []byte("gitdir: "+wtsFolder+"\n"), 0o644))
 		}},
 		{"no folder for the refs", func() { try(os.Rename(gitFile("refs"), gitFile("moved"))) }},
 		{"the folder again", func() { try(os.Rename(gitFile("moved"), gitFile("refs"))) }},
@@ -220,8 +227,8 @@ func TestABranchPackedBetweenTheReads(t *testing.T) {
 	}
 }
 
-// packed-refs is read only when it's whole: a header, then a line for each ref, and after
-// an annotated tag's one with the commit it's of.
+// packed-refs is read only when it's whole: a header, then a line for each ref in the order
+// of their names, and after an annotated tag's one with the commit it's of.
 func TestPackedAt(t *testing.T) {
 	g := gitRepo{t, stackRepo(t)}
 	g.git("tag", "-a", "-m", "A tag", "v1")
@@ -237,21 +244,28 @@ func TestPackedAt(t *testing.T) {
 		t.Fatalf("git packed no tag's commit: %s", whole)
 	}
 	header, refs, _ := strings.Cut(whole, "\n")
+	first, others, _ := strings.Cut(refs, "\n")
 	for what, c := range map[string]struct {
 		text    string
 		damaged bool
 	}{
-		"as git writes it":        {whole, false},
-		"no header":               {refs, false},
-		"its last line cut short": {strings.TrimSuffix(whole, "\n"), true},
-		"junk after the refs":     {whole + "junk\n", true},
-		"an empty line":           {whole + "\n", true},
-		"a second header":         {whole + header + "\n", true},
-		"a short SHA":             {whole + main[1:] + " refs/heads/short\n", true},
-		"a SHA with no ref":       {whole + main + "\n", true},
-		"a name outside refs":     {whole + main + " HEAD\n", true},
-		"a tag's commit alone":    {tagged + refs, true},
-		"a tag's commit twice":    {whole + tagged + tagged, true},
+		"as git writes it":         {whole, false},
+		"no header":                {refs, false},
+		"a header cut short":       {header[:len(header)/2], true},
+		"a header with no end":     {header, true},
+		"a header with no space":   {"# pack-refs with:\n" + refs, true},
+		"refs out of order":        {header + "\n" + others + first + "\n", true},
+		"its last line cut short":  {strings.TrimSuffix(whole, "\n"), true},
+		"junk after the refs":      {whole + "junk\n", true},
+		"an empty line":            {whole + "\n", true},
+		"a second header":          {whole + header + "\n", true},
+		"a short SHA":              {whole + main[1:] + " refs/tags/v2\n", true},
+		"a SHA with no ref":        {whole + main + "\n", true},
+		"a name outside refs":      {whole + main + " tags/v2\n", true},
+		"a name with a part empty": {whole + main + " refs/tags//v2\n", true},
+		"a zero byte in a name":    {whole + main + " refs/tags/v2\x00\n", true},
+		"a tag's commit alone":     {tagged + refs, true},
+		"a tag's commit twice":     {whole + tagged + tagged, true},
 	} {
 		if err := os.WriteFile(name, []byte(c.text), 0o644); err != nil {
 			t.Fatal(err)
