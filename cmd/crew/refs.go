@@ -114,8 +114,9 @@ func usersConfigs() []string {
 func inHome(name string) string { return filepath.Join(os.Getenv("HOME"), name) }
 
 // configIn is what the config files at names hold, with every file they include, or why
-// crew can't read one. It takes any setting called path for an include, and doesn't ask
-// whether git would follow it: one file too many does no harm.
+// crew can't read one. It leaves out those that don't exist. It takes any setting called
+// path for an include, and doesn't ask whether git would follow it: one file too many
+// does no harm.
 func configIn(names []string) string {
 	var config strings.Builder
 	seen := map[string]bool{}
@@ -127,7 +128,10 @@ func configIn(names []string) string {
 		}
 		seen[name] = true
 		text, err := os.ReadFile(name)
-		fmt.Fprintf(&config, "%s: %v\n%s\n", name, err, text)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		fmt.Fprintf(&config, "%v\n%s\n", err, text)
 		for _, include := range includePath.FindAllSubmatch(text, -1) {
 			included := string(include[1])
 			if rest, ok := strings.CutPrefix(included, "~/"); ok {
