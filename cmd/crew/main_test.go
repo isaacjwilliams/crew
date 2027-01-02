@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +22,9 @@ import (
 // A commit can start git's maintenance (maintenance.auto, gc.auto) or a hook
 // (core.hooksPath). It keeps writing inside .git while Go removes the test's
 // temp dir, which fails the test. The settings reach every git process the tests
-// start, including crew's own ledger commits. It also gives every test one
+// start, including crew's own ledger commits. They don't reach the git that
+// takes a push in a local origin, because git clears them for it: that one reads
+// cutOffFromTheMachine's settings file. TestMain also gives every test one
 // environment, cut off from the machine, so that no test has to set its own and
 // they can run in parallel.
 func TestMain(m *testing.M) {
@@ -82,7 +85,9 @@ var sharedDir string
 
 // cutOffFromTheMachine makes sharedDir, and has every test run with git alone on
 // PATH, an empty HOME and Claude Code directory that none can write in, and
-// nothing that a crew session, or git's settings elsewhere, would give it.
+// nothing that a crew session, or git's settings elsewhere, would give it. Git
+// reads a file in sharedDir as the system's settings: it stops a push from starting
+// maintenance in the origin.
 func cutOffFromTheMachine() error {
 	git, err := exec.LookPath("git")
 	if err != nil {
@@ -92,7 +97,9 @@ func cutOffFromTheMachine() error {
 		return err
 	}
 	bin, home, claude := filepath.Join(sharedDir, "bin"), filepath.Join(sharedDir, "home"), filepath.Join(sharedDir, "claude")
-	if err := errors.Join(os.Mkdir(bin, 0o755), os.Symlink(git, filepath.Join(bin, "git")), os.Mkdir(home, 0o555), os.Mkdir(claude, 0o555)); err != nil {
+	gitSettings := filepath.Join(sharedDir, "gitconfig")
+	if err := errors.Join(os.Mkdir(bin, 0o755), os.Symlink(git, filepath.Join(bin, "git")), os.Mkdir(home, 0o555), os.Mkdir(claude, 0o555),
+		os.WriteFile(gitSettings, []byte("[receive]\n\tautogc = false\n"), 0o644)); err != nil {
 		return err
 	}
 	for _, e := range os.Environ() {
@@ -105,7 +112,7 @@ func cutOffFromTheMachine() error {
 		os.Unsetenv(name)
 	}
 	for name, value := range map[string]string{
-		"PATH": bin, "HOME": home, "CLAUDE_CONFIG_DIR": claude,
+		"PATH": bin, "HOME": home, "CLAUDE_CONFIG_DIR": claude, "GIT_CONFIG_SYSTEM": gitSettings,
 		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
 	} {
 		os.Setenv(name, value)
@@ -243,6 +250,23 @@ func TestATestOnTheFakesIsCutOffFromTheMachine(t *testing.T) {
 		if value, set := os.LookupEnv(name); set {
 			t.Errorf("%s is %q, want it unset", name, value)
 		}
+	}
+}
+
+// A push starts no maintenance in the origin: it would go on in the background while
+// a test copies the origin, or while Go removes it.
+func TestAPushStartsNoMaintenanceInTheOrigin(t *testing.T) {
+	c := newTestCrew(t, "git")
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	push := exec.Command("git", "push", "-q", "origin", "origin/main:refs/heads/new")
+	push.Dir = c.repo
+	push.Env = append(os.Environ(), "GIT_TRACE2_EVENT="+trace)
+	if out, err := push.CombinedOutput(); err != nil {
+		t.Fatalf("git push: %v\n%s", err, out)
+	}
+	ran, err := os.ReadFile(trace)
+	if err != nil || !bytes.Contains(ran, []byte("receive-pack")) || bytes.Contains(ran, []byte(`"maintenance"`)) {
+		t.Errorf("want the push traced in the origin, with no maintenance; err %v, and git ran:\n%s", err, ran)
 	}
 }
 
