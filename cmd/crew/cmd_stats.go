@@ -110,7 +110,7 @@ func cmdStats(c *Crew, args []string) error {
 			fmt.Println()
 		}
 		printStats(name, since, stats, h)
-		if !compare.IsZero() {
+		if !compare.IsZero() && len(stats) > 0 {
 			steps, err := compareSteps(stats, compare)
 			if err != nil {
 				return err

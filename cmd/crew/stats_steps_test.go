@@ -147,6 +147,17 @@ func TestStatsCompareSaysHowManyCallsWereCutShort(t *testing.T) {
 	}
 }
 
+// crew stats --compare adds nothing to the report of a project with no merged
+// task to compare.
+func TestStatsCompareSaysNothingWithNoTaskMerged(t *testing.T) {
+	f := newComparedTasks(t)
+	reportTask(t, f.Crew, "p", "001-a", false, "status: working")
+	got := crewPrints(t, f.Crew, "stats", "--project", "p", "--since", "2026-11-01", "--compare", "2026-11-20")
+	if !strings.Contains(got, "no tasks merged since 2026-11-01") || strings.Contains(got, "Each step") {
+		t.Errorf("crew stats --compare printed:\n%s\nwant no comparison", got)
+	}
+}
+
 // crew stats refuses a date it can't read, and one to compare from that leaves
 // nothing on its first side.
 func TestStatsRefusesADateItCantUse(t *testing.T) {
