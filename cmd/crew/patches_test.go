@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,45 @@ func TestOwnPatches(t *testing.T) {
 	patches, err := ownPatches(task, start+"..HEAD")
 	if err != nil || len(patches) != 2 || patches[0].Commit != fix || patches[1] != (Patch{merge, merge}) {
 		t.Errorf("the branch's own patches are %+v, %v, want those of %s and the merge %s", patches, err, fix, merge)
+	}
+}
+
+// The commits a task's own work comes after can include one the clone lacks, as when a
+// rebased parent's old commits were never fetched here. The others still count.
+func TestOwnPatchesPastABaseTheCloneLacks(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	g.git("checkout", "-q", "-b", testBranch)
+	start := g.commit("The parent's", "parent.go", "package a\n")
+	own := g.commit("Own", "a.go", "package a\n")
+	task := stackTask(t, t.TempDir(), testTask, "base: gone", "base_sha: "+strings.Repeat("2", 40), "earlier_base_shas: "+start,
+		"branch: "+testBranch, "worktree: "+g.repo)
+	patches, err := ownPatches(task, "HEAD")
+	if err != nil || len(patches) != 1 || patches[0].Commit != own {
+		t.Errorf("the branch's own patches are %+v, %v, want that of %s", patches, err, own)
+	}
+}
+
+// Whatever else is asked about, crew finds each commit the clone has, in the order asked.
+func TestCommitsHere(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	first, second := g.git("rev-parse", "HEAD"), g.commit("more")
+	lacked, damaged := strings.Repeat("2", 40), corruptCommit(g)
+	tree := g.git("rev-parse", "HEAD^{tree}")
+	for name, c := range map[string]struct{ asked, here []string }{
+		"none asked about":             {nil, nil},
+		"both here":                    {[]string{second, first}, []string{second, first}},
+		"by name":                      {[]string{"main"}, []string{"main"}},
+		"one the clone lacks, first":   {[]string{lacked, first, second}, []string{first, second}},
+		"one the clone lacks, between": {[]string{second, lacked, first}, []string{second, first}},
+		"something else's SHA":         {[]string{tree, first}, []string{first}},
+		"no SHA at all":                {[]string{"", first}, []string{first}},
+		"a damaged one, first":         {[]string{damaged, second, first}, []string{second, first}},
+		"a damaged one, last":          {[]string{first, lacked, damaged}, []string{first}},
+		"none of them":                 {[]string{lacked, tree}, nil},
+	} {
+		if here := commitsHere(g.repo, c.asked); !slices.Equal(here, c.here) {
+			t.Errorf("%s: of %q, the clone has %q, want %q", name, c.asked, here, c.here)
+		}
 	}
 }
 

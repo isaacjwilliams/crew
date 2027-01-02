@@ -220,7 +220,7 @@ func (d driver) checkStoppedRestack(repo string, stopped Item) error {
 		return unclear("it made %s, a commit this machine doesn't have", made)
 	}
 	onRecord := func(tip string) bool { return tip != "" && (tip == rs.From || tip == made) }
-	here, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	here, _ := commitOf(repo, "refs/heads/"+branch)
 	there := rs.tipOnOrigin(repo)
 	// Origin's may also be behind where the restack found the branch here, or be
 	// missing: then it has nothing of its own to lose.
@@ -353,7 +353,8 @@ func (p *Project) isWorktree(dir string) bool {
 	return err == nil && isTop && sameFile(filepath.Dir(common), p.Repo())
 }
 
-// hasBranch says whether the clone repo has the branch.
+// hasBranch says whether the clone repo has the branch. It asks git, where commitOf would
+// read a file: git also says no for a branch at a commit the clone lacks.
 func hasBranch(repo, branch string) bool {
 	return gitOK(repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 }

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os/exec"
 	"slices"
@@ -66,12 +67,7 @@ func gitReading(input []byte, dir string, args ...string) ([]byte, error) {
 // ownPatches is patchesOf for the commits of t's branch that it doesn't have from its base.
 func ownPatches(t Task, revs ...string) ([]Patch, error) {
 	revs = append(revs, "--not")
-	for _, base := range basesOf(t) {
-		if hasCommit(t.Worktree(), base) {
-			revs = append(revs, base)
-		}
-	}
-	return patchesOf(t.Worktree(), revs...)
+	return patchesOf(t.Worktree(), append(revs, commitsHere(t.Worktree(), basesOf(t))...)...)
 }
 
 // heldByBase says whether the task's branch has commit sha only from its base.
@@ -89,6 +85,27 @@ func basesOf(t Task) []string {
 // hasCommit says whether the clone at repo has commit.
 func hasCommit(repo, commit string) bool {
 	return gitOK(repo, "cat-file", "-e", commit+"^{commit}")
+}
+
+// commitsHere are those of commits that the clone at repo has, from one git where it can.
+func commitsHere(repo string, commits []string) []string {
+	var names bytes.Buffer
+	for _, commit := range commits {
+		fmt.Fprintf(&names, "%s^{commit}\n", commit)
+	}
+	// It prints a line for each name, in order, and says "missing" in the line of one the clone lacks.
+	types, err := gitReading(names.Bytes(), repo, "cat-file", "--batch-check=%(objecttype)")
+	// A damaged commit fails this git before it gets to the rest, so then crew asks for each alone.
+	if _, failed := errors.AsType[*exec.ExitError](err); failed {
+		return slices.DeleteFunc(slices.Clone(commits), func(commit string) bool { return !hasCommit(repo, commit) })
+	}
+	var here []string
+	for i, line := range strings.Split(strings.TrimSpace(string(types)), "\n") {
+		if line == "commit" {
+			here = append(here, commits[i])
+		}
+	}
+	return here
 }
 
 // counterparts gives, for each commit of known that patches holds, the commit it is there:

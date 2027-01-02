@@ -45,6 +45,10 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
 		callUntilEnded(pids)
 	}
+	if pipe := os.Getenv("CREW_TEST_HUNG_GIT"); pipe != "" {
+		git(".", "hash-object", pipe) // it waits for what the pipe never gives
+		os.Exit(1)
+	}
 	if pids := os.Getenv("CREW_TEST_ALONE_CALL"); pids != "" {
 		aloneCallUntilEnded(pids, os.Getenv("CREW_TEST_ENDS_BY"))
 	}
@@ -63,6 +67,8 @@ func TestMain(m *testing.M) {
 		os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
+	// crew asks git this once in each process. Asked here, it's in no test's count of its gits.
+	machinesConfig()
 	testrun.Start()
 	code := m.Run()
 	for _, dir := range startingFiles {

@@ -94,6 +94,18 @@ command -v curl git
 
 `crew doctor --with-agents` ends `Claude Code's checks passed.`, with every line under `Claude Code, in calls on Haiku` ok. If "ending a call's group leaves nothing it started running" or "ending the group ends an MCP server the call started" fails, crew can't find a call's processes on a Mac: see [Finding a call's processes](#finding-a-calls-processes-l11-and-l16).
 
+### crew knows every config file git reads
+
+crew reads where a branch is from git's own files, until a config file git reads changes. It takes the machine's config to be the one file that `git var GIT_CONFIG_SYSTEM` names.
+
+```sh
+cd ~/crew
+git var GIT_CONFIG_SYSTEM
+git config --list --show-origin | cut -f1 | sort -u
+```
+
+**Pass:** the first command names a file under Homebrew's folder (`brew --prefix`). Each `file:` line of the second is that file, one in your home folder, the repo's own `.git/config`, or a file that one of those includes.
+
 ### A tick reaches GitHub and the Keychain
 
 A job reads no shell config, only the `PATH` in its plist. crew assumes a LaunchAgent in the `gui` domain reaches the login Keychain and ssh-agent while you're logged in, so `claude`, `gh` and `git` work from a tick without a prompt.

@@ -50,6 +50,13 @@ func TestTips(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(unreadable, ".git"), []byte("gitdir: gone\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	lock := filepath.Join(g.repo, ".git", "refs", "heads", "pushed.lock") // as git makes one to move the branch
+	if err := os.WriteFile(lock, []byte(ahead+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := tips(g.repo, "pushed"); err != nil { // the first read is git's, and the cases' are crew's own
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		repo, branch, here, there string
 		fails                     bool
@@ -58,6 +65,8 @@ func TestTips(t *testing.T) {
 		"a branch origin lacks":        {repo: g.repo, branch: "unpushed", here: ahead},
 		"a branch only origin has":     {repo: g.repo, branch: "only-there", fails: true},
 		"a name only other ones start": {repo: g.repo, branch: "parent", fails: true},
+		"a branch's lock":              {repo: g.repo, branch: "pushed.lock", fails: true},
+		"a path to another branch":     {repo: g.repo, branch: "../heads/pushed", fails: true},
 		"a missing folder":             {repo: filepath.Join(g.repo, "gone"), branch: "pushed", fails: true},
 		"a repo git can't read":        {repo: unreadable, branch: "pushed", fails: true},
 	} {
@@ -91,27 +100,42 @@ func TestWaitIfDivergedAtACommitTheCloneLacks(t *testing.T) {
 // A driver asks these again and again, mostly of a branch that's level with origin's and
 // starts at its base_sha. Each git counts: starting one is most of what a read costs.
 func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
+	useConfigsIn(t, t.TempDir()) // crew asks git more when a config includes another file
 	g := gitRepo{t, stackRepo(t)}
 	start := g.git("rev-parse", "HEAD")
 	g.git("checkout", "-q", "-b", testBranch)
 	head := g.commit("own work")
 	g.git("update-ref", "refs/remotes/origin/"+testBranch, head)
-	task := stackTask(t, t.TempDir(), testTask, "base: main", "branch: "+testBranch, "base_sha: "+start)
+	task := stackTask(t, t.TempDir(), testTask, "base: main", "branch: "+testBranch, "base_sha: "+start, "worktree: "+g.repo)
 	p := &Project{Settings: Settings{"REPO": g.repo}}
+	itsTips := func() bool {
+		here, there, err := tips(g.repo, testBranch)
+		return here == head && there == head && err == nil
+	}
 
+	// The reads run in order: once git has agreed with the repo's files, in the first, crew
+	// reads the tips and what's checked out from the files alone.
 	calls := logCalls(t, newFakes(t))
 	for _, c := range []struct {
 		name string
 		gits int
 		read func() bool
 	}{
-		{"its tips", 1, func() bool {
-			here, there, err := tips(g.repo, testBranch)
-			return here == head && there == head && err == nil
+		{"its tips, the first time", 1, itsTips},
+		{"its tips", 0, itsTips},
+		{"its head", 0, func() bool {
+			at, err := branchHead(task)
+			return at == head && err == nil
 		}},
+		{"what its folder has checked out", 0, func() bool { return onBranch(g.repo, testBranch) == nil }},
 		{"its own work", 1, func() bool {
 			work, err := workIn(task, g.repo, head)
 			return work == branchWork{start, head} && err == nil
+		}},
+		// cat-file for the bases the clone has, then rev-list, diff-tree and patch-id.
+		{"its own patches", 4, func() bool {
+			patches, err := ownPatches(task, head)
+			return len(patches) == 0 && err == nil // its one commit changes nothing
 		}},
 		{"where it starts on its base", 1, func() bool { return startOn(task, "main", g.repo) == start }},
 		{"whether its folder is a worktree", 1, func() bool { return p.isWorktree(g.repo) }},

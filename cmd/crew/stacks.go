@@ -129,8 +129,7 @@ func (idx Branches) restackReason(t Task, repo string) string {
 	if !ok {
 		return ""
 	}
-	branch := "refs/heads/" + t.Branch()
-	if !gitOK(repo, "show-ref", "--verify", "--quiet", branch) {
+	if !hasBranch(repo, t.Branch()) {
 		return ""
 	}
 	switch p.Status() {
@@ -139,8 +138,10 @@ func (idx Branches) restackReason(t Task, repo string) string {
 	case Abandoned:
 		return p.ID() + " abandoned"
 	}
-	tip, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+p.Branch()+"^{commit}")
-	if tip == "" || gitOK(repo, "merge-base", "--is-ancestor", tip, branch) {
+	tip, err := commitOf(repo, "refs/remotes/origin/"+p.Branch())
+	// Nothing can be rebased onto a commit the clone lacks. isAncestor is false for one too,
+	// so hasCommit comes after it, and a branch that's up to date costs one git, not two.
+	if err != nil || isAncestor(repo, tip, "refs/heads/"+t.Branch()) || !hasCommit(repo, tip) {
 		return ""
 	}
 	return p.ID() + " moved"

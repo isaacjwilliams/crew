@@ -58,6 +58,9 @@ type limit struct {
 	// leavesNothing: once the call's own process has exited, whatever is left in its
 	// process group ends too.
 	leavesNothing bool
+	// endsIfCrewIsKilled: the system ends the call's own process when crew is killed
+	// outright (KILL), which gives crew no time to. Only Linux can (endWithParent).
+	endsIfCrewIsKilled bool
 }
 
 // The limits of crew's calls to claude, gh, wt, codex, rex and tmux, by what
@@ -122,7 +125,7 @@ var (
 	// code and may take long.
 	gitHookLimit = limit{after: 15 * time.Minute}
 	// Any other git: local work that runs no hook, which takes moments.
-	gitLocalLimit = limit{after: time.Minute}
+	gitLocalLimit = limit{after: time.Minute, endsIfCrewIsKilled: true}
 )
 
 // statusReadLimit is crew status's limit on what it reads while someone waits:
@@ -303,6 +306,9 @@ func startInGroup(cmd *exec.Cmd, g proc.Group, l limit) (*call, error) {
 func begin(cmd *exec.Cmd, l limit, group *proc.Group) (*call, error) {
 	c := &call{cmd: cmd, limit: l, group: group}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if l.endsIfCrewIsKilled {
+		endWithParent(cmd.SysProcAttr)
+	}
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
