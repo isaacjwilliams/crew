@@ -940,10 +940,9 @@ func TestAGitCallThatNeedsAPasswordFailsAtOnce(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(server.Close)
-	// No credential helper answers for git, but a program that asks is set, as
-	// a desktop session sets one.
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// No credential helper answers for git, as no test reads the machine's git
+	// settings (TestMain), but a program that asks is set, as a desktop session
+	// sets one.
 	dir := t.TempDir()
 	asked := filepath.Join(dir, "asked")
 	askpass := filepath.Join(dir, "askpass")
