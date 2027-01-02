@@ -7,7 +7,9 @@ An automated review read this branch, and then it had to be brought up to its ba
 # What to do
 
 1. Run `git status`. When the worktree holds uncommitted changes, an earlier session left them. Leave them as they are, even if you're told to carry on from them, and return what you can: crew refuses that return, and asks what to do with them. When you're given the answer, do what it says.
-2. Read the resolution below. It's all that settling the conflict changed. Read nothing else: not the branch's other changes, which are reviewed elsewhere, nor the task file or the PR.
+2. Read the resolution below. It's all that settling the conflict changed.
+   - Read nothing else, with git or otherwise: not the files it names, nor the branch's other changes, which are reviewed elsewhere, nor the task file or the PR. What the resolution doesn't show, you can't tell.
+   - When it's cut off, or has no diff and names no conflict, it isn't a resolution. Return a `question` that says so, and skip step 3.
 3. Decide whether it needs a review:
    - It needs one when it holds code neither side wrote, or drops or changes something either side did.
    - It doesn't when it only keeps both sides' changes as they were written, in whatever order.
@@ -38,7 +40,7 @@ Return either a `result` or a `question`, never both. crew refuses either one wh
 - `needs_review`: whether the resolution needs a review, as step 3 has it. crew takes your word for it. When it's true, crew has every acceptance criterion's check run again, and once they all hold, an automated review reads the branch's changes, even when the task has none left. When it's false, the task goes on with no review of the resolution, unless the branch changed while you judged it.
 - `why`: why it does or doesn't need one: name the lines that decide it.
 
-`question`, in place of a result, when you can't judge the resolution at all because what's below isn't one: it's cut off, or has no diff and names no conflict. Say what's wrong with it. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you judge the resolution again. Don't return one because you can't tell whether it needs a review: that's a result, with `needs_review` true.
+`question`, in place of a result, when what's below isn't a resolution (step 2). Say what's wrong with it. Leave it out when you return a result. crew records the question and stops the task until it's answered, then gives you the answer, and you judge the resolution again. Don't return one because you can't tell whether it needs a review: that's a result, with `needs_review` true.
 
 # The resolution
 
