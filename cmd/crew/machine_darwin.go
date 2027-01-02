@@ -24,3 +24,6 @@ const installTools = "with Homebrew: brew install git gh"
 
 // ioctlGetTermios is the ioctl that reads a terminal's settings, for isTerminal.
 const ioctlGetTermios = syscall.TIOCGETA
+
+// endWithParent does nothing: macOS has no signal for a process whose parent has gone.
+func endWithParent(*syscall.SysProcAttr) {}
