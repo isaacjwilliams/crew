@@ -378,8 +378,8 @@ type scannedCall struct {
 // second it ended in. The next call may begin in that second too. What's sent
 // then is taken as the ended call's: its last message, which returns its result.
 func (s *costScan) callAt(session string, at time.Time) *scannedCall {
-	var latest *scannedCall // the last call begun by then
-	for _, call := range s.calls[session] { // oldest first
+	var latest *scannedCall // the last call begun by then, as they're oldest first
+	for _, call := range s.calls[session] {
 		if at.Before(call.began) {
 			break
 		}
