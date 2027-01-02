@@ -92,6 +92,7 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			writeTo("HEAD", "junk\n")
 		}},
 		{"a HEAD it can read again", func() { writeTo("HEAD", "ref: refs/heads/main\n") }},
+		{"a HEAD on a branch git allows no such name", func() { writeTo("HEAD", "ref: refs/heads/a..b\n") }},
 		{"a HEAD that's a link to a branch", func() {
 			writeTo("refs/heads/main", first+"\n") // out of packed-refs, for the link to lead there
 			if err := errors.Join(os.Remove(gitFile("HEAD")), os.Symlink("refs/heads/main", gitFile("HEAD"))); err != nil {

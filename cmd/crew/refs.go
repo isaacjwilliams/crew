@@ -130,8 +130,9 @@ func (f refFiles) checkedOut() (string, error) {
 		_, err := asCommit(f.head)
 		return "", err
 	}
-	// A branch that stands for another isn't the one git names.
-	if _, err := f.commitAt(ref); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// With no commit of its own, the branch may stand for another, which git would name,
+	// or have a name git doesn't allow.
+	if _, err := f.commitAt(ref); err != nil {
 		return "", err
 	}
 	return strings.TrimPrefix(ref, "refs/heads/"), nil
