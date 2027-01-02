@@ -131,8 +131,9 @@ func foldersLeft(t Task) ([]string, error) {
 // stopProcessesUsing kills the processes that t's calls left running (processesUsing), and
 // what those start meanwhile. It says why when one may still run. A call's own group ends
 // with it, but what a driver that was killed had started may still run. They get no TERM
-// first: all they work on goes next, and one could handle it by changing its directory and
-// running on where crew no longer finds it.
+// first: one could handle it by changing its directory and running on where crew no longer
+// finds it. So one that works elsewhere, a server in the worktree say, can't shut down
+// tidily.
 func stopProcessesUsing(t Task, dirs []string) (why string) {
 	running := func() ([]int, error) {
 		pids, err := processesUsing(t, dirs)
