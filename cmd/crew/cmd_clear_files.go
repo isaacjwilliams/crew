@@ -128,9 +128,11 @@ func foldersLeft(t Task) ([]string, error) {
 	return left, nil
 }
 
-// stopProcessesUsing ends the processes that t's calls left running (processesUsing), and
+// stopProcessesUsing kills the processes that t's calls left running (processesUsing), and
 // what those start meanwhile. It says why when one may still run. A call's own group ends
-// with it, but what a driver that was killed had started may still run.
+// with it, but what a driver that was killed had started may still run. They get no TERM
+// first: all they work on goes next, and one could handle it by changing its directory and
+// running on where crew no longer finds it.
 func stopProcessesUsing(t Task, dirs []string) (why string) {
 	running := func() ([]int, error) {
 		pids, err := processesUsing(t, dirs)
@@ -142,14 +144,14 @@ func stopProcessesUsing(t Task, dirs []string) (why string) {
 	}
 	left, err := running()
 	if err == nil && len(left) > 0 {
-		fmt.Printf("stopping %d process(es) that %s left running\n", len(left), t.ID())
-		left, err = proc.End(running, termGrace)
+		fmt.Printf("killing %d process(es) that %s left running\n", len(left), t.ID())
+		left, err = proc.KillAll(running)
 	}
 	if err != nil {
 		return fmt.Sprintf("crew can't list the processes that use them: %v", err)
 	}
 	if len(left) > 0 {
-		return fmt.Sprintf("crew can't end %d process(es) that use them: %v", len(left), left)
+		return fmt.Sprintf("crew can't kill %d process(es) that use them: %v", len(left), left)
 	}
 	return ""
 }

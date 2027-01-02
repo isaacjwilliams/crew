@@ -49,18 +49,13 @@ func (g Group) Running() ([]int, error) {
 // End sends TERM to the group's processes, then KILL to those still running
 // after grace, and returns those still running after that: almost always none.
 func (g Group) End(grace time.Duration) ([]int, error) {
-	return End(g.members(), grace)
+	return thisMachine.end(g.members(), grace)
 }
 
-// End sends TERM to the processes running lists, then KILL to those still
+// end sends TERM to the processes running lists, then KILL to those still
 // running after grace (killAll), and returns those still running after that.
 // running is asked afresh each time, so a process started after the TERM gets
-// the KILL. When running fails, End returns its error.
-func End(running func() ([]int, error), grace time.Duration) ([]int, error) {
-	return thisMachine.end(running, grace)
-}
-
-// end is End on m.
+// the KILL. When running fails, end returns its error.
 func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int, error) {
 	left, err := running()
 	if err != nil || len(left) == 0 {
@@ -73,6 +68,18 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 		return left, err
 	}
 	return m.killAll(running, left)
+}
+
+// KillAll sends KILL to the processes running lists, without a TERM first, and returns
+// those still running after that (killAll). No process can handle a KILL, so none can
+// slip out of what running lists by changing its directory, say. When running fails,
+// KillAll returns its error.
+func KillAll(running func() ([]int, error)) ([]int, error) {
+	left, err := running()
+	if err != nil || len(left) == 0 {
+		return left, err
+	}
+	return thisMachine.killAll(running, left)
 }
 
 // killAll waits at least killWait for what it sends KILL to go, and looks at

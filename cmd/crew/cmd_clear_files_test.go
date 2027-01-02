@@ -7,9 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -216,33 +214,23 @@ func (f testCrew) mustClear(t *testing.T, task Task) {
 	}
 }
 
-// A process may start another when it's told to stop. That one ends too, before the folder
-// it works in goes.
-func TestClearFilesEndsWhatAProcessStartsWhenToldToStop(t *testing.T) {
-	shortGrace(t)
+// A process that works in the folder could leave it when told to stop, and run on with its
+// files open. So it gets no chance to.
+func TestClearFilesEndsAProcessThatWouldLeaveTheFolderWhenToldToStop(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
 	left := leavesFiles(t, task)
-	files := t.TempDir()
-	ready, started := filepath.Join(files, "ready"), filepath.Join(files, "started")
-	startIn(t, left.temp, `trap '`+sleepPath+` 60 & echo $! >"`+started+`"; exit' TERM
+	ready := filepath.Join(t.TempDir(), "ready")
+	left.running = map[string]<-chan struct{}{
+		"that leaves the folder on TERM": startIn(t, left.temp, `trap 'cd /' TERM
 : >"`+ready+`"
-while :; do `+sleepPath+` 0.05; done`)
+while :; do `+sleepPath+` 0.05; done`),
+	}
 	waitUntil(t, "the process is ready", func() bool { return isFile(ready) })
 	f.abandonForGood(t, task)
 
 	f.mustClear(t, task)
 
-	out, err := os.ReadFile(started)
-	if err != nil {
-		t.Fatalf("the process started nothing when told to stop: %v", err)
-	}
-	child, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	killAtCleanup(t, child)
-	waitUntil(t, "the process it started has ended", func() bool { return syscall.Kill(child, 0) != nil })
 	left.wantGone(t)
 }
 
@@ -292,11 +280,10 @@ func TestClearFilesKeepsTheFoldersWhileAProcessMayStillUseThem(t *testing.T) {
 	t.Cleanup(func() { gone.Wait() })
 	pid := gone.Process.Pid
 	for want, listing := range map[string]func(string) ([]int, error){
-		"crew can't list the processes that use them: no listing":            func(string) ([]int, error) { return nil, errors.New("no listing") },
-		fmt.Sprintf("crew can't end 1 process(es) that use them: [%d]", pid): func(string) ([]int, error) { return []int{pid}, nil },
+		"crew can't list the processes that use them: no listing":             func(string) ([]int, error) { return nil, errors.New("no listing") },
+		fmt.Sprintf("crew can't kill 1 process(es) that use them: [%d]", pid): func(string) ([]int, error) { return []int{pid}, nil },
 	} {
 		t.Run(want, func(t *testing.T) {
-			shortGrace(t)
 			evidenceIn(t)
 			f, task := atStep(worker.Observing{})(t)
 			left := leavesFiles(t, task)
