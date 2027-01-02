@@ -107,7 +107,7 @@ Once the new machine runs the crew, delete the temporary files of unfinished tas
 chmod -R u+rwX ~/.cache/crew; rm -rf ~/.cache/crew
 ```
 
-If your home directory's path there is long, they're in the `/var/tmp/crew-<number>-<hash>` folders instead.
+If your home directory's path there is long, they're in the `/var/tmp/crew-<number>-<hash>` folders instead: run the same two commands on each of those.
 
 ## Uninstalling
 
@@ -128,4 +128,4 @@ rm ~/.config/systemd/user/crew-{gardener,tick}.{service,timer}
 rm ~/Library/LaunchAgents/crew-{tick,gardener}.plist      # on a Mac, instead
 ```
 
-If your home directory's path is long, delete the `/var/tmp/crew-<number>-<hash>` folders too. Then remove `env.CREW_HOME` from `~/.claude/settings.json`. `~/crew` and `~/agent-work` hold your history and any unmerged work, so remove them deliberately. Your private GitHub repo keeps the ledger until you delete it.
+If your home directory's path is long, the temporary files are in `/var/tmp/crew-<number>-<hash>` folders instead: run the same `chmod` and `rm` on each of those. Then remove `env.CREW_HOME` from `~/.claude/settings.json`. `~/crew` and `~/agent-work` hold your history and any unmerged work, so remove them deliberately. Your private GitHub repo keeps the ledger until you delete it.
