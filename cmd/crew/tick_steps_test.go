@@ -92,11 +92,11 @@ func TestTickSaysWhatEachStepDid(t *testing.T) {
 			fails:   "couldn't sync p: git fetch failed",
 			commits: "sync p",
 		},
-		"mcp sync can't read a project's mcp.json": {
+		"mcp sync refuses a project's mcp.json": {
 			given: func(t *testing.T, h *roundsHistory) {
-				writeFile(t, h.Crew, "{", "projects", "p", "mcp.json")
+				writeFile(t, h.Crew, "{}", "projects", "p", "mcp.json")
 			},
-			stderr:  "crew: HOME/projects/p/mcp.json isn't valid JSON: unexpected end of JSON input\n",
+			stderr:  `crew: HOME/projects/p/mcp.json must be a JSON object with an "mcpServers" object` + "\n",
 			commits: "sync p",
 		},
 		"feedback has nothing new": {
