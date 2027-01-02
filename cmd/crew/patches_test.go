@@ -1,10 +1,7 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -69,16 +66,11 @@ func TestOwnPatchesPastABaseTheCloneLacks(t *testing.T) {
 	start := g.commit("The parent's", "parent.go", "package a\n")
 	own := g.commit("Own", "a.go", "package a\n")
 	tree := g.git("rev-parse", "HEAD^{tree}")
-	damaged := g.git("commit-tree", "-m", "damaged", tree)
-	object := filepath.Join(g.repo, ".git", "objects", damaged[:2], damaged[2:])
-	if err := errors.Join(os.Remove(object), os.WriteFile(object, []byte("junk"), 0o644)); err != nil {
-		t.Fatal(err)
-	}
 	for name, earlier := range map[string]string{
 		"nothing else":             "",
-		"a commit the clone lacks": strings.Repeat("1", 40),
+		"a commit the clone lacks": strings.Repeat("2", 40),
 		"something else's SHA":     tree,
-		"a damaged commit":         damaged,
+		"a damaged commit":         corruptCommit(g),
 	} {
 		for _, bases := range [][]string{
 			{"base: main", "base_sha: " + start, "earlier_base_shas: " + earlier},

@@ -129,25 +129,21 @@ func (idx Branches) restackReason(t Task, repo string) string {
 	if !ok {
 		return ""
 	}
-	var reason string
-	branch := "refs/heads/" + t.Branch()
-	switch p.Status() {
-	case Merged:
-		reason = p.ID() + " merged"
-	case Abandoned:
-		reason = p.ID() + " abandoned"
-	default:
-		tip, err := commitOf(repo, "refs/remotes/origin/"+p.Branch())
-		// isAncestor is also false for a commit the clone lacks, which nothing can be rebased onto.
-		if err != nil || isAncestor(repo, tip, branch) || !hasCommit(repo, tip) {
-			return ""
-		}
-		reason = p.ID() + " moved"
-	}
 	if !hasBranch(repo, t.Branch()) {
 		return ""
 	}
-	return reason
+	switch p.Status() {
+	case Merged:
+		return p.ID() + " merged"
+	case Abandoned:
+		return p.ID() + " abandoned"
+	}
+	tip, err := commitOf(repo, "refs/remotes/origin/"+p.Branch())
+	// isAncestor is also false for a commit the clone lacks, which nothing can be rebased onto.
+	if err != nil || isAncestor(repo, tip, "refs/heads/"+t.Branch()) || !hasCommit(repo, tip) {
+		return ""
+	}
+	return p.ID() + " moved"
 }
 
 // raiseRisk makes a task high risk when its own work (ownWork) changes a file

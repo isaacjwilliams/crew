@@ -68,12 +68,12 @@ func refFilesOf(checkout string) (refFiles, error) {
 	}
 	gitDir := filepath.Join(checkout, ".git")
 	if link, err := textOf(gitDir); err == nil { // a worktree's .git is a file that names its folder
-		gitDir = from(checkout, strings.TrimPrefix(link, "gitdir: "))
+		gitDir = pathFrom(checkout, strings.TrimPrefix(link, "gitdir: "))
 	}
 	common := gitDir
 	switch link, err := textOf(filepath.Join(gitDir, "commondir")); {
 	case err == nil:
-		common = from(gitDir, link)
+		common = pathFrom(gitDir, link)
 	case !errors.Is(err, fs.ErrNotExist):
 		return refFiles{}, err
 	}
@@ -158,8 +158,8 @@ func textOf(name string) (string, error) {
 	return strings.TrimSuffix(string(text), "\n"), err
 }
 
-// from is where name leads from dir, as in a path that one of git's files gives.
-func from(dir, name string) string {
+// pathFrom is where name leads from dir, as in a path that one of git's files gives.
+func pathFrom(dir, name string) string {
 	if filepath.IsAbs(name) {
 		return name
 	}
