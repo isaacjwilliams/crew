@@ -63,8 +63,8 @@ func commitOf(repo, ref string) (string, error) {
 // refFilesOf finds the files of the repo at checkout, and fails when git may not read
 // that repo there.
 func refFilesOf(checkout string) (refFiles, error) {
-	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_COMMON_DIR") != "" {
-		return refFiles{}, errors.New("git reads the repo its environment names")
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_COMMON_DIR") != "" || os.Getenv("GIT_REFERENCE_BACKEND") != "" {
+		return refFiles{}, errors.New("git reads the repo or the refs its environment names")
 	}
 	gitDir := filepath.Join(checkout, ".git")
 	if link, err := textOf(gitDir); err == nil { // a worktree's .git is a file that names its folder
@@ -91,6 +91,10 @@ func refFilesOf(checkout string) (refFiles, error) {
 			return refFiles{}, err
 		}
 		files.config += text + "\n"
+	}
+	// git sets this for a clone that keeps its refs in a reftable, or in another folder.
+	if strings.Contains(strings.ToLower(files.config), "refstorage") {
+		return refFiles{}, errors.New("the clone keeps its refs another way")
 	}
 	return files, nil
 }

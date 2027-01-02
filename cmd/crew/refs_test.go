@@ -53,6 +53,7 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	elsewhere, more := filepath.Join(at, "elsewhere"), "" // for the clone that keeps its refs in another folder
 	for _, c := range []struct {
 		change string
 		make   func()
@@ -122,6 +123,22 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			wt.commit("another's")
 		}},
 		{"a commit there", func() { wt.commit("more") }},
+		// git's files for the refs stay where they were, as they were.
+		{"a clone that keeps its refs in another folder", func() {
+			removeClone()
+			makeClone("files")
+			more = clone.commit("more")
+			if err := os.CopyFS(elsewhere, os.DirFS(gitFile(""))); err != nil {
+				t.Fatal(err)
+			}
+			clone.git("config", "core.repositoryFormatVersion", "1")
+			clone.git("config", "extensions.refStorage", "files://"+elsewhere)
+		}},
+		{"the branch moved in that folder", func() {
+			if err := os.WriteFile(filepath.Join(elsewhere, filepath.FromSlash(ours)), []byte(more+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		c.make()
 		for _, repo := range []string{clone.repo, wt.repo} {
