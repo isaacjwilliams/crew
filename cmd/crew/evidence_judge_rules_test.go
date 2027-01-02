@@ -287,8 +287,8 @@ func (jc judgeCase) change() workChange {
 }
 
 // ask puts the case to the judge, whatever it answers.
-func (jc judgeCase) ask(c *Crew) error {
-	_, _, err := c.judgeEvidence(context.Background(), "", jc.criterion, jc.evidence, jc.change())
+func (jc judgeCase) ask(c *Crew, temp string) error {
+	_, _, err := c.judgeEvidence(context.Background(), temp, jc.criterion, jc.evidence, jc.change())
 	return err
 }
 
@@ -297,8 +297,8 @@ func (jc judgeCase) ask(c *Crew) error {
 func (jc judgeCase) judge(t *testing.T, dir string, remake bool) error {
 	var keep bool
 	var reason string
-	err := askRecorded(t, dir, func(c *Crew) (err error) {
-		keep, reason, err = c.judgeEvidence(context.Background(), "", jc.criterion, jc.evidence, jc.change())
+	err := askRecorded(t, dir, func(c *Crew, temp string) (err error) {
+		keep, reason, err = c.judgeEvidence(context.Background(), temp, jc.criterion, jc.evidence, jc.change())
 		return err
 	}, remake)
 	if err != nil {
