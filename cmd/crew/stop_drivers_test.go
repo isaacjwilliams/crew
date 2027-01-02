@@ -28,6 +28,7 @@ func (f testCrew) whileItRuns(t *testing.T, a *watchedAgent, command func(*Crew)
 			if err == nil {
 				wantNoneRunning(t, a)
 			}
+			beside.unlock() // as a process's exit would: crew host down ends holding the ledger lock
 			done <- err
 		}()
 	}

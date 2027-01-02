@@ -1,0 +1,29 @@
+{
+  "session": "bb9c2143-cb1e-4b28-8bb4-ae060e24c23e",
+  "scratch": "/tmp/crew-record-386185051",
+  "args": [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--replay-user-messages",
+    "--forward-subagent-text",
+    "--json-schema",
+    "{\"properties\":{\"reason\":{\"type\":\"string\"},\"decision\":{\"type\":\"string\",\"enum\":[\"SKIP\",\"RERUN\"]}},\"additionalProperties\":false,\"type\":\"object\",\"required\":[\"reason\",\"decision\"]}",
+    "--session-id",
+    "bb9c2143-cb1e-4b28-8bb4-ae060e24c23e",
+    "--model",
+    "sonnet",
+    "--tools",
+    "",
+    "--disallowedTools",
+    "mcp__*",
+    "--strict-mcp-config",
+    "--safe-mode",
+    "--no-session-persistence"
+  ],
+  "exit": 0
+}
