@@ -930,7 +930,11 @@ func (r costReport) share(dollars float64) string {
 	if r.total == 0 {
 		return "-"
 	}
-	percent := 100 * dollars / r.total
+	return formatPercent(100 * dollars / r.total)
+}
+
+// formatPercent is a percentage as a person needs it: "42%", or "4.3%" under 10.
+func formatPercent(percent float64) string {
 	if percent < 10 {
 		return decimal(percent) + "%"
 	}

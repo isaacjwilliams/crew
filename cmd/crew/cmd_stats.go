@@ -23,27 +23,34 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   310,
-		usage:   `crew stats [--since YYYY-MM-DD] [--all|--project P]`,
+		usage:   `crew stats [--since YYYY-MM-DD] [--compare YYYY-MM-DD] [--all|--project P]`,
 		text: `For each task merged since the date (default 30
 days ago): your review rounds and comments, how
 long its PR and questions waited on you, how its
 automated reviews went, and its later fixes and
 reverts. Then the tasks by risk tier, and each
 fix and revert since the date, traced to the
-task that caused it. Reads the ledger, and
-fetches the project's clone to read its reverts`,
+task that caused it. --compare adds each step of
+those tasks, for those merged before that date
+beside those merged from then on: its cost, by
+model, and what the judging steps found. Reads the
+ledger, and fetches the project's clone to read its
+reverts`,
 	})
 }
 
-// crew stats [--since YYYY-MM-DD] [--all|--project P]: a row for each task
-// merged since the date, 30 days ago by default, then totals and the median
-// waits, the same tasks by risk tier, and the fixes merged and reverts made
-// since the date, each traced to the task that caused it. It only reads, so it
+// crew stats [--since YYYY-MM-DD] [--compare YYYY-MM-DD] [--all|--project P]: a
+// row for each task merged since the date, 30 days ago by default, then totals
+// and the median waits, the same tasks by risk tier, and the fixes merged and
+// reverts made since the date, each traced to the task that caused it. With
+// --compare, then what each step cost and found in those tasks merged before
+// that date, beside those merged from then on (compareSteps). It only reads, so it
 // needs no lock and runs on any machine; without the project's clone it says
 // it didn't check for reverts.
 func cmdStats(c *Crew, args []string) error {
 	y, m, d := time.Now().Date()
 	since := time.Date(y, m, d-30, 0, 0, 0, 0, time.Local)
+	var compare time.Time // zero without --compare
 	all, proj := false, ""
 	for len(args) > 0 {
 		switch {
@@ -51,16 +58,25 @@ func cmdStats(c *Crew, args []string) error {
 			all = true
 		case args[0] == "--project" && len(args) > 1:
 			proj, args = args[1], args[1:]
-		case args[0] == "--since" && len(args) > 1:
-			var err error
-			if since, err = time.ParseInLocation("2006-01-02", args[1], time.Local); err != nil {
-				return fail("--since takes a date, YYYY-MM-DD, not '%s'", args[1])
+		case (args[0] == "--since" || args[0] == "--compare") && len(args) > 1:
+			day, err := time.ParseInLocation("2006-01-02", args[1], time.Local)
+			if err != nil {
+				return fail("%s takes a date, YYYY-MM-DD, not '%s'", args[0], args[1])
+			}
+			if args[0] == "--since" {
+				since = day
+			} else {
+				compare = day
 			}
 			args = args[1:]
 		default:
-			return usage("crew stats [--since YYYY-MM-DD] [--all|--project P]")
+			return usage("crew stats [--since YYYY-MM-DD] [--compare YYYY-MM-DD] [--all|--project P]")
 		}
 		args = args[1:]
+	}
+	if !compare.IsZero() && !compare.After(since) {
+		return fail("--compare %s must be after --since %s (default: 30 days ago): pass an earlier --since",
+			compare.Format("2006-01-02"), since.Format("2006-01-02"))
 	}
 	scope, err := c.scope(proj, all)
 	if err != nil {
@@ -94,6 +110,13 @@ func cmdStats(c *Crew, args []string) error {
 			fmt.Println()
 		}
 		printStats(name, since, stats, h)
+		if !compare.IsZero() && len(stats) > 0 {
+			steps, err := compareSteps(stats, compare)
+			if err != nil {
+				return err
+			}
+			steps.print(os.Stdout)
+		}
 	}
 	return nil
 }
@@ -192,22 +215,47 @@ func statsOf(t Task, h history) (taskStats, error) {
 		if s.cleanAfter == 0 && r.Clean() {
 			s.cleanAfter = i + 1
 		}
-		for _, f := range r.Findings {
-			if f.StillOpen() {
-				continue // counted in the review that first left it for the user
-			}
-			if f.Outcome.Kind == OutcomeFixed {
-				s.fixed++
-			}
-			if f.Outcome.leftForUser() {
-				s.leftForUser++
-			}
-			if f.SetAside() {
-				s.setAside++
-			}
+	}
+	s.fixed = reviewCounts(reviews).taken
+	for _, f := range countedFindings(reviews) {
+		if f.Outcome.leftForUser() {
+			s.leftForUser++
+		}
+		if f.SetAside() {
+			s.setAside++
 		}
 	}
 	return s, nil
+}
+
+// countedFindings are the reviews' findings that crew stats counts: each in the
+// review that raised it, and not again in a later one that finds it still open.
+func countedFindings(reviews []AutomatedReview) []Finding {
+	var counted []Finding
+	for _, r := range reviews {
+		for _, f := range r.Findings {
+			if !f.StillOpen() {
+				counted = append(counted, f)
+			}
+		}
+	}
+	return counted
+}
+
+// reviewCounts are how many findings the reviews raised, how many of those were
+// fixed, and how many Codex raised.
+func reviewCounts(reviews []AutomatedReview) (found findingCounts) {
+	byCodex := func(f Finding) bool { return f.Reviewer == reviewerCodex }
+	for _, f := range countedFindings(reviews) {
+		found.raised++
+		if f.Outcome.Kind == OutcomeFixed {
+			found.taken++
+		}
+		if slices.ContainsFunc(f.ofDefect(), byCodex) {
+			found.byCodex++
+		}
+	}
+	return found
 }
 
 // An event in a task's history, as crew stats measures its waits: a change of

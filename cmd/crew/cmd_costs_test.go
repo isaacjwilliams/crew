@@ -303,7 +303,14 @@ type machineCall struct {
 	runs    bool               // it has no end on record yet
 	// moved is whether the task moved to another machine while the call ran. That
 	// one ended the call, and knows only when it began.
-	moved bool
+	moved  bool
+	result any // what it returned, or nil for a result no report reads
+}
+
+// returning is the call, having returned that result.
+func (c machineCall) returning(result any) machineCall {
+	c.result = result
+	return c
 }
 
 func called(began string, step worker.Step, session string, dollars map[string]float64) machineCall {
@@ -324,7 +331,11 @@ func ran(t *testing.T, task Task, calls ...machineCall) {
 		for model, dollars := range c.dollars {
 			usage.Models[model] = agent.Spend{Output: int(dollars * 50_000), Dollars: dollars}
 		}
-		ended := CallEnded{Call: called.ID, Outcome: callReturned, Usage: usage, Exited: true, Result: json.RawMessage("{}")}
+		result, err := json.Marshal(map[string]any{"result": c.result})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended := CallEnded{Call: called.ID, Outcome: callReturned, Usage: usage, Exited: true, Result: result}
 		if c.stopped {
 			ended.Outcome, ended.Exited, ended.Result = callCutShort, false, nil
 		}
