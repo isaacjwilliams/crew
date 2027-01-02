@@ -403,6 +403,7 @@ func killAll(pids []int) {
 // in crew's environment, as under cron.
 func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
 		t.Setenv(name, "")
 		os.Unsetenv(name)
@@ -454,6 +455,7 @@ func TestACallInAGroupPastItsLimitIsStoppedWithAllItStarted(t *testing.T) {
 // moment: the group lists nothing, and the call runs on.
 func TestACallStoppedBeforeItIsInItsGroupStopsAllTheSame(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	g := testGroup(t, "not-yet")
 	c, err := tools{}.startInGroup(exec.Command(sleepPath, "600"), g, limit{after: time.Second})
 	if err != nil {
@@ -480,6 +482,7 @@ func TestACallStoppedBeforeItIsInItsGroupStopsAllTheSame(t *testing.T) {
 // grace and no more.
 func TestACallInAGroupHasOneGraceForAllItStarted(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	g := testGroup(t, "grace")
 	cmd, pidsFile := claudeInGroup(t, g, "-p")
 	cmd.Env = append(cmd.Env, "CREW_TEST_IGNORE_TERM=1")
@@ -508,6 +511,7 @@ func TestACallInAGroupHasOneGraceForAllItStarted(t *testing.T) {
 // here until its input closes, three seconds on.
 func TestACallInAGroupWithNoLimitRunsUntilItEnds(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	g := testGroup(t, "no-limit")
 	cmd, pidsFile := claudeInGroup(t, g, "-p")
 	input, err := cmd.StdinPipe()
@@ -535,6 +539,7 @@ func TestACallInAGroupWithNoLimitRunsUntilItEnds(t *testing.T) {
 // what it writes reaches its starter as it goes, not once it exits.
 func TestACallInAGroupTakesInputAndGivesOutputAsItRuns(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	g := testGroup(t, "input")
 	cmd, pidsFile := claudeInGroup(t, g, "-p")
 	input, err := cmd.StdinPipe()
@@ -580,6 +585,7 @@ func TestACallInAGroupTakesInputAndGivesOutputAsItRuns(t *testing.T) {
 // calls in flight on both ways out, and a call in a group isn't one.
 func TestACallInAGroupOutlivesTheCrewThatStartedIt(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	for _, ending := range []string{"exit", "SIGTERM"} {
 		t.Run("on "+ending, func(t *testing.T) {
 			g := testGroup(t, "outlives-"+ending)
@@ -872,6 +878,7 @@ func TestEndEndsTheCallsInFlight(t *testing.T) {
 func TestEndEndsACallInAGroupThatEndsWithCrew(t *testing.T) {
 	requireGroups(t)
 	ours := calls
+	allOnPath(t)
 	calls = newInFlight()
 	t.Cleanup(func() { calls = ours })
 	g := testGroup(t, "ends-with-crew")

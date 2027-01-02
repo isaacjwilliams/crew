@@ -40,6 +40,7 @@ func TestLiveChecksRunAtOnce(t *testing.T) {
 // time limit, and nothing is left of any: no process, no scratch directory.
 func TestLiveChecksFinishWhenOneFailsAndOneHangs(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	f := newTestCrew(t, "git")
 	files := func() string { return gitOut(t, f.Home, "status", "--porcelain", "--ignored") }
 	before := files()

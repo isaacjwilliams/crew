@@ -124,6 +124,7 @@ func TestStoppingTheSummarizerEndsItsCalls(t *testing.T) {
 // nothing deferred run.
 func TestTheLiveViewEndedMidSummaryLeavesNothingBehind(t *testing.T) {
 	requireGroups(t)
+	allOnPath(t)
 	for _, tc := range []struct {
 		name string
 		end  func(keys io.Writer, crew *os.Process)
