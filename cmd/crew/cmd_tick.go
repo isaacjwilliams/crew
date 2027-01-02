@@ -3,8 +3,9 @@ package main
 // crew tick is one pass over every project, or over one with --project, doing
 // what needs no decision: sync with GitHub, record new PR comments, red CI and
 // conflicts on PRs handed to the user, send evidence that its repo doesn't have yet,
-// start the drivers of tasks with something to do (driver_due.go), clean up the tasks
-// that delivered (merged, or a spike done), pass goal leads their input and close
+// clear the temporary files of finished tasks, start the drivers of tasks with something
+// to do (driver_due.go), clean up the tasks that delivered (merged, or a spike done),
+// pass goal leads their input and close
 // finished goals. Last, it dispatches the ready tasks of running goals, highest priority
 // first, and those outside a goal whose go-ahead is met.
 // The crew-tick service runs it every few minutes; the lead runs it too. It
@@ -39,9 +40,10 @@ func init() {
 		text: `Do what needs no decision, across all projects
 (or one): sync, record new PR comments (each PR's
 are read at least hourly), red CI and conflicts,
-send evidence its repo doesn't have yet, start the
-drivers of tasks with a step to take, clean up
-merged tasks and done spikes, send goal leads
+send evidence its repo doesn't have yet, clear
+finished tasks' temporary files, start the drivers
+of tasks with a step to take, clean up merged tasks
+and done spikes, send goal leads
 what's new, close finished goals, dispatch
 running goals' ready tasks and those whose
 go-ahead is met. crew host up runs it every 3
@@ -157,11 +159,15 @@ func (c *Crew) tickProjects(scope string, gitHubAnswers bool, news *tickNews) {
 		// drivers, which start on what was just recorded, and why a task's move to its base
 		// waits. A delivered task's driver waits for its cleanup (tickDelivered), unless there
 		// will be none.
+		//
+		// tickFiles runs before tickDriver: clear-files needs the driver's lock, which a
+		// driver that's just started would hold.
 		for _, t := range tasks {
 			if gitHubAnswers {
 				c.tickRecords(p, idx, t, news)
 			}
 			c.tickBaseWait(p, idx, t, news)
+			c.tickFiles(p, t, news)
 			if !t.Status().Delivered() || listErr != nil {
 				c.tickDriver(p, idx, t)
 			}
@@ -264,23 +270,49 @@ func watchTick() (stop func()) {
 }
 
 // tickCleanup cleans up a delivered task's worktree. When cleanup leaves it
-// (uncommitted changes, say), cleanup warns why on its last stderr line. That
-// line is held back for the leads, who hear it once, and cleanup is tried again
-// next tick.
+// (uncommitted changes, say), it's tried again next tick.
 func (c *Crew) tickCleanup(p *Project, t Task, news *tickNews) {
-	var errs strings.Builder
-	switch c.step(&errs, "cleanup", t.Path) {
-	case 0:
-		fmt.Fprint(os.Stderr, errs.String())
+	if c.stepOrHoldBack(p, news, "cleanup", t.Path) {
 		news.did(p.Name, "%s: %s; worktree cleaned up", t.ID(), t.Status())
-	case exitNotYet:
-		// The reason is held back, which prints it; what came before it is shown here.
-		rest, why := splitRefusal(errs.String())
-		fmt.Fprint(os.Stderr, rest)
-		news.heldBack(p.Name, "%s", why)
-	default:
-		fmt.Fprint(os.Stderr, errs.String())
 	}
+}
+
+// tickFiles clears the temporary files and saved evidence of a task that's finished,
+// whether or not its worktree stays. What clear-files leaves, it tries again next tick.
+func (c *Crew) tickFiles(p *Project, t Task, news *tickNews) {
+	if !t.Status().Finished() {
+		return
+	}
+	// When crew can't tell one of these, clear-files runs, and says why.
+	if dirs, err := foldersLeft(t); err == nil && len(dirs) == 0 {
+		return
+	}
+	// A driver ends soon after its task does, and makes an abandoned one's last move first.
+	// So neither wait is news: a later tick clears them.
+	if runs, _ := c.driverRuns(t); runs {
+		return
+	}
+	if why, _ := mayNeedFiles(t); why != "" {
+		return
+	}
+	c.stepOrHoldBack(p, news, "clear-files", t.Path)
+}
+
+// stepOrHoldBack runs a crew command that leaves what it can't do yet with exitNotYet, and
+// warns why on its last stderr line. That line is held back for the leads, who hear it
+// once. done is whether the command did all it was to do.
+func (c *Crew) stepOrHoldBack(p *Project, news *tickNews, args ...string) (done bool) {
+	var errs strings.Builder
+	code := c.step(&errs, args...)
+	said := errs.String()
+	if code == exitNotYet {
+		// The reason is held back, which prints it; what came before it is shown here.
+		rest, why := splitRefusal(said)
+		news.heldBack(p.Name, "%s", why)
+		said = rest
+	}
+	fmt.Fprint(os.Stderr, said)
+	return code == 0
 }
 
 // splitRefusal splits what a step wrote to stderr into everything before its

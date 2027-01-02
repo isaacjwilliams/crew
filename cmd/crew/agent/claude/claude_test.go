@@ -36,6 +36,29 @@ func TestEnvWaitsForBackgroundWorkWithoutLimitWhenTheSpecHasNoWait(t *testing.T)
 	}
 }
 
+// Both the commands a call runs and Claude Code itself keep their temporary files in
+// the spec's directory, over any that crew's own environment names, and Claude Code's
+// file tools may use it.
+func TestACallKeepsItsTemporaryFilesInTheSpecsDirectory(t *testing.T) {
+	spec := agent.Spec{Session: "s", Dirs: []string{"/crew"}, Temp: "/disk/518"}
+	cmd := exec.Command("claude")
+	cmd.Env = env([]string{"TMPDIR=/tmp", "CLAUDE_CODE_TMPDIR=/mine"}, spec)
+	for _, name := range []string{"TMPDIR", "CLAUDE_CODE_TMPDIR"} {
+		var got []string
+		for _, e := range cmd.Environ() {
+			if value, ok := strings.CutPrefix(e, name+"="); ok {
+				got = append(got, value)
+			}
+		}
+		if !slices.Equal(got, []string{spec.Temp}) {
+			t.Errorf("the call has %s %q, want %q", name, got, spec.Temp)
+		}
+	}
+	if args := New(Config{}).args(spec, Options{}); !containsRun(args, []string{"--add-dir", "/crew", spec.Temp}) {
+		t.Errorf("the call runs with %q, want its temp directory among those it may use", args)
+	}
+}
+
 func TestANewSessionTakesItsIDAndAResumeNamesIt(t *testing.T) {
 	for _, tc := range []struct {
 		resume bool

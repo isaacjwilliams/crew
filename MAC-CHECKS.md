@@ -291,6 +291,23 @@ git -C ~/crew status -sb
 
 The log says `crew sessions stopped` and ends `stood down: home reset to origin, services disabled`, `.crew-lease-lost` doesn't exist, both `print` commands fail, and the home is level with origin with nothing modified.
 
+## Where a call keeps its temporary files
+
+crew gives each call of a task `~/.cache/crew/<number>-<hash>` for its temporary files, in `TMPDIR` and `CLAUDE_CODE_TMPDIR`. It assumes that on a Mac too, Claude Code goes by the second and `mktemp` by the first. (When the home directory's path is longer than about 30 characters, the folder is `/var/tmp/crew-<number>-<hash>`: look there instead.) While a worker runs, with its task's number for `<number>`:
+
+```sh
+ls -d ~/.cache/crew/<number>-*/*
+ls -d /tmp/claude-$(id -u)/*<number>*
+```
+
+It passes when the first lists a `claude-<uid>` folder, and the second nothing for a call that started after you upgraded. Once the task has merged and `crew tick` has run, its folder is gone.
+
+Then run this. It passes when the path starts with the home directory. If it starts with `/var/folders/`, a Mac's `mktemp` ignores `TMPDIR` unless it's given a path, and what steps are told in `cmd/crew/prompts/shared/temp-files.md` is wrong on a Mac:
+
+```sh
+mkdir -p ~/.cache/crew && TMPDIR=~/.cache/crew mktemp
+```
+
 ## What finding a call's processes rests on
 
 These check what crew rests on to find a call's processes on a Mac (`cmd/crew/proc/group_darwin.go`), and to listen for a driver's orders. They're L11, L16 and the socket path limit in [the worker state machine](plans/worker-state-machine.md): have your lead write what you find there when it deletes this entry.

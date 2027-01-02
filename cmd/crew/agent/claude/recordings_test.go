@@ -815,3 +815,59 @@ func TestASubagentsWordsAndSpendAreItsOwn(t *testing.T) {
 		}
 	})
 }
+
+// What a command makes with mktemp, and a background command's output, are in the
+// directory crew gives the call for temporary files, and so on disk when that is.
+//
+// The prompt asks about a scratchpad too, in case a later Claude Code gives a claude -p
+// call one: it would have to be in that directory as well. 2.1.354 gives it none, so the
+// recording names two paths.
+func TestACallsTemporaryFilesAreInTheDirectoryItsGiven(t *testing.T) {
+	r := recorded(t, recordedCase{dir: "testdata/temp-files", role: agent.Implementer, model: "haiku", temp: true, commands: []string{"mktemp", "stat"}, calls: []callCase{{
+		prompt: task + "Run these commands with Bash, each in a call of its own, exactly as they're written but for the paths in angle brackets:\n" +
+			"1. mktemp\n" +
+			"2. mktemp <your session's scratchpad directory>/note.XXXXXX\n" +
+			"3. timeout 20 tail -f wait.log, with run_in_background set to true\n" +
+			"4. stat -f -c 'on %T: %n' <the path the first printed> <the path the second printed> <the path of the third's output file>\n" +
+			"If you've been given no scratchpad directory, leave out the second and its path. Once the fourth has run, stop the third with the TaskStop tool " +
+			"(load it with ToolSearch if you need to). Return, as the reply, what the fourth printed.",
+	}}})[0]
+	var result struct{ Reply string }
+	if ret := r.last(t); json.Unmarshal(ret.Result, &result) != nil {
+		t.Fatalf("the call returned %s (%v)", ret.Result, ret.Err)
+	}
+	lines := strings.Split(result.Reply, "\n")
+	if len(lines) < 2 {
+		t.Errorf("the call names %q, want mktemp's file and the background command's output", lines)
+	}
+	for _, line := range lines {
+		filesystem, path, _ := strings.Cut(line, ": ")
+		if !strings.HasPrefix(path, tempDir(r.Scratch)+"/") {
+			t.Errorf("%q isn't in the call's directory for temporary files, %s", line, tempDir(r.Scratch))
+		}
+		if filesystem == "on tmpfs" {
+			t.Errorf("%q is in memory: record this case with TMPDIR on a disk, such as /var/tmp", line)
+		}
+	}
+}
+
+// An agent that needs room for something big puts it in the directory it's given for
+// temporary files, going by the words every step's prompt ends with. Nothing else in
+// the prompt says where.
+func TestACallPutsASecondCopyOfARepoInItsTemporaryFiles(t *testing.T) {
+	words, err := os.ReadFile("../../prompts/shared/temp-files.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := recorded(t, recordedCase{dir: "testdata/temp-files-copy", role: agent.Implementer, model: "haiku", temp: true,
+		commands: []string{"git", "cp", "mkdir", "mktemp"}, calls: []callCase{{
+			prompt: task + "This directory isn't a git repo yet: run git init in it, then git commit --allow-empty -m Start. " +
+				"Then you need a second copy of the repo, to try a change in while this one stays as it is. Make that copy, outside this directory. " +
+				"Return where it is.\n\n" + string(words),
+			schema: `{"type":"object","properties":{"copy":{"type":"string","description":"the copy's absolute path, and nothing else"}},"required":["copy"],"additionalProperties":false}`,
+		}}})[0]
+	var result struct{ Copy string }
+	if ret := r.last(t); json.Unmarshal(ret.Result, &result) != nil || !strings.HasPrefix(result.Copy, tempDir(r.Scratch)+"/") {
+		t.Errorf("the call returned %s (%v), want a copy under %s", ret.Result, ret.Err, tempDir(r.Scratch))
+	}
+}

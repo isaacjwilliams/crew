@@ -198,7 +198,13 @@ func (d driver) judgeOne(ctx context.Context, c dueCheck, now branchWork) (keep 
 	if err != nil {
 		return false, "", err
 	}
-	return d.judgeEvidence(ctx, e.Wording, e.Shows, change)
+	// The judge has no tools, so it writes nothing itself. But Claude Code may keep files of
+	// its own for the call, and those belong with the task's too.
+	temp, err := makeTempDir(d.task)
+	if err != nil {
+		return false, "", err
+	}
+	return d.judgeEvidence(ctx, temp, e.Wording, e.Shows, change)
 }
 
 // checksDueTold lists the checks a gathering call has to run, each with why.

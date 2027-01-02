@@ -107,6 +107,10 @@ type Spec struct {
 	// Dirs are the directories the call may use besides its group's Dir, where
 	// it works: crew's home, say.
 	Dirs []string
+	// Temp is the directory the call keeps its temporary files in, as does every
+	// command it runs, and may use besides Dirs: "" for the system's. It has to exist
+	// before the call starts.
+	Temp string
 	// BackgroundWait is how long the call waits, idle, for background work
 	// once a turn has ended: with none, it waits as long as the work takes,
 	// as a step's call does. A call that must end soon, such as the agent

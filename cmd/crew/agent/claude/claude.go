@@ -217,8 +217,12 @@ func (a *Agent) args(spec agent.Spec, options Options) []string {
 	if spec.Effort != "" {
 		args = append(args, "--effort", spec.Effort)
 	}
-	if len(spec.Dirs) > 0 {
-		args = append(append(args, "--add-dir"), spec.Dirs...) // variadic, so never just before a lone value
+	dirs := slices.Clone(spec.Dirs)
+	if spec.Temp != "" {
+		dirs = append(dirs, spec.Temp)
+	}
+	if len(dirs) > 0 {
+		args = append(append(args, "--add-dir"), dirs...) // variadic, so never just before a lone value
 	}
 	return append(args, options.flags()...)
 }
@@ -235,12 +239,23 @@ const maxCommandTimeout = 4 * time.Hour
 // work once a turn has ended, and the most time it may give one command. A
 // spec with no BackgroundWait still sets the wait, to 0, which Claude Code
 // takes as no limit: left unset, its default of 10 minutes would hold.
+//
+// A spec's Temp goes in two variables. Commands go by TMPDIR. Claude Code keeps its
+// own files, such as its background commands' output, in a claude-<uid> directory
+// under CLAUDE_CODE_TMPDIR, which goes by TMPDIR only on Linux when it's unset.
+//
+// Two other parts of crew rely on TMPDIR being exactly Temp. crew clear-files finds what a
+// finished task's calls left running by it (stopProcessesUsing). And crew guard, which
+// runs as a hook with the call's environment, lets the agent's edit tools write there.
 func env(base []string, spec agent.Spec) []string {
 	var env []string
 	for _, e := range base {
 		if !strings.HasPrefix(e, "CLAUDECODE=") {
 			env = append(env, e)
 		}
+	}
+	if spec.Temp != "" {
+		env = append(env, "TMPDIR="+spec.Temp, "CLAUDE_CODE_TMPDIR="+spec.Temp) // over base's: exec takes a name's last value
 	}
 	return append(env,
 		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="+milliseconds(spec.BackgroundWait),

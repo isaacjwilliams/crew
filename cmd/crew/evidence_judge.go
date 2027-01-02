@@ -63,8 +63,9 @@ func (w branchWork) changeSince(repo string, then branchWork) (workChange, error
 
 // judgeEvidence asks whether evidence, from before change, is still true of
 // criterion after it, so its check needn't run again. reason says why, in the
-// judge's words. An error means there's no judgement to go by.
-func (c *Crew) judgeEvidence(ctx context.Context, criterion, evidence string, change workChange) (keep bool, reason string, err error) {
+// judge's words. Its call keeps its temporary files in temp. An error means there's no
+// judgement to go by.
+func (c *Crew) judgeEvidence(ctx context.Context, temp, criterion, evidence string, change workChange) (keep bool, reason string, err error) {
 	if len(change.diff) > judgedDiffLimit {
 		return false, "", fmt.Errorf("the diff is %d bytes long, and the judge is given at most %d", len(change.diff), judgedDiffLimit)
 	}
@@ -72,7 +73,7 @@ func (c *Crew) judgeEvidence(ctx context.Context, criterion, evidence string, ch
 	if err != nil {
 		return false, "", err
 	}
-	answer, err := c.answer(ctx, question{role: agent.EvidenceJudge, schema: worker.JudgementSchema(), prompt: fillIn(string(prompt), map[string]string{
+	answer, err := c.answer(ctx, question{role: agent.EvidenceJudge, temp: temp, schema: worker.JudgementSchema(), prompt: fillIn(string(prompt), map[string]string{
 		"CRITERION": criterion, "EVIDENCE": evidence, "COMMITS": change.commits, "DIFF_IS": change.diffIs, "DIFF": change.diff,
 	})}, evidenceJudgeLimit)
 	if err != nil {

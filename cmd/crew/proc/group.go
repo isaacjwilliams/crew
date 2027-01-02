@@ -70,6 +70,14 @@ func (m machine) end(running func() ([]int, error), grace time.Duration) ([]int,
 	return m.killAll(running, left)
 }
 
+// KillAll sends KILL, with no TERM first, to left, the processes that running has just
+// listed, and to what they start meanwhile. It returns those still running after that
+// (killAll). No process can handle a KILL, so none can slip out of what running lists by
+// changing its directory, say. When running fails, KillAll returns its error.
+func KillAll(running func() ([]int, error), left []int) ([]int, error) {
+	return thisMachine.killAll(running, left)
+}
+
 // killAll waits at least killWait for what it sends KILL to go, and looks at
 // least killLooks times, however long a look takes: one look to find a process
 // the first KILL missed, one to find another that process started before its

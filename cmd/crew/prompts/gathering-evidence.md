@@ -39,7 +39,7 @@ Every other check is yours to run, however hard it is to reach. When you can't, 
 
 ## Screenshots and other files
 
-Screenshots, and other files a reviewer should open, never go on your branch. Save them in `/tmp/crew-evidence/{{PROJECT}}/{{TASK}}/`: `crew evidence` publishes nothing from anywhere else.
+Screenshots, and other files a reviewer should open, never go on your branch. Save them in `/tmp/crew-evidence/{{PROJECT}}/{{TASK}}/`: `crew evidence` publishes nothing from anywhere else. crew deletes that folder too once the task has ended, so what has to last is what you publish or describe.
 
 - When `crew config EVIDENCE_REPO` is set, publish them with `crew evidence {{TASK}} <file>...` and put each Markdown line it prints in the evidence it shows, as it is: an image's line shows it on the PR.
 - Otherwise, describe in the evidence what each one shows.

@@ -102,6 +102,7 @@ type codexCall struct {
 	out           string // what the files it leaves start with: <out>.md, its final message, and <out>.events.jsonl
 	schema        string // the file with the JSON Schema its final message is held to, or "" for none
 	model, effort string
+	temp          string // where it keeps temporary files, its Codex home among them: "" for the system's
 	// leavesNothing: what a run that exits by itself leaves in its process group ends
 	// too. It's for a caller that says the group has ended; crew codex says no such thing.
 	leavesNothing bool
@@ -133,7 +134,7 @@ type codexRun struct {
 // codexRun says why.
 func (t tools) runCodex(ctx context.Context, call codexCall) (codexRun, error) {
 	began := time.Now()
-	home, err := newReviewCodexHome()
+	home, err := newReviewCodexHome(call.temp)
 	if err != nil {
 		return codexRun{}, err
 	}
@@ -177,6 +178,10 @@ func (t tools) waitForCodex(ctx context.Context, call codexCall, home reviewCode
 	// Codex isn't part of the Claude Code session that runs crew: a claude that
 	// Codex ran would otherwise take itself for a nested session and refuse.
 	cmd.Env = home.environ("CLAUDECODE")
+	if call.temp != "" {
+		// crew clear-files finds what Codex left running by this value (stopProcessesUsing).
+		cmd.Env = append(cmd.Env, "TMPDIR="+call.temp) // over crew's own: exec takes a name's last value
+	}
 	l := codexLimit
 	l.leavesNothing = call.leavesNothing
 	proc, err := t.start(cmd, l)
@@ -288,7 +293,7 @@ func (n notifyingWriter) Write(p []byte) (int, error) {
 // It uses a review's home, not the user's, so it checks the sign-in as that home
 // sees it, through the link to auth.json.
 func (t tools) codexSignedIn() bool {
-	home, err := newReviewCodexHome()
+	home, err := newReviewCodexHome("")
 	if err != nil {
 		return false
 	}
@@ -313,7 +318,9 @@ type reviewCodexHome struct {
 	dir, real string
 }
 
-func newReviewCodexHome() (reviewCodexHome, error) {
+// newReviewCodexHome makes a reviewCodexHome in temp, or in the system's temp directory
+// when that's "".
+func newReviewCodexHome(temp string) (reviewCodexHome, error) {
 	real := os.Getenv("CODEX_HOME")
 	if real == "" {
 		user, err := os.UserHomeDir()
@@ -322,7 +329,7 @@ func newReviewCodexHome() (reviewCodexHome, error) {
 		}
 		real = filepath.Join(user, ".codex")
 	}
-	dir, err := os.MkdirTemp("", "crew-codex-home-")
+	dir, err := os.MkdirTemp(temp, "crew-codex-home-")
 	if err != nil {
 		return reviewCodexHome{}, err
 	}

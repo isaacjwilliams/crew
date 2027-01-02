@@ -174,6 +174,14 @@ func TestAFixLeadsToItsMoveWithoutItsCheck(t *testing.T) {
 	}
 }
 
+// failedChecksTold is what a fixing call's prompt says of the checks that failed: the
+// section its step's own text ends with.
+func failedChecksTold(prompt string) string {
+	_, told, _ := strings.Cut(prompt, "# The checks that failed\n")
+	told, _, _ = strings.Cut(told, "\n\n# Temporary files\n")
+	return told
+}
+
 // A failed check goes round through its fix to a review: the fixing call gets
 // what failed, as crew recorded it, and the evidence is gathered again on its fix
 // before the review it's owed.
@@ -195,9 +203,9 @@ func TestAFailedCheckIsFixedAndGatheredAgainBeforeItsReview(t *testing.T) {
 	if steps := stepsSince(t, task, before); !slices.Equal(steps, want) {
 		t.Errorf("the task made the moves %q, want %q", steps, want)
 	}
-	_, told, _ := strings.Cut(calls[1].Prompt, "# The checks that failed\n")
+	told := failedChecksTold(calls[1].Prompt)
 	failed := fmt.Sprintf("### 1. It pages. (on %s)\n\nthe check of 1: FAIL\n\n### 2. It sorts. (on %[1]s)\n\n%s", head[:12], evidence[1].Shows)
-	if !strings.HasSuffix(strings.TrimSpace(told), "\n\n"+failed) || strings.Contains(told, "### 3.") {
+	if !strings.HasSuffix(told, "\n\n"+failed) || strings.Contains(told, "### 3.") {
 		t.Errorf("the fixing call is told of the checks\n%s\nwant\n%s", told, failed)
 	}
 }

@@ -346,9 +346,13 @@ func (d driver) tellToWrapUp() (did string, err error) {
 	return d.task.ID() + "'s call was told to wrap up", nil
 }
 
-// start starts the call spec describes. The observer's starts in a fresh copy of
-// the branch.
+// start starts the call spec describes, with the task's temp folder. The observer's
+// starts in a fresh copy of the branch.
 func (d driver) start(spec agent.Spec) (agent.Call, error) {
+	var err error
+	if spec.Temp, err = makeTempDir(d.task); err != nil {
+		return nil, err
+	}
 	if spec.Role == agent.Observer {
 		if err := d.freshObserversCopy(); err != nil {
 			return nil, err

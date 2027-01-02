@@ -23,7 +23,9 @@ import (
 // worker's and has no profile, so its prompt repeats what it needs of those rules.
 // prompts/shared holds what fills a placeholder: the rules for tests and for pushing,
 // which more than one step's prompt gives, a new body for the PR, and what a PR's text
-// holds, by the project's PR conventions.
+// holds, by the project's PR conventions. prompts/shared/temp-files.md is no
+// placeholder's: every step's prompt and every reviewer's ends with it
+// (withTempFiles).
 //
 //go:embed prompts/*.md prompts/shared/*.md
 var prompts embed.FS
@@ -77,7 +79,15 @@ func stepPrompt(p *Project, t Task, step worker.Caller) (string, error) {
 			return "", err
 		}
 	}
-	return fillIn(text, vals), nil
+	return withTempFiles(fillIn(text, vals))
+}
+
+// withTempFiles is prompt, and where a task's agent keeps its temporary files. Every
+// agent that works on a task is told, whatever its profile. The evidence judge isn't:
+// it has no tools to make a file with.
+func withTempFiles(prompt string) (string, error) {
+	told, err := sharedPrompt("temp-files.md")
+	return strings.TrimRight(prompt, "\n") + "\n\n" + told + "\n", err
 }
 
 // sharedPrompt is the text of one of the files that several steps' prompts share.

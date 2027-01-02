@@ -21,10 +21,11 @@ import (
 )
 
 // askRecorded has ask put its one question to crew's agent, and the recording in
-// dir answer it, once that holds what crew's own code sends today. remake lets
-// it record a recording that doesn't. Its error is ask's, or says how the
+// dir answer it, once that holds what crew's own code sends today. ask gives the
+// call temp for its temporary files, as crew gives it the task's folder. remake
+// lets it record a recording that doesn't. Its error is ask's, or says how the
 // recording differs and how to record it.
-func askRecorded(t *testing.T, dir string, ask func(c *Crew) error, remake bool) error {
+func askRecorded(t *testing.T, dir string, ask func(c *Crew, temp string) error, remake bool) error {
 	t.Helper()
 	held, stale := recordings.ToJudge(dir)
 	if stale.Why == "" {
@@ -48,7 +49,7 @@ func askRecorded(t *testing.T, dir string, ask func(c *Crew) error, remake bool)
 // replayQuestion has ask put its question with held's output as the answer. It
 // returns what crew sent, and ask's error, or one that says held ran on another
 // model than crew asked for.
-func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error) (recordings.Call, error) {
+func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew, temp string) error) (recordings.Call, error) {
 	t.Helper()
 	output, err := os.ReadFile(held.Output)
 	if err != nil {
@@ -56,7 +57,8 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 	}
 	f := newFakes(t)
 	f.claude.StreamSays = string(output)
-	err = ask(&Crew{Home: t.TempDir(), tools: tools{toolset: f}})
+	scratch := t.TempDir()
+	err = ask(&Crew{Home: t.TempDir(), tools: tools{toolset: f}}, scratch)
 	if len(f.claude.Prints) != 1 {
 		t.Fatalf("crew asked %d questions, want 1: %v", len(f.claude.Prints), err)
 	}
@@ -65,7 +67,7 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 		err = fmt.Errorf("%s: %w", held.Output, wrongModel)
 	}
 	return recordings.Call{Sent: recordings.Sent{
-		Session: flagValue(args, "--session-id"), Scratch: t.TempDir(), Args: args, Stdin: []byte(f.claude.StreamHeard),
+		Session: flagValue(args, "--session-id"), Scratch: scratch, Args: args, Stdin: []byte(f.claude.StreamHeard),
 	}}, err
 }
 
@@ -73,10 +75,10 @@ func replayQuestion(t *testing.T, held recordings.Call, ask func(c *Crew) error)
 // Claude Code but in the harness's own tests, and writes the call to dir. It
 // writes nothing when ask fails, or when another model than the one asked for
 // answered: replay would refuse that recording, and -record wouldn't remake it.
-func recordQuestion(t *testing.T, dir string, claude toolset, ask func(c *Crew) error) error {
+func recordQuestion(t *testing.T, dir string, claude toolset, ask func(c *Crew, temp string) error) error {
 	return recordings.Make(dir, func(scratch string) ([]recordings.Call, error) {
 		r := &recordingTools{toolset: claude, output: filepath.Join(scratch, "output")}
-		if err := ask(&Crew{Home: t.TempDir(), tools: tools{toolset: r}}); err != nil {
+		if err := ask(&Crew{Home: t.TempDir(), tools: tools{toolset: r}}, scratch); err != nil {
 			return nil, err
 		}
 		call := recordings.Call{Output: r.output, Sent: recordings.Sent{
@@ -134,7 +136,7 @@ func ranOnItsModel(held recordings.Call) error {
 // cannedRecording records ask's question with a claude that answers SKIP on
 // model, for a test of the harness: so it doesn't depend on a case's committed
 // recording. It returns the recording's directory, and recordQuestion's error.
-func cannedRecording(t *testing.T, model string, ask func(c *Crew) error) (string, error) {
+func cannedRecording(t *testing.T, model string, ask func(c *Crew, temp string) error) (string, error) {
 	t.Helper()
 	f := newFakes(t)
 	f.claude.StreamSays = fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,`+

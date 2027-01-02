@@ -30,6 +30,11 @@ type recordedCase struct {
 	// subagent: "" for none.
 	subagent agent.Role
 	calls    []callCase
+	// commands are those the calls may run besides timeout.
+	commands []string
+	// temp gives the calls a directory of their own for temporary files
+	// (tempDir), as a step's have.
+	temp bool
 	// hooks is the hooks setting every call starts with, as JSON: "" for
 	// none.
 	hooks string
@@ -112,11 +117,11 @@ const replySchema = `{"type":"object","properties":{"reply":{"type":"string"}},"
 
 // flags go on the end of each of the case's calls, after its options. They
 // keep this machine's Claude Code setup out of a recording, as a check's calls
-// do, and allow the one command the cases run, with the case's hooks added to
-// the settings. A case run with the summary's options needs them too: safe
+// do, and allow the commands the case runs, with its hooks added to the
+// settings. A case run with the summary's options needs them too: safe
 // mode alone still has the init line list the user's plugins, by their paths.
 func (rc recordedCase) flags() ([]string, error) {
-	o := claude.ScratchOnly("timeout")
+	o := claude.ScratchOnly(append([]string{"timeout"}, rc.commands...)...)
 	if rc.hooks != "" {
 		var settings map[string]any
 		if err := json.Unmarshal([]byte(o.Settings), &settings); err != nil {
@@ -146,6 +151,10 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 	if !rc.calls[i].noSchema {
 		schema = []byte(cmp.Or(rc.calls[i].schema, replySchema))
 	}
+	var temp string
+	if rc.temp {
+		temp = tempDir(scratch)
+	}
 	return agent.Spec{
 		Role:           rc.role,
 		Session:        session,
@@ -154,11 +163,16 @@ func (rc recordedCase) spec(i int, session, scratch string) agent.Spec {
 		Schema:         schema,
 		Model:          rc.model,
 		Dirs:           []string{filepath.Join(scratch, "home")},
+		Temp:           temp,
 		BackgroundWait: time.Minute,
 		Output:         filepath.Join(scratch, fmt.Sprintf("%d.output", i+1)),
 		Group:          proc.Group{Name: "crew-record-" + rand.Text(), Dir: filepath.Join(scratch, "work")},
 	}
 }
+
+// tempDir is where the calls of a case in scratch that has temp keep their
+// temporary files.
+func tempDir(scratch string) string { return filepath.Join(scratch, "temp") }
 
 // subagentOnSonnet is the one recording whose subagent may run on Sonnet
 // (CLAUDE.md), so a test can check each model's usage against it. Its call

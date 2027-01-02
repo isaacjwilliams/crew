@@ -1,6 +1,6 @@
 {
-  "session": "96e1326e-3021-4a9a-a4eb-81210f10f31c",
-  "scratch": "/tmp/crew-record-207459512",
+  "session": "19a8b4e9-a297-4c44-8ac4-829bd6f80362",
+  "scratch": "/tmp/crew-record-255487275",
   "args": [
     "claude",
     "-p",
@@ -14,9 +14,11 @@
     "--json-schema",
     "{\"properties\":{\"reason\":{\"type\":\"string\"},\"decision\":{\"type\":\"string\",\"enum\":[\"SKIP\",\"RERUN\"]}},\"additionalProperties\":false,\"type\":\"object\",\"required\":[\"reason\",\"decision\"]}",
     "--session-id",
-    "96e1326e-3021-4a9a-a4eb-81210f10f31c",
+    "19a8b4e9-a297-4c44-8ac4-829bd6f80362",
     "--model",
     "sonnet",
+    "--add-dir",
+    "/tmp/crew-record-255487275",
     "--tools",
     "",
     "--disallowedTools",

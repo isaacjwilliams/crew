@@ -305,6 +305,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 	f := newTestCrew(t, "git")
 	task := f.taskAt(t, worker.Observing{}, "model: opus", "effort: high")
 	head := gitRepo{t, task.Worktree()}.git("rev-parse", "HEAD")
+	temp := taskTempDir(t, task)
 	a := watched(t, agenttest.Returns(foundOne), agenttest.Returns(asks))
 	var calls []Called
 	a.starting = func(spec agent.Spec) error {
@@ -324,7 +325,7 @@ func TestDriverRecordsACallBeforeItStarts(t *testing.T) {
 			t.Errorf("the call is on record for step %s, want %s, the task's newest", called.Step, at.ID)
 		}
 		want := agent.Spec{Role: called.Role, Session: called.Session, Resume: !called.Fresh, Prompt: testPrompt(at.Stepped().Step), Model: called.Model, Effort: called.Effort,
-			Schema: spec.Schema, Dirs: []string{f.Home}, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
+			Schema: spec.Schema, Dirs: []string{f.Home}, Temp: temp, Output: f.path("runs", "p", testTask, r.ID+".jsonl"),
 			Group: proc.Group{Name: "crew-call-" + testTask + "-" + r.ID, Dir: task.Worktree()}}
 		if called.Role == agent.Observer { // it runs in a copy, with no way to the ledger
 			want.Dirs, want.Group.Dir = nil, observersCopy(task)

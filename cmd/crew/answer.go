@@ -101,6 +101,9 @@ type question struct {
 	// checkout is the repo's directory the question is about, where the agent
 	// works: "" when it's about no code.
 	checkout string
+	// temp is the directory the call keeps its temporary files in: "" for the
+	// system's.
+	temp string
 	// project is the project the question is about, whose settings shape the
 	// call: nil for none.
 	project *Project
@@ -127,7 +130,7 @@ func (c *Crew) answer(ctx context.Context, q question, l limit) (string, error) 
 // whether its turn failed or the call did. Each call has a session and a group
 // of its own, and its output is kept only while it runs.
 func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
-	dir, remove, err := calls.scratchDir()
+	dir, remove, err := calls.scratchDir(q.temp)
 	if err != nil {
 		return "", err
 	}
@@ -140,6 +143,7 @@ func answerOf(a agent.Agent, q question, dirs []string) (string, error) {
 		Schema:  q.schema,
 		Output:  filepath.Join(dir, "output"),
 		Dirs:    dirs,
+		Temp:    q.temp,
 		Group: proc.Group{
 			Name: "crew-call-" + session,
 			// A question about no code is asked away from any repo, where no
