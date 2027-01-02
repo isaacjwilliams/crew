@@ -1026,8 +1026,6 @@ func TestAStopDropsTheReturnOfACallThatStillWorks(t *testing.T) {
 	works := make(chan struct{})
 	a := watched(t, agenttest.ReturnsThenAgain(foundOne, foundOne, works), agenttest.Returns(asks))
 	f.leaveAReturnedCall(t, task, a, true)
-	ownGroupCalls(t)
-	endCallGroup = func(proc.Group, time.Duration) ([]int, error) { return nil, nil }
 	wantSaid(t, f.steerNow(task, a, doStop), stoppedAt(task, step)+endedLeft(t, task))
 	wantMoves(t, task, moveStop)
 
