@@ -81,8 +81,8 @@ func testCrewFrom(t *testing.T, files startingFiles, dir string) testCrew {
 
 // startingFiles is files made once, in dir, that many tests start with a copy of.
 type startingFiles struct {
-	dir   string
-	named []string // those that hold dir's path, relative to it
+	dir       string
+	toRewrite []string // those that hold dir's path, relative to it: a copy names its own
 }
 
 // startingFilesIn is the startingFiles that were made in dir.
@@ -95,7 +95,7 @@ func startingFilesIn(t *testing.T, dir string) startingFiles {
 		}
 		b, err := os.ReadFile(path)
 		if bytes.Contains(b, []byte(dir)) {
-			s.named = append(s.named, strings.TrimPrefix(path, dir))
+			s.toRewrite = append(s.toRewrite, strings.TrimPrefix(path, dir))
 		}
 		return err
 	})
@@ -112,7 +112,7 @@ func (s startingFiles) copyTo(t *testing.T, to string) {
 	if err := os.CopyFS(to, os.DirFS(s.dir)); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range s.named {
+	for _, name := range s.toRewrite {
 		path := filepath.Join(to, name)
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -359,10 +359,11 @@ func (f testCrew) whileRuns(args []string, do func()) {
 	})
 }
 
-// fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools
-// that read the service that runs crew tick and turn crew's services off: the toolset a test gives
-// crew's tools. crew reads GitHub from several goroutines at once
-// (readPRs), so each command is answered under a lock.
+// fakes stands in for claude, gh, wt, codex, rex and tmux, and for the tools that
+// run crew's services: the toolset a test gives crew's tools. It answers what
+// reads the services and turns them off, and refuses what starts, turns on or
+// reloads one. crew reads GitHub from several goroutines at once (readPRs), so each
+// command is answered under a lock.
 type fakes struct {
 	mu       sync.Mutex
 	claude   fakeClaude
@@ -503,12 +504,13 @@ func newFakes(t *testing.T) *fakes {
 	return f
 }
 
-// fakedTools are the tools the fakes stand in for, those that read and turn off
-// crew's services among them (fakeServices), with the /bin/sh that reloads one
-// on a Mac. Every other tool is the real one, even in tests: need looks it up
-// for real, and run runs it for real, so crew doctor reads the installed git's
-// version. start answers only what crew starts and watches, codex exec and the
-// agent's claude -p: any other command is a miss.
+// fakedTools are the tools the fakes stand in for, those that run crew's
+// services among them (fakeServices). /bin/sh, which reloads a service on a
+// Mac, is here only to be refused: no fake answers it, so it's a miss and
+// never runs. Every other tool is the real one, even in tests: need looks it
+// up for real, and run runs it for real, so crew doctor reads the installed
+// git's version. start answers only what crew starts and watches, codex exec
+// and the agent's claude -p: any other command is a miss.
 var fakedTools = []string{"claude", "gh", "wt", "codex", "rex", "tmux", "systemctl", "journalctl", "/bin/launchctl", "/bin/sh"}
 
 func (f *fakes) need(tool string) error {

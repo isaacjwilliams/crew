@@ -101,6 +101,8 @@ func (c *Crew) runTimersTick() error {
 	if err == nil {
 		return nil
 	}
+	// This read and the journal's have no limit: one cut short would lose why the
+	// tick failed.
 	show, _ := c.tools.output(exec.Command("systemctl", "--user", "show", tickServiceUnit, "-p", tickRunProperties), limit{})
 	run := tickRunOf(unitProperties(string(show)))
 	if !run.failed {

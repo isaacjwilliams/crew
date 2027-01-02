@@ -24,8 +24,7 @@ type tools struct{ toolset toolset }
 type toolset interface {
 	// run runs cmd with limit l, as exec.Cmd.Run does.
 	run(cmd *exec.Cmd, l limit) error
-	// runUnwatched runs cmd exactly as exec.Cmd.Run does: with crew's terminal and
-	// no limit, and left running if crew ends.
+	// runUnwatched runs cmd with no limit, and leaves it running if crew ends.
 	runUnwatched(cmd *exec.Cmd) error
 	// start begins cmd with limit l and returns at once.
 	start(cmd *exec.Cmd, l limit) (running, error)
@@ -62,9 +61,9 @@ func (t tools) combinedOutput(cmd *exec.Cmd, l limit) ([]byte, error) {
 	return combinedOutputOf(cmd, func() error { return t.run(cmd, l) })
 }
 
-// runUnwatched runs cmd exactly as exec.Cmd.Run does: with crew's terminal and no
-// limit, and left running if crew ends. It's for a command a person answers, and
-// for one that starts, stops or reloads a service, which has to finish.
+// runUnwatched runs cmd, with the streams it was given, as exec.Cmd.Run does: crew
+// sets it no limit, and leaves it running if crew ends. It's for a command a person
+// answers, and for one that starts, stops or reloads a service, which has to finish.
 func (t tools) runUnwatched(cmd *exec.Cmd) error { return t.use().runUnwatched(cmd) }
 
 // need fails unless tool is installed.

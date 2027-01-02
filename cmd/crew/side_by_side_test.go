@@ -196,6 +196,8 @@ var callersCache, _ = os.UserCacheDir()
 func goTestSideBySide(t *testing.T, testSource string, flags ...string) (out string, err error) {
 	t.Helper()
 	allOnPath(t)
+	// The tests' own HOME can't be written in, so go can't keep its cache there. Given
+	// the caller's HOME instead, it would write its telemetry there too.
 	if os.Getenv("GOCACHE") == "" {
 		t.Setenv("GOCACHE", filepath.Join(callersCache, "go-build"))
 	}
