@@ -807,6 +807,43 @@ func TestCostsCountACallWholeInOneRange(t *testing.T) {
 	}
 }
 
+// A message is the call's that was under way when it was sent, and no call's when
+// none was. Records hold times to the second, so a call lasts all of the second it
+// ended in, and one with no end on record lasts until the next begins.
+func TestCallAtFindsTheCallUnderWay(t *testing.T) {
+	start := costsDay(t, "2026-11-18 10:00")
+	at := func(seconds float64) time.Time { return start.Add(time.Duration(seconds * float64(time.Second))) }
+	call := func(began, ended float64) *scannedCall { // ended is 0 with no end on record
+		c := &scannedCall{ownedCall: ownedCall{stepCall: stepCall{began: at(began)}}}
+		if ended > 0 {
+			c.end = Record{ID: "end", At: at(ended)}
+		}
+		return c
+	}
+	calls := []*scannedCall{call(0, 10), call(20, 0), call(30, 35), call(40, 50), call(50, 60), call(70, 0)}
+	s := costScan{calls: map[string][]*scannedCall{"s": calls}}
+	for _, c := range []struct {
+		sent float64
+		want int // the call's place in the session, from 1, or 0 for none
+	}{
+		{sent: -1},
+		{sent: 0, want: 1},
+		{sent: 10.9, want: 1},
+		{sent: 11},
+		{sent: 25, want: 2},
+		{sent: 30.5, want: 3},
+		{sent: 37},
+		{sent: 50.5, want: 5},
+		{sent: 51, want: 5},
+		{sent: 61},
+		{sent: 500, want: 6},
+	} {
+		if got := slices.Index(calls, s.callAt("s", at(c.sent))) + 1; got != c.want {
+			t.Errorf("a message sent at %gs is call %d's, want %d (0 is none)", c.sent, got, c.want)
+		}
+	}
+}
+
 // aMinuteApart moves the task's records a minute apart, in their order, as if
 // its calls had taken a while.
 func aMinuteApart(t *testing.T, task Task) {
