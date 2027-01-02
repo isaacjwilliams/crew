@@ -45,6 +45,10 @@ func TestMain(m *testing.M) {
 	if pids := os.Getenv("CREW_TEST_CALL"); pids != "" {
 		callUntilEnded(pids)
 	}
+	if pipe := os.Getenv("CREW_TEST_HUNG_GIT"); pipe != "" {
+		git(".", "hash-object", pipe) // it waits for what the pipe never gives
+		os.Exit(1)
+	}
 	if pids := os.Getenv("CREW_TEST_ALONE_CALL"); pids != "" {
 		aloneCallUntilEnded(pids, os.Getenv("CREW_TEST_ENDS_BY"))
 	}
