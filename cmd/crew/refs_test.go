@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,6 +48,8 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 	const ours, origins = "refs/heads/" + testBranch, "refs/remotes/origin/" + testBranch
 	usersConfig, included := filepath.Join(at, "gitconfig"), filepath.Join(at, "included")
 	t.Setenv("GIT_CONFIG_GLOBAL", usersConfig)
+	machines := filepath.Join(at, "machines")
+	keepMachinesConfig(t, machines)
 	makeClone("files")
 	first := clone.git("rev-parse", "HEAD")
 	config, err := os.ReadFile(gitFile("config"))
@@ -137,8 +140,24 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		{"a config that includes another file", func() { clone.git("config", "include.path", included) }},
 		{"junk in the file it includes", func() { try(os.WriteFile(included, []byte("[core\n"), 0o644)) }},
 		{"the file it includes put right", func() { try(os.WriteFile(included, nil, 0o644)) }},
+		{"an include over two lines", func() {
+			name, file := filepath.Split(included)
+			writeTo("config", string(config)+"[Include]\n\tpath = "+name+"\\\n"+file+"\n")
+		}},
+		{"junk in the file it includes", func() { try(os.WriteFile(included, []byte("[core\n"), 0o644)) }},
+		{"an include from the environment alone", func() {
+			writeTo("config", string(config))
+			try(os.WriteFile(included, nil, 0o644))
+			t.Setenv("GIT_CONFIG_KEY_3", "include.path") // after TestMain's three
+			t.Setenv("GIT_CONFIG_VALUE_3", included)
+			t.Setenv("GIT_CONFIG_COUNT", "4")
+		}},
+		{"junk in the file that one includes", func() { try(os.WriteFile(included, []byte("[core\n"), 0o644)) }},
+		{"no include", func() { t.Setenv("GIT_CONFIG_COUNT", "3") }},
 		{"junk in the user's own config", func() { try(os.WriteFile(usersConfig, []byte("[core\n"), 0o644)) }},
 		{"the user's own config put right", func() { try(os.Remove(usersConfig)) }},
+		{"junk in the machine's config", func() { try(os.WriteFile(machines, []byte("[core\n"), 0o644)) }},
+		{"the machine's config put right", func() { try(os.Remove(machines)) }},
 		{"a clone that keeps its refs another way", func() {
 			removeClone()
 			makeClone("reftable")
@@ -165,6 +184,16 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// keepMachinesConfig has git read the file called name as the machine's config during the
+// test, and crew ask git for its name again.
+func keepMachinesConfig(t *testing.T, name string) {
+	was := machinesConfig
+	t.Cleanup(func() { machinesConfig = was })
+	t.Setenv("GIT_CONFIG_SYSTEM", name)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0") // tests/lib.sh sets it
+	machinesConfig = sync.OnceValues(askForMachinesConfig)
 }
 
 // whereCrewReads is what crew reads in repo of testBranch, of origin's copy of it and of
@@ -259,4 +288,27 @@ func TestReadsOfBranchesThatMove(t *testing.T) {
 		}
 	}
 	work.Wait()
+}
+
+// A setting that names a file, as a merge tool's path does, is only a setting: crew reads
+// just git's own config files. It reads none of it when it can't tell which those are.
+func TestConfigOf(t *testing.T) {
+	at := t.TempDir()
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(at, "users"))
+	program, own := filepath.Join(at, "vim"), filepath.Join(at, "config")
+	for name, text := range map[string]string{program: "the program", own: "[mergetool \"vim\"]\n\tpath = " + program + "\n"} {
+		if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := configOf(own)
+	if err != nil || !strings.Contains(config, "path = "+program) || strings.Contains(config, "the program") {
+		t.Errorf("the config is %q, %v, want what %s holds, without the program", config, err, own)
+	}
+	was := machinesConfig
+	t.Cleanup(func() { machinesConfig = was })
+	machinesConfig = func() (string, error) { return "", errors.New("git is too old to say") }
+	if config, err := configOf(own); config != "" || err == nil {
+		t.Errorf("with the machine's config unknown, the config is %q, %v, want an error", config, err)
+	}
 }

@@ -6,7 +6,8 @@ package main
 //
 // The files are read afresh each time, so crew sees a change as soon as a new git would.
 // git still answers when they leave a doubt: a ref that stands for another, a damaged
-// file, a repo git may refuse, or a clone that keeps its refs another way.
+// file, a repo git may refuse, a config that may include another file, or a clone that
+// keeps its refs another way.
 
 import (
 	"cmp"
@@ -15,9 +16,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,7 +31,7 @@ import (
 type refFiles struct {
 	common string // the clone's .git folder, which has the refs and which its worktrees share
 	head   string // what the checkout's own HEAD holds
-	config string // what the config files git reads there hold
+	config string // the config git reads there
 }
 
 // trustedFiles holds, by checkout, its refFiles when git last gave the answer crew found in them.
@@ -87,64 +90,78 @@ func refFilesOf(checkout string) (refFiles, error) {
 	if err != nil {
 		return refFiles{}, err
 	}
-	configs := append(usersConfigs(), filepath.Join(common, "config"), filepath.Join(gitDir, "config.worktree"))
-	files := refFiles{common, head, configIn(configs)}
-	// git sets this for a clone that keeps its refs in a reftable, or in another folder.
-	if strings.Contains(strings.ToLower(files.config), "refstorage") {
-		return refFiles{}, errors.New("the clone keeps its refs another way")
-	}
-	return files, nil
+	config, err := configOf(filepath.Join(common, "config"), filepath.Join(gitDir, "config.worktree"))
+	return refFiles{common, head, config}, err
 }
 
 // What access(2) can say of a folder: whether crew may use what's in it (X_OK), and
 // whether it may list it (R_OK).
 const canEnter, canList = 1, 4
 
-// usersConfigs is where git looks for the machine's config and the user's (git-config(1)).
-func usersConfigs() []string {
-	machines := cmp.Or(os.Getenv("GIT_CONFIG_SYSTEM"), "/etc/gitconfig")
-	if users, set := os.LookupEnv("GIT_CONFIG_GLOBAL"); set {
-		return []string{machines, users}
+// configOf is all the config git reads for a repo that keeps its own in the files at own:
+// the environment's, the machine's and the user's come with it (git-config(1)). It fails
+// when crew can't read it all, or it may send git to files crew doesn't read.
+func configOf(own ...string) (string, error) {
+	machines, err := machinesConfig()
+	if err != nil {
+		return "", err
 	}
-	configHome := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), inHome(".config"))
-	return []string{machines, filepath.Join(configHome, "git", "config"), inHome(".gitconfig")}
-}
-
-// inHome is where name leads from the user's home folder.
-func inHome(name string) string { return filepath.Join(os.Getenv("HOME"), name) }
-
-// configIn is what the config files at names hold, with every file they include, or why
-// crew can't read one. It leaves out those that don't exist. It takes any setting called
-// path for an include, and doesn't ask whether git would follow it: one file too many
-// does no harm.
-func configIn(names []string) string {
 	var config strings.Builder
-	seen := map[string]bool{}
-	for len(names) > 0 {
-		name := names[0]
-		names = names[1:]
-		if seen[name] {
-			continue
+	for _, setting := range os.Environ() {
+		if strings.HasPrefix(setting, "GIT_CONFIG") {
+			fmt.Fprintln(&config, setting)
 		}
-		seen[name] = true
+	}
+	for _, name := range slices.Concat([]string{machines}, usersConfigs(), own) {
 		text, err := os.ReadFile(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		fmt.Fprintf(&config, "%v\n%s\n", err, text)
-		for _, include := range includePath.FindAllSubmatch(text, -1) {
-			included := string(include[1])
-			if rest, ok := strings.CutPrefix(included, "~/"); ok {
-				included = inHome(rest)
-			}
-			names = append(names, pathFrom(filepath.Dir(name), included))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&config, "%s\n%s\n", name, text)
+	}
+	lower := strings.ToLower(config.String())
+	for _, setting := range leadsElsewhere {
+		if strings.Contains(lower, setting) {
+			return "", fmt.Errorf("git's config has %q, which may lead to files crew doesn't read", setting)
 		}
 	}
-	return config.String()
+	return config.String(), nil
 }
 
-// includePath finds the file that an include in a git config names.
-var includePath = regexp.MustCompile(`(?i)\bpath[ \t]*=[ \t]*"?([^"#;\r\n]*[^"#;\s])`)
+// leadsElsewhere is how a config may send git to other files. A config that only mentions
+// one, in a comment say, goes to git too, which costs no more than the git.
+var leadsElsewhere = []string{
+	"[include",                   // an include in a file: git allows no other spelling of its section
+	"include.path", "includeif.", // one in the environment
+	"refstorage", // refs kept in a reftable, or in another folder
+}
+
+// machinesConfig is askForMachinesConfig's answer, asked for once in each process.
+var machinesConfig = sync.OnceValues(askForMachinesConfig)
+
+// askForMachinesConfig asks git which file it reads for the whole machine: each git is
+// built with its own place for it, Homebrew's under Homebrew's folder. It's "" when git
+// reads none. A git before 2.42 can't say, so crew asks that one for every ref.
+func askForMachinesConfig() (string, error) {
+	name, err := git("/", "var", "GIT_CONFIG_SYSTEM")
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 { // GIT_CONFIG_NOSYSTEM is set
+		return "", nil
+	}
+	return name, err
+}
+
+// usersConfigs is where git looks for the user's config.
+func usersConfigs() []string {
+	if name, set := os.LookupEnv("GIT_CONFIG_GLOBAL"); set {
+		return []string{name}
+	}
+	home := os.Getenv("HOME")
+	configHome := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
+	return []string{filepath.Join(configHome, "git", "config"), filepath.Join(home, ".gitconfig")}
+}
 
 // commitAt is the commit that ref, a branch or origin's copy of one, is at. It fails with
 // fs.ErrNotExist when there's no such ref, and with another error when only git can tell.

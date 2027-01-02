@@ -67,6 +67,8 @@ func TestMain(m *testing.M) {
 		os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), setting[1])
 	}
 	os.Setenv("GIT_CONFIG_COUNT", "3")
+	// crew asks git this once in each process. Asked here, it's in no test's count of its gits.
+	machinesConfig()
 	testrun.Start()
 	code := m.Run()
 	for _, dir := range startingFiles {
