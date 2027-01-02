@@ -129,6 +129,10 @@ func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
 			work, err := workIn(task, g.repo, head)
 			return work == branchWork{start, head} && err == nil
 		}},
+		{"its own patches", 4, func() bool {
+			patches, err := ownPatches(task, head)
+			return len(patches) == 0 && err == nil // its one commit changes nothing
+		}},
 		{"where it starts on its base", 1, func() bool { return startOn(task, "main", g.repo) == start }},
 		{"whether its folder is a worktree", 1, func() bool { return p.isWorktree(g.repo) }},
 	} {
