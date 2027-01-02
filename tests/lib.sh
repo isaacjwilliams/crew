@@ -34,11 +34,14 @@ export CREW_TEST_RELEASES=$RELEASES
 # The temp folder crew evidence takes files from, /tmp in a release: the tests'
 # own, so runs side by side don't share one.
 EVIDENCE_TEMP=$(new_sandbox evidence-temp)
+# Where a task's temp folder goes when HOME's path is too long for it, as a sandbox's is:
+# /var/tmp in a release.
+SHORT_TEMP=$(new_sandbox short-temp)
 ASSET=crew-$(uname -s)-$(uname -m)
 # release_binary VERSION — builds crew stamped with VERSION, as a release would ship it.
 release_binary() {
   mkdir -p "$RELEASES/v$1"
-  (cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$1 -X main.evidenceTemp=$EVIDENCE_TEMP" -o "$RELEASES/v$1/$ASSET" ./cmd/crew) \
+  (cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$1 -X main.evidenceTemp=$EVIDENCE_TEMP -X main.shortTemp=$SHORT_TEMP" -o "$RELEASES/v$1/$ASSET" ./cmd/crew) \
     || { echo "couldn't build crew (is Go installed?)" >&2; exit 2; }
 }
 release_binary "$(cat "$REPO_DIR/VERSION")"

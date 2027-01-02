@@ -69,6 +69,10 @@ func testCrewIn(t *testing.T, dir string) testCrew {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CREW_TEST_DIR", dir)
+	// The test's HOME is often too long for a task's temp folder.
+	before := shortTemp
+	t.Cleanup(func() { shortTemp = before })
+	shortTemp = dir
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
 		t.Setenv(k, "t")
 	}

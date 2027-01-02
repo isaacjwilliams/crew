@@ -23,6 +23,11 @@ import (
 // temp dir, which fails the test. The settings reach every git process the tests
 // start, including crew's own ledger commits.
 func TestMain(m *testing.M) {
+	// A crew that a test starts keeps tasks' temp folders where testCrewIn has the test keep
+	// them.
+	if dir := os.Getenv("CREW_TEST_DIR"); dir != "" {
+		shortTemp = dir
+	}
 	// A stand-in runs under a tool's own arguments, which runAsStep would take
 	// for a step's.
 	if pids := os.Getenv("CREW_TEST_STAND_IN"); pids != "" {

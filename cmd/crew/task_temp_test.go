@@ -20,20 +20,49 @@ func taskTempDir(t *testing.T, task Task) string {
 	return dir
 }
 
-// Headless Chrome makes its socket at org.chromium.Chromium.XXXXXX/SingletonSocket in the
-// folder, which takes 45 bytes.
+// However long the names and the home's path are, the folder leaves room for the socket
+// that headless Chrome makes in it. It's in the home when that leaves the room.
 func TestATasksTempFolderLeavesRoomForASocketsPath(t *testing.T) {
-	t.Setenv("HOME", "/Users/"+strings.Repeat("u", 12))
-	home := t.TempDir()
+	crewHome := t.TempDir()
 	task := func(project string) Task {
-		return Task{Doc{Path: filepath.Join(home, "projects", project, "tasks", "1234-"+strings.Repeat("t", 80)+".md")}}
+		return Task{Doc{Path: filepath.Join(crewHome, "projects", project, "tasks", "1234-"+strings.Repeat("t", 80)+".md")}}
 	}
-	dir := taskTempDir(t, task(strings.Repeat("p", 80)))
-	if room := maxSocketPath - len(dir); room < 45 {
-		t.Errorf("%s leaves %d bytes of a socket's path, want 45", dir, room)
+	before := shortTemp
+	t.Cleanup(func() { shortTemp = before })
+	shortTemp = "/var/tmp"
+	for home, in := range map[string]string{
+		"/Users/" + strings.Repeat("u", 25): "/Users/" + strings.Repeat("u", 25) + "/.cache/crew/1234-",
+		"/Users/" + strings.Repeat("u", 26): "/var/tmp/crew-1234-",
+		"/home/" + strings.Repeat("u", 100): "/var/tmp/crew-1234-",
+	} {
+		t.Setenv("HOME", home)
+		dir := taskTempDir(t, task(strings.Repeat("p", 80)))
+		if !strings.HasPrefix(dir, in) {
+			t.Errorf("with the home %s, the folder is %s, want it at %s…", home, dir, in)
+		}
+		if room := maxSocketPath - len(dir); room < 45 {
+			t.Errorf("%s leaves %d bytes of a socket's path, want 45", dir, room)
+		}
+		if other := taskTempDir(t, task("q")); other == dir {
+			t.Errorf("two projects' tasks of one name share %s", dir)
+		}
 	}
-	if other := taskTempDir(t, task("q")); other == dir {
-		t.Errorf("two projects' tasks of one name share %s", dir)
+}
+
+// Anyone can make a folder in /var/tmp, and could read what crew put in one of theirs.
+func TestCrewRefusesATempFolderThatAnotherUserMade(t *testing.T) {
+	f := newTestCrew(t, "git")
+	task := f.task(t)
+	dir, err := makeTempDir(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := userID
+	t.Cleanup(func() { userID = before })
+	userID = func() int { return before() + 1 } // so the folder is another user's
+	want := "crew can't use " + dir + " as 001-task's temp folder: another user made it"
+	if _, err := makeTempDir(task); err == nil || err.Error() != want {
+		t.Errorf("makeTempDir = %v, want %q", err, want)
 	}
 }
 

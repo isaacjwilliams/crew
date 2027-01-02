@@ -293,7 +293,7 @@ The log says `crew sessions stopped` and ends `stood down: home reset to origin,
 
 ## Where a call keeps its temporary files
 
-crew gives each call of a task `~/.cache/crew/<number>-<hash>` for its temporary files, in `TMPDIR` and `CLAUDE_CODE_TMPDIR`. It assumes that on a Mac too, Claude Code goes by the second and `mktemp` by the first. While a worker runs, with its task's number for `<number>`:
+crew gives each call of a task `~/.cache/crew/<number>-<hash>` for its temporary files, in `TMPDIR` and `CLAUDE_CODE_TMPDIR`. It assumes that on a Mac too, Claude Code goes by the second and `mktemp` by the first. (When the home directory's path is longer than about 30 characters, the folder is `/var/tmp/crew-<number>-<hash>`: look there instead.) While a worker runs, with its task's number for `<number>`:
 
 ```sh
 ls -d ~/.cache/crew/<number>-*/*
