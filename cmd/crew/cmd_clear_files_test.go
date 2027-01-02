@@ -162,13 +162,21 @@ func TestAnAbandonedTasksFilesStayUntilItsAbandonmentIsFinal(t *testing.T) {
 	left.wantGone(t)
 }
 
-// What the task's calls left running ends, and no other process does: not another task's.
+// What the task's calls left running ends, and no other process does: not another task's,
+// even when something made the task's temp folder a symlink to that one's.
 func TestClearFilesEndsOnlyTheTasksOwnProcesses(t *testing.T) {
 	evidenceIn(t)
 	f, task := atStep(worker.Observing{})(t)
 	left := leavesRunning(t, task)
 	others := leavesRunning(t, f.otherTask(t, "claude/other"))
 	f.abandonForGood(t, task)
+	f.mustClear(t, task)
+	left.wantGone(t)
+	others.wantKept(t)
+
+	if err := os.Symlink(others.temp, left.temp); err != nil {
+		t.Fatal(err)
+	}
 	f.mustClear(t, task)
 	left.wantGone(t)
 	others.wantKept(t)
@@ -179,6 +187,42 @@ func (f testCrew) mustClear(t *testing.T, task Task) {
 	t.Helper()
 	if why, err := f.clearFiles(task); why != "" || err != nil {
 		t.Fatalf("clearFiles left something: %q, %v", why, err)
+	}
+}
+
+// What a symlink leads to isn't the task's, wherever the symlink is.
+func TestClearFilesDeletesNothingASymlinkLeadsTo(t *testing.T) {
+	for name, link := range map[string]func(task Task, temp string) string{
+		"in its temp folder":                 func(_ Task, temp string) string { return filepath.Join(temp, "link") },
+		"in place of its evidence":           func(task Task, _ string) string { return evidenceDir(evidenceTemp, task) },
+		"in place of its project's evidence": func(task Task, _ string) string { return filepath.Dir(evidenceDir(evidenceTemp, task)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			evidenceIn(t)
+			f, task := atStep(worker.Observing{})(t)
+			temp, err := makeTempDir(task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			addFiles(t, outside, map[string]string{"kept.txt": "a", task.ID() + "/kept.txt": "a"})
+			at := link(task, temp)
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, at); err != nil {
+				t.Fatal(err)
+			}
+			f.abandonForGood(t, task)
+
+			f.mustClear(t, task)
+
+			for _, file := range []string{"kept.txt", task.ID() + "/kept.txt"} {
+				if !isFile(filepath.Join(outside, file)) {
+					t.Errorf("%s, outside the task's folders, is gone", file)
+				}
+			}
+		})
 	}
 }
 

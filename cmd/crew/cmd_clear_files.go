@@ -127,7 +127,8 @@ func foldersLeft(t Task) ([]string, error) {
 // folder as theirs, wherever they work, and those that work in dirs. A call's own group
 // ends with it, but what a driver that was killed had started may still run. It finds the
 // first kind by the TMPDIR that env (agent/claude) and waitForCodex give a call, which is
-// tempDir's path exactly.
+// tempDir's path exactly. When something replaced the temp folder with a symlink, what works
+// where that leads isn't the task's.
 func stopProcessesUsing(t Task, dirs []string) error {
 	temp, err := tempDir(t)
 	if err != nil {
@@ -137,7 +138,7 @@ func stopProcessesUsing(t Task, dirs []string) error {
 	if err != nil {
 		return err
 	}
-	in, err := proc.WorkingIn(dirs...)
+	in, err := proc.WorkingIn(slices.DeleteFunc(slices.Clone(dirs), isSymlink)...)
 	if err != nil {
 		return err
 	}

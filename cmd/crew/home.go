@@ -315,6 +315,11 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
+func isSymlink(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
