@@ -11,7 +11,7 @@ func init() {
 	addHelp(helpEntry{
 		section: helpTasks,
 		order:   330,
-		usage:   `crew sync [--quiet] [--all|--project P]`,
+		usage:   `crew sync [--all|--project P]`,
 		text: `Pull PR URLs/states from GitHub; mark merged tasks;
 raise to high the risk of tasks whose branch
 touches SENSITIVE_PATHS; report tasks that need a
@@ -19,7 +19,7 @@ restack or a retarget`,
 	})
 }
 
-// crew sync [--quiet] [--all]: finds missing PR URLs, records each PR's state, its
+// crew sync [--all]: finds missing PR URLs, records each PR's state, its
 // base and when it last changed, marks merged tasks, raises the risk of tasks that
 // touch a sensitive path, and reports tasks that need a restack, in the current
 // project or all of them. A project it can't sync, one with no clone here or
@@ -31,18 +31,15 @@ func cmdSync(c *Crew, args []string) error {
 	if err := c.tools.need("gh"); err != nil {
 		return err
 	}
-	run := syncRun{Crew: c}
 	all, proj := false, ""
 	for len(args) > 0 {
 		switch {
-		case args[0] == "--quiet":
-			run.quiet = true
 		case args[0] == "--all":
 			all = true
 		case args[0] == "--project" && len(args) > 1:
 			proj, args = args[1], args[1:]
 		default:
-			return usage("crew sync [--quiet] [--all|--project P]")
+			return usage("crew sync [--all|--project P]")
 		}
 		args = args[1:]
 	}
@@ -50,24 +47,15 @@ func cmdSync(c *Crew, args []string) error {
 	if err != nil {
 		return err
 	}
-	return run.sync(scope)
+	return (&syncRun{Crew: c}).sync(scope)
 }
 
 // A syncRun is one run of crew sync.
 type syncRun struct {
 	*Crew
-	// quiet: it prints only what changed on a task, a merge or a raised risk.
-	quiet bool
 	// gaveUp: GitHub let a read time out, so this run asks it nothing more. Each
 	// PR would hold sync for as long.
 	gaveUp bool
-}
-
-// say prints a line, unless the run is quiet.
-func (s *syncRun) say(format string, a ...any) {
-	if !s.quiet {
-		s.printf(format+"\n", a...)
-	}
 }
 
 // sync syncs the projects in scope, "" for every one.
@@ -90,7 +78,7 @@ func (s *syncRun) sync(scope string) error {
 	if len(unsynced) > 0 {
 		return fail("couldn't sync %s", strings.Join(unsynced, "; "))
 	}
-	s.say("sync done")
+	s.printf("sync done\n")
 	return nil
 }
 
@@ -205,7 +193,7 @@ func (s *syncRun) notePRs(reads []taskPR) (changed bool) {
 			}
 			t.Set("pr", r.url)
 			changed = true
-			s.say("%s: found PR %s", t.ID(), r.url)
+			s.printf("%s: found PR %s\n", t.ID(), r.url)
 		}
 		if r.err != nil {
 			s.warn("%s: couldn't read %s", t.ID(), r.url)
@@ -220,7 +208,7 @@ func (s *syncRun) notePRs(reads []taskPR) (changed bool) {
 			changed = true
 			s.printf("%s: merged (run 'crew cleanup %s')\n", t.ID(), t.ID())
 		} else if st := t.Status(); r.pr.State == "CLOSED" && st != Abandoned {
-			s.say("%s: PR closed without merging (status left as '%s')", t.ID(), st)
+			s.printf("%s: PR closed without merging (status left as '%s')\n", t.ID(), st)
 		}
 	}
 	return changed
@@ -259,10 +247,10 @@ func (s *syncRun) noteTasksInFlight(p *Project) (changed bool) {
 			}
 		}
 		if reason := idx.restackReason(t, p.Repo()); reason != "" {
-			s.say("%s: needs a restack, %s (%s)", t.ID(), reason, mover(t))
+			s.printf("%s: needs a restack, %s (%s)\n", t.ID(), reason, mover(t))
 		}
 		if reason := idx.retargetReason(t, p.Repo()); reason != "" {
-			s.say("%s: %s (%s)", t.ID(), reason, mover(t))
+			s.printf("%s: %s (%s)\n", t.ID(), reason, mover(t))
 		}
 	}
 	return changed

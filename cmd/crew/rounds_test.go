@@ -403,7 +403,7 @@ func TestAStoppedRoundIsWrittenAsItsPRMerges(t *testing.T) {
 		}
 
 		h.pr.State = "MERGED"
-		h.mustRun(t, "sync", "--quiet", "--all")
+		h.mustRun(t, "sync", "--all")
 
 		if h.task.Status() != Merged {
 			t.Fatalf("the task is %s, not merged", h.task.Status())

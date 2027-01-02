@@ -103,8 +103,7 @@ func cmdTick(c *Crew, args []string) error {
 	// A sync that fails, on a project it can't load or fetch, holds back none of
 	// the rest: the tick goes by the ledger as sync left it. Then the tick fails
 	// with sync's refusal as its last line, which names those projects, so the
-	// service that ran it shows the tick as failing, and why (tickService). It needs
-	// no quiet: callStep has a step print nothing of what it did.
+	// service that ran it shows the tick as failing, and why (tickService).
 	syncFailed := c.callStep("crew sync", func(c *Crew) error {
 		return (&syncRun{Crew: c}).sync(scope)
 	})

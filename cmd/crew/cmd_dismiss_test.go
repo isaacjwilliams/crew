@@ -89,7 +89,7 @@ func TestNothingButCrewDismissDismissesADoneSpike(t *testing.T) {
 		args []string
 	}{
 		{"migrate", cmdMigrate, nil},
-		{"sync", cmdSync, []string{"--quiet", "--all"}},
+		{"sync", cmdSync, []string{"--all"}},
 		{"cleanup", cmdCleanup, []string{testTask}},
 	} {
 		done := watchTerminal(t)
