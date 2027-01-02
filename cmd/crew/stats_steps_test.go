@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +136,20 @@ func TestSideTotalsAddCountsAStepsCallsAndFindings(t *testing.T) {
 	}
 	if !maps.Equal(got, want) || side.tasks != 2 || side.notExited != 2 {
 		t.Errorf("%d tasks, %d calls not exited, and steps:\n%q\nwant 2, 2 and:\n%q", side.tasks, side.notExited, got, want)
+	}
+}
+
+// A judging step that didn't run gets no row, from a task that ran others.
+func TestSideTotalsAddGivesNoRowToAStepThatDidntRun(t *testing.T) {
+	f := newComparedTasks(t)
+	records, err := f.merged(t, "001-a", "2026-11-10", called("2026-11-10 09:00", worker.Implementing{}, "w", nil)).Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var side sideTotals
+	side.add(records)
+	if got, want := slices.Collect(maps.Keys(side.steps)), []string{"Implementing"}; !slices.Equal(got, want) {
+		t.Errorf("steps %q, want %q", got, want)
 	}
 }
 
