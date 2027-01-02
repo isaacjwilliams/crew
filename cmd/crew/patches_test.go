@@ -1,8 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +57,39 @@ func TestOwnPatches(t *testing.T) {
 	patches, err := ownPatches(task, start+"..HEAD")
 	if err != nil || len(patches) != 2 || patches[0].Commit != fix || patches[1] != (Patch{merge, merge}) {
 		t.Errorf("the branch's own patches are %+v, %v, want those of %s and the merge %s", patches, err, fix, merge)
+	}
+}
+
+// Of the commits a task's own work comes after, crew leaves out the ones the clone lacks,
+// as when a rebased parent's old commits were never fetched here. It still takes the
+// others, even when it reads them after one that's damaged.
+func TestOwnPatchesPastABaseTheCloneLacks(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	g.git("checkout", "-q", "-b", testBranch)
+	start := g.commit("The parent's", "parent.go", "package a\n")
+	own := g.commit("Own", "a.go", "package a\n")
+	tree := g.git("rev-parse", "HEAD^{tree}")
+	damaged := g.git("commit-tree", "-m", "damaged", tree)
+	object := filepath.Join(g.repo, ".git", "objects", damaged[:2], damaged[2:])
+	if err := errors.Join(os.Remove(object), os.WriteFile(object, []byte("junk"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	for name, earlier := range map[string]string{
+		"nothing else":             "",
+		"a commit the clone lacks": strings.Repeat("1", 40),
+		"something else's SHA":     tree,
+		"a damaged commit":         damaged,
+	} {
+		for _, bases := range [][]string{
+			{"base: main", "base_sha: " + start, "earlier_base_shas: " + earlier},
+			{"base: gone", "base_sha: " + earlier, "earlier_base_shas: " + start},
+		} {
+			task := stackTask(t, t.TempDir(), testTask, append(bases, "branch: "+testBranch, "worktree: "+g.repo)...)
+			patches, err := ownPatches(task, "HEAD")
+			if err != nil || len(patches) != 1 || patches[0].Commit != own {
+				t.Errorf("%s, %q: the branch's own patches are %+v, %v, want that of %s", name, bases, patches, err, own)
+			}
+		}
 	}
 }
 

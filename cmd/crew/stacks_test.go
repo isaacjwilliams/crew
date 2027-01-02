@@ -63,6 +63,35 @@ func TestRetargetReason(t *testing.T) {
 	}
 }
 
+// A parent's pushed branch that crew can't read asks for no rebase: there's nothing here
+// to rebase onto.
+func TestRestackReasonOfAParentCrewCantRead(t *testing.T) {
+	const pushed = "refs/remotes/origin/agent/parent"
+	for name, damage := range map[string]func(g gitRepo){
+		"origin has no such branch": func(g gitRepo) { g.git("update-ref", "-d", pushed) },
+		"it's at a commit the clone lacks": func(g gitRepo) {
+			ref := filepath.Join(g.repo, ".git", filepath.FromSlash(pushed))
+			if err := os.WriteFile(ref, []byte(strings.Repeat("1", 40)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, dir := gitRepo{t, stackRepo(t, "agent/parent", "agent/child")}, t.TempDir()
+			stackTask(t, dir, "001-parent", "status: pr-open", "base: main", "branch: agent/parent")
+			child := stackTask(t, dir, "002-child", "status: pr-open", "base: agent/parent", "branch: agent/child")
+			g.git("update-ref", pushed, g.commit("more"))
+			if got := (&Crew{Home: dir}).branches("p").restackReason(child, g.repo); got != "001-parent moved" {
+				t.Fatalf("with the parent's branch moved, restackReason = %q", got)
+			}
+			damage(g)
+			if got := (&Crew{Home: dir}).branches("p").restackReason(child, g.repo); got != "" {
+				t.Errorf("restackReason = %q, want nothing", got)
+			}
+		})
+	}
+}
+
 // A retarget and a rebase are separate questions: a task can need both, and a
 // parent that only needs a retarget doesn't hold back its child's rebase.
 func TestRetargetIsNotARestack(t *testing.T) {
