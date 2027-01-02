@@ -79,7 +79,6 @@ CI runs every suite on each pull request and push to `main` (see `tests/README.m
   - **Text crew may still handle:** it may count the parts of a brief without reading what they say (`## Goal` holds something, each criterion is a `- ` item), write lines for people that it never reads back, and pass text on, a brief into a prompt say, without deciding anything from it.
   - **The exceptions still open.** Don't copy them:
     - crew decides from front-matter keys, which agents can edit, `status` above all. The proposal "Task files hold only context: retire front matter and crew's copies of recorded facts" is to end that.
-    - `Task.ReviewRuns` (`review_runs.go`) reads review steps' counts from Log lines. Only its test calls it.
     - `questions.go` and `askOnce` (`cmd_feedback.go`) find a question's item under Open questions by the `(question <id>)` ending it: to tick or annotate it, and to see whether it still needs writing.
     - `userChecks` (`record_user_check.go`) finds the criterion a user check covers by the words of the criterion's first line.
     - `crew migrate` reads old prose on purpose, to turn it into records.
