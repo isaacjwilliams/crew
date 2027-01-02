@@ -176,18 +176,25 @@ func (f refFiles) commitAt(ref string) (string, error) {
 			return "", fmt.Errorf("%s: %w", folder, err)
 		}
 	}
-	// git packs a ref before it removes the ref's own file, so reading them in this order
-	// never misses one. packed-refs is read for a ref with its own file too, since git may
-	// refuse the repo when it's damaged.
-	text, err := textOf(filepath.Join(f.common, filepath.FromSlash(ref)))
-	packed, unread := f.packedAt(ref)
+	return ownOrPacked(
+		func() (string, error) { return textOf(filepath.Join(f.common, filepath.FromSlash(ref))) },
+		func() (string, error) { return f.packedAt(ref) })
+}
+
+// ownOrPacked is the commit in a ref's own file, which own reads, or else the one that
+// packed reads from packed-refs. git packs a ref before it removes the ref's own file, so
+// reading them in this order never misses one. packed-refs is read for a ref with its own
+// file too, since git may refuse the repo when it's damaged.
+func ownOrPacked(own, packed func() (string, error)) (string, error) {
+	text, err := own()
+	inPack, unread := packed()
 	switch {
 	case unread != nil:
 		return "", unread
 	case err == nil:
 		return asCommit(text)
-	case errors.Is(err, fs.ErrNotExist) && packed != "":
-		return asCommit(packed)
+	case errors.Is(err, fs.ErrNotExist) && inPack != "":
+		return asCommit(inPack)
 	}
 	return "", err
 }

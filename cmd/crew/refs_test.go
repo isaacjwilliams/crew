@@ -198,6 +198,28 @@ func keepMachinesConfig(t *testing.T, name string) {
 	machinesConfig = sync.OnceValues(askForMachinesConfig)
 }
 
+// Another process may pack a branch between crew's two reads, which takes away the
+// branch's own file. crew still gives where the branch is, and not where packed-refs had it.
+func TestABranchPackedBetweenTheReads(t *testing.T) {
+	g := gitRepo{t, stackRepo(t)}
+	g.git("pack-refs", "--all")
+	moved := g.commit("more")
+	files, ownFile := refFiles{common: filepath.Join(g.repo, ".git")}, filepath.Join(g.repo, ".git", "refs", "heads", "main")
+	pack := sync.OnceFunc(func() {
+		g.git("pack-refs", "--all")
+		if exists(ownFile) {
+			t.Error("git left the branch its own file")
+		}
+	})
+	// Whichever read comes first, the branch is packed right after it.
+	at, err := ownOrPacked(
+		func() (string, error) { defer pack(); return textOf(ownFile) },
+		func() (string, error) { defer pack(); return files.packedAt("refs/heads/main") })
+	if at != moved || err != nil {
+		t.Errorf("crew reads main at %q, %v, want %s", at, err, moved)
+	}
+}
+
 // packed-refs is read only when it's whole: a header, then a line for each ref, and after
 // an annotated tag's one with the commit it's of.
 func TestPackedAt(t *testing.T) {
@@ -291,7 +313,8 @@ func TestBranchHeadOfATaskWithNoWorktree(t *testing.T) {
 
 // One crew process reads many branches at once, as crew status does, while others commit
 // to them and pack them. Each read gives the branch asked about, in the repo asked about,
-// and never a commit older than the branch was at when the read began.
+// and never a commit older than the branch was at when the read began. Chance decides what
+// overlaps here: TestABranchPackedBetweenTheReads owns the order that reads of one branch need.
 func TestReadsOfBranchesThatMove(t *testing.T) {
 	const moves = 12
 	var work sync.WaitGroup
