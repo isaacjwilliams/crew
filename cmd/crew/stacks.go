@@ -139,8 +139,9 @@ func (idx Branches) restackReason(t Task, repo string) string {
 	case Abandoned:
 		return p.ID() + " abandoned"
 	}
-	tip, _ := git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+p.Branch()+"^{commit}")
-	if tip == "" || gitOK(repo, "merge-base", "--is-ancestor", tip, branch) {
+	tip, err := commitOf(repo, "refs/remotes/origin/"+p.Branch())
+	// merge-base also says no for a commit the clone lacks, which nothing can be rebased onto.
+	if err != nil || isAncestor(repo, tip, branch) || !hasCommit(repo, tip) {
 		return ""
 	}
 	return p.ID() + " moved"

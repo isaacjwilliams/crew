@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -81,13 +82,22 @@ func TestCrewReadsABranchAsANewGitDoes(t *testing.T) {
 		}},
 		{"a ref git can't read", func() { writeTo(ours, "junk\n") }},
 		{"an empty ref", func() { writeTo(ours, "") }},
-		{"a ref of zeros", func() { writeTo(ours, strings.Repeat("0", 40)+"\n") }},
+		{"refs of zeros", func() {
+			writeTo(ours, strings.Repeat("0", 40)+"\n")
+			writeTo(origins, strings.Repeat("0", 40)+"\n")
+		}},
 		{"a commit the clone lacks", func() { writeTo(ours, strings.Repeat("1", 40)+"\n") }},
 		{"a HEAD git can't read", func() {
 			writeTo(ours, first+"\n")
 			writeTo("HEAD", "junk\n")
 		}},
 		{"a HEAD it can read again", func() { writeTo("HEAD", "ref: refs/heads/main\n") }},
+		{"a HEAD that's a link to a branch", func() {
+			writeTo("refs/heads/main", first+"\n") // out of packed-refs, for the link to lead there
+			if err := errors.Join(os.Remove(gitFile("HEAD")), os.Symlink("refs/heads/main", gitFile("HEAD"))); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{"a config git can't read", func() { writeTo("config", "[core\n") }},
 		{"a config it can read again", func() { writeTo("config", string(config)) }},
 		{"a clone with no objects", func() {

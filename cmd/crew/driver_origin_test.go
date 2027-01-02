@@ -50,6 +50,13 @@ func TestTips(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(unreadable, ".git"), []byte("gitdir: gone\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	lock := filepath.Join(g.repo, ".git", "refs", "heads", "pushed.lock") // as git makes one to move the branch
+	if err := os.WriteFile(lock, []byte(ahead+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := tips(g.repo, "pushed"); err != nil { // the first read is git's, and the cases' are crew's own
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		repo, branch, here, there string
 		fails                     bool
@@ -58,6 +65,8 @@ func TestTips(t *testing.T) {
 		"a branch origin lacks":        {repo: g.repo, branch: "unpushed", here: ahead},
 		"a branch only origin has":     {repo: g.repo, branch: "only-there", fails: true},
 		"a name only other ones start": {repo: g.repo, branch: "parent", fails: true},
+		"a branch's lock":              {repo: g.repo, branch: "pushed.lock", fails: true},
+		"a path to another branch":     {repo: g.repo, branch: "../heads/pushed", fails: true},
 		"a missing folder":             {repo: filepath.Join(g.repo, "gone"), branch: "pushed", fails: true},
 		"a repo git can't read":        {repo: unreadable, branch: "pushed", fails: true},
 	} {
@@ -96,8 +105,12 @@ func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
 	g.git("checkout", "-q", "-b", testBranch)
 	head := g.commit("own work")
 	g.git("update-ref", "refs/remotes/origin/"+testBranch, head)
-	task := stackTask(t, t.TempDir(), testTask, "base: main", "branch: "+testBranch, "base_sha: "+start)
+	task := stackTask(t, t.TempDir(), testTask, "base: main", "branch: "+testBranch, "base_sha: "+start, "worktree: "+g.repo)
 	p := &Project{Settings: Settings{"REPO": g.repo}}
+	itsTips := func() bool {
+		here, there, err := tips(g.repo, testBranch)
+		return here == head && there == head && err == nil
+	}
 
 	calls := logCalls(t, newFakes(t))
 	for _, c := range []struct {
@@ -105,10 +118,13 @@ func TestReadsOfALevelBranchStartFewGits(t *testing.T) {
 		gits int
 		read func() bool
 	}{
-		{"its tips", 1, func() bool {
-			here, there, err := tips(g.repo, testBranch)
-			return here == head && there == head && err == nil
+		{"its tips, the first time", 1, itsTips},
+		{"its tips", 0, itsTips},
+		{"its head", 0, func() bool {
+			at, err := branchHead(task)
+			return at == head && err == nil
 		}},
+		{"what its folder has checked out", 0, func() bool { return onBranch(g.repo, testBranch) == nil }},
 		{"its own work", 1, func() bool {
 			work, err := workIn(task, g.repo, head)
 			return work == branchWork{start, head} && err == nil

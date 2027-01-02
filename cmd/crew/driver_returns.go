@@ -411,7 +411,7 @@ func branchHead(t Task) (string, error) {
 	if t.Worktree() == "" {
 		return "", fmt.Errorf("%s has no worktree", t.ID())
 	}
-	return git(t.Worktree(), "rev-parse", "--verify", "refs/heads/"+t.Branch())
+	return commitOf(t.Worktree(), "refs/heads/"+t.Branch())
 }
 
 // clean checks that the worktree wt has no uncommitted changes.
@@ -448,11 +448,13 @@ func wrongBranch(branch, on string, unread error) error {
 // checkedOut is the branch the worktree wt has checked out, or "" for a
 // detached HEAD, which symbolic-ref exits with status 1 for.
 func checkedOut(wt string) (string, error) {
-	head, err := git(wt, "symbolic-ref", "--quiet", "HEAD")
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
-		return "", nil
-	}
-	return strings.TrimPrefix(head, "refs/heads/"), err
+	return readRefs(wt, refFiles.checkedOut, func() (string, error) {
+		head, err := git(wt, "symbolic-ref", "--quiet", "HEAD")
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+			return "", nil
+		}
+		return strings.TrimPrefix(head, "refs/heads/"), err
+	})
 }
 
 // detached says whether the worktree wt is on no branch, as a restack that crew was

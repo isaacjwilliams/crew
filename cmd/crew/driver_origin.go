@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -267,14 +268,28 @@ func (d driver) noteBaseSHAs() error {
 // another.
 func tips(wt, branch string) (here, there string, err error) {
 	ours, origins := "refs/heads/"+branch, "refs/remotes/origin/"+branch
-	at, err := commitsAt(wt, ours, origins)
-	if err == nil && at[ours] == "" {
-		at[ours], err = git(wt, "rev-parse", "--verify", ours) // for its error, which says what's wrong
-	}
+	type commits struct{ here, there string }
+	at, err := readRefs(wt, func(files refFiles) (commits, error) {
+		here, err := files.commitAt(ours)
+		if err != nil {
+			return commits{}, err
+		}
+		there, err := files.commitAt(origins)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+		return commits{here, there}, err
+	}, func() (commits, error) {
+		at, err := commitsAt(wt, ours, origins)
+		if err == nil && at[ours] == "" {
+			at[ours], err = git(wt, "rev-parse", "--verify", ours) // for its error, which says what's wrong
+		}
+		return commits{at[ours], at[origins]}, err
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("crew can't find the branch %s here: %w", branch, err)
 	}
-	return at[ours], at[origins], nil
+	return at.here, at.there, nil
 }
 
 // commitsAt reads, with one git, the commit each of the refs is at, by the ref's full
