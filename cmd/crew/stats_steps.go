@@ -27,9 +27,9 @@ type mergedTasks struct {
 // stepTotals is what a step did in some tasks: its calls and what they spent, the
 // tasks that ran it, and what it found.
 type stepTotals struct {
-	spent       agent.Usage
-	calls, ran  int // ran counts tasks
-	stepResults findingCounts
+	spent      agent.Usage
+	calls, ran int // ran counts tasks
+	found      findingCounts
 }
 
 // findingCounts are the findings a judging step raised, those of them that were
@@ -68,7 +68,7 @@ var judgingSteps = map[string]func(records []Record) findingCounts{
 				if f.Outcome.Kind == OutcomeFixed {
 					found.taken++
 				}
-				if byCodex(f) || slices.ContainsFunc(f.Matched, byCodex) {
+				if slices.ContainsFunc(f.ofDefect(), byCodex) {
 					found.byCodex++
 				}
 			}
@@ -93,10 +93,7 @@ func (m *mergedTasks) add(records []Record) {
 	for _, call := range stepCalls(records) {
 		step := m.step(call.step)
 		step.calls++
-		if !ran[call.step] {
-			ran[call.step] = true
-			step.ran++
-		}
+		ran[call.step] = true
 		for model, spent := range call.ended().Usage.Models {
 			step.spent.Models[model] = step.spent.Models[model].Plus(spent)
 		}
@@ -104,9 +101,12 @@ func (m *mergedTasks) add(records []Record) {
 			m.notExited++
 		}
 	}
+	for row := range ran {
+		m.step(row).ran++
+	}
 	for row, judge := range judgingSteps {
 		if found := judge(records); found != (findingCounts{}) {
-			total := &m.step(row).stepResults
+			total := &m.step(row).found
 			total.raised += found.raised
 			total.taken += found.taken
 			total.byCodex += found.byCodex
@@ -123,6 +123,13 @@ func (m *mergedTasks) step(row string) *stepTotals {
 		m.steps[row] = &stepTotals{spent: agent.Usage{Models: map[string]agent.Spend{}}}
 	}
 	return m.steps[row]
+}
+
+// keysOfEither are the keys of a, of b or of both, sorted.
+func keysOfEither[V any](a, b map[string]V) []string {
+	keys := slices.Concat(slices.Collect(maps.Keys(a)), slices.Collect(maps.Keys(b)))
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // meanOf is a total's mean over n, in words, or "-" when n is none.
@@ -177,7 +184,7 @@ func (c stepComparison) print(w io.Writer) {
 	}
 	var rows [][]string
 	var allBefore, allAfter float64
-	ran := slices.Concat(slices.Collect(maps.Keys(c.before.steps)), slices.Collect(maps.Keys(c.after.steps)))
+	ran := keysOfEither(c.before.steps, c.after.steps)
 	for _, name := range slices.Concat(callingSteps, droppedSteps(ran)) {
 		if !slices.Contains(ran, name) {
 			continue
@@ -193,13 +200,11 @@ func (c stepComparison) print(w io.Writer) {
 			perRun(beforeAll, afterAll))
 		if judgingSteps[name] != nil {
 			row = slices.Concat(row,
-				perTask(float64(before.stepResults.raised), float64(after.stepResults.raised), decimal),
-				perTask(float64(before.stepResults.taken), float64(after.stepResults.taken), decimal))
+				perTask(float64(before.found.raised), float64(after.found.raised), decimal),
+				perTask(float64(before.found.taken), float64(after.found.taken), decimal))
 		}
 		rows = append(rows, row)
-		models := slices.Concat(slices.Collect(maps.Keys(before.spent.Models)), slices.Collect(maps.Keys(after.spent.Models)))
-		slices.Sort(models)
-		for _, model := range slices.Compact(models) {
+		for _, model := range keysOfEither(before.spent.Models, after.spent.Models) {
 			beforeModel, afterModel := before.spent.Models[model].Dollars, after.spent.Models[model].Dollars
 			rows = append(rows, slices.Concat([]string{"  " + model},
 				perTask(beforeModel, afterModel, formatDollars), []string{"", ""}, perRun(beforeModel, afterModel)))
@@ -218,7 +223,7 @@ func (c stepComparison) printNotes(w io.Writer) {
 		"those tasks that ran the step. A run: the mean over the step's calls.")
 	fmt.Fprintln(w, "A cost is what the records of the step's calls hold, in Claude Code's own dollars. Codex's reviews have no cost on record.")
 	review := stepRow(worker.Reviewing{}.Name())
-	before, after := c.before.step(review).stepResults, c.after.step(review).stepResults
+	before, after := c.before.step(review).found, c.after.step(review).found
 	if before.byCodex+after.byCodex > 0 {
 		fmt.Fprintf(w, "Codex raised %d of the %d findings %s raised before %s, and %d of the %d from then on, counting those\n"+
 			"Claude raised too. None of Codex's cost is in %s's.\n",

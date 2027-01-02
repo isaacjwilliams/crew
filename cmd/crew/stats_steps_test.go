@@ -14,18 +14,12 @@ type comparedTasks struct{ testCrew }
 
 func newComparedTasks(t *testing.T) comparedTasks {
 	t.Helper()
-	f := newTestCrew(t, "git")
-	writeFile(t, f.Crew, "", "projects", "p", "tasks", ".keep")
-	if err := writeLedgerFormat(f.path("projects", "p")); err != nil {
-		t.Fatal(err)
-	}
-	return comparedTasks{f}
+	return comparedTasks{newTestCrew(t, "git")}
 }
 
 func (f comparedTasks) task(t *testing.T, id string) Task {
 	t.Helper()
-	writeFile(t, f.Crew, "---\nstatus: merged\n---\n## Log\n", "projects", "p", "tasks", id+".md")
-	return Task{Doc{Path: f.path("projects", "p", "tasks", id+".md")}}
+	return reportTask(t, f.Crew, "p", id, false, "status: merged")
 }
 
 // compare is what crew stats prints of the steps of the tasks merged either side
