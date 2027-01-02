@@ -215,22 +215,47 @@ func statsOf(t Task, h history) (taskStats, error) {
 		if s.cleanAfter == 0 && r.Clean() {
 			s.cleanAfter = i + 1
 		}
-		for _, f := range r.Findings {
-			if f.StillOpen() {
-				continue // counted in the review that first left it for the user
-			}
-			if f.Outcome.Kind == OutcomeFixed {
-				s.fixed++
-			}
-			if f.Outcome.leftForUser() {
-				s.leftForUser++
-			}
-			if f.SetAside() {
-				s.setAside++
-			}
+	}
+	s.fixed = reviewCounts(reviews).taken
+	for _, f := range countedFindings(reviews) {
+		if f.Outcome.leftForUser() {
+			s.leftForUser++
+		}
+		if f.SetAside() {
+			s.setAside++
 		}
 	}
 	return s, nil
+}
+
+// countedFindings are the reviews' findings that crew stats counts: each in the
+// review that raised it, and not again in a later one that finds it still open.
+func countedFindings(reviews []AutomatedReview) []Finding {
+	var counted []Finding
+	for _, r := range reviews {
+		for _, f := range r.Findings {
+			if !f.StillOpen() {
+				counted = append(counted, f)
+			}
+		}
+	}
+	return counted
+}
+
+// reviewCounts are how many findings the reviews raised, how many of those were
+// fixed, and how many Codex raised.
+func reviewCounts(reviews []AutomatedReview) (found findingCounts) {
+	byCodex := func(f Finding) bool { return f.Reviewer == reviewerCodex }
+	for _, f := range countedFindings(reviews) {
+		found.raised++
+		if f.Outcome.Kind == OutcomeFixed {
+			found.taken++
+		}
+		if slices.ContainsFunc(f.ofDefect(), byCodex) {
+			found.byCodex++
+		}
+	}
+	return found
 }
 
 // An event in a task's history, as crew stats measures its waits: a change of

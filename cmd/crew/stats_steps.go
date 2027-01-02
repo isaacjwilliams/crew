@@ -60,23 +60,8 @@ var judgingSteps = map[string]func(records []Record) findingCounts{
 			taken:  countIn(records, worker.AddressingSecurity{}, func(a worker.SecurityAddressed) int { return len(a.Taken) }),
 		}
 	},
-	stepRow(worker.Reviewing{}.Name()): func(records []Record) (found findingCounts) {
-		byCodex := func(f Finding) bool { return f.Reviewer == reviewerCodex }
-		for _, review := range recordedReviews(records) {
-			for _, f := range review.Findings {
-				if f.StillOpen() {
-					continue // counted in the review that first left it for the user
-				}
-				found.raised++
-				if f.Outcome.Kind == OutcomeFixed {
-					found.taken++
-				}
-				if slices.ContainsFunc(f.ofDefect(), byCodex) {
-					found.byCodex++
-				}
-			}
-		}
-		return found
+	stepRow(worker.Reviewing{}.Name()): func(records []Record) findingCounts {
+		return reviewCounts(recordedReviews(records))
 	},
 }
 
