@@ -96,8 +96,9 @@ func refFilesOf(checkout string) (refFiles, error) {
 	return files, nil
 }
 
-// canEnter is access(2)'s X_OK: whether crew may use what's in a folder.
-const canEnter = 1
+// What access(2) can say of a folder: whether crew may use what's in it (X_OK), and
+// whether it may list it (R_OK).
+const canEnter, canList = 1, 4
 
 // usersConfigs is where git looks for the machine's config and the user's (git-config(1)).
 func usersConfigs() []string {
@@ -147,6 +148,13 @@ func (f refFiles) commitAt(ref string) (string, error) {
 	// git allows no such name, and its file may be something else, such as a ref's lock.
 	if path.Clean(ref) != ref || strings.HasSuffix(ref, ".lock") {
 		return "", fmt.Errorf("%q names no ref", ref)
+	}
+	// git may leave out a ref in a folder it can't list.
+	for folder := path.Dir(ref); folder != "."; folder = path.Dir(folder) {
+		err := syscall.Access(filepath.Join(f.common, filepath.FromSlash(folder)), canList)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("%s: %w", folder, err)
+		}
 	}
 	// git packs a ref before it removes the ref's own file, so reading them in this order
 	// never misses one. packed-refs is read for a ref with its own file too, since git may
