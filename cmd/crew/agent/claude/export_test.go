@@ -7,8 +7,5 @@ type ExitStatus = exitStatus
 // LongestInstructions lets a broken recording cut the instructions short.
 const LongestInstructions = longestInstructions
 
-// ScratchOnly and Flags let a recorded case keep this machine's Claude Code
-// setup out of its calls as a check does.
-func ScratchOnly(commands ...string) Options { return scratchOnly(commands...) }
-
+// Flags lets a recorded case add options to a command line crew made.
 func (o Options) Flags() []string { return o.flags() }

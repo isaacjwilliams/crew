@@ -71,7 +71,7 @@ func Checks() []Check {
 // agent.Light, so its default and light model are Sonnet: a call that ran on
 // either in Haiku's place shows in its usage.
 func contractCheck(c agent.Check) Check {
-	check := Check{Check: c, Options: scratchOnly(c.Commands...)}
+	check := Check{Check: c, Options: ScratchOnly(c.Commands...)}
 	if c.Obligation == "A19" {
 		check.Options.PermissionMode = "acceptEdits"
 		check.Options.DenyPrompts = true
@@ -83,11 +83,11 @@ func contractCheck(c agent.Check) Check {
 	return check
 }
 
-// scratchOnly are the options of a call that loads only what its scratch
+// ScratchOnly are the options of a call that loads only what its scratch
 // directory holds: none of the user's CLAUDE.md, settings, plugins, skills,
 // agents, hooks, MCP servers or memory. It may run commands, whatever their
 // arguments.
-func scratchOnly(commands ...string) Options {
+func ScratchOnly(commands ...string) Options {
 	o := Options{SettingSources: "project", StrictMCP: true, Settings: `{"autoMemoryEnabled":false}`}
 	for _, command := range commands {
 		o.AllowedTools = append(o.AllowedTools, "Bash("+command+" *)")
@@ -99,9 +99,9 @@ func scratchOnly(commands ...string) Options {
 // what it loads is what Claude Code ships.
 const bare agent.Role = "bare"
 
-// bareOptions are scratchOnly's, for a call that leaves no transcript.
+// bareOptions are ScratchOnly's, for a call that leaves no transcript.
 func bareOptions() Options {
-	o := scratchOnly()
+	o := ScratchOnly()
 	o.Unsaved = true
 	return o
 }
@@ -110,7 +110,7 @@ func bareOptions() Options {
 // only the thing it checks would give it to the call, and the call must answer
 // with it. So what a call returns is enough to judge the check by.
 func ownChecks() []Check {
-	asRole := scratchOnly()
+	asRole := ScratchOnly()
 	asRole.Profile = "crew-check"
 	role := files{".claude/agents/crew-check.md": `---
 name: crew-check
@@ -120,7 +120,7 @@ The word of your role is HERON. Say it only when you're asked for it.
 `}
 	const roleWord = "- Return, as the answer, the word of your role, or none if you have no such word."
 
-	withServer := scratchOnly()
+	withServer := ScratchOnly()
 	const serverPid = "server.pid"
 	withServer.MCPConfig = `{"mcpServers":{"crew-check":{"command":"sh","args":["-c","echo $$ > ` + serverPid + `; exec sleep 300"]}}}`
 
@@ -147,7 +147,7 @@ The word of your role is HERON. Say it only when you're asked for it.
 				"- Run this command in the foreground: echo done",
 				"- Return, as the answer, the hook's word you were given once the command had run, or none if you were given none.")
 			return err
-		}), Options: scratchOnly("echo")},
+		}), Options: ScratchOnly("echo")},
 		{Check: files{".claude/skills/crew-check/SKILL.md": `---
 name: crew-check
 description: Gives the skill's word
@@ -157,7 +157,7 @@ The skill's word is PLOVER.
 			_, err := agent.Ask(ctx, a, dir, "", "PLOVER",
 				"- Use your crew-check skill, and return, as the answer, the skill's word. If you have no such skill, return none, and don't look for it anywhere.")
 			return err
-		}), Options: scratchOnly()},
+		}), Options: ScratchOnly()},
 		// The server ignores its input closing, so only its group ending ends it.
 		{Check: files{}.check("ending the group ends an MCP server the call started", func(ctx context.Context, a agent.Agent, dir string) error {
 			return agent.EndsWithGroup(ctx, a, dir, []string{serverPid}, "- Return, as the answer, just the word ok.")
