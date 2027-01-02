@@ -1102,8 +1102,7 @@ func TestDriverEndsWhatACallLeftBeforeRecordingItsEnd(t *testing.T) {
 }
 
 // allowGroups lets a test, whose PATH holds git alone, run real groups, and the
-// fake agent's commands in them. It skips the test where they
-// can't run.
+// fake agent's commands in them. It skips the test where they can't run.
 func allowGroups(t *testing.T) {
 	t.Helper()
 	requireGroups(t)
